@@ -21,7 +21,7 @@ core 不依赖 TUI、Bubble Tea、oto 或 DBus。完整 Session 门面和 Androi
 
 ## 构建与发布
 
-**当前 v0.8.0 未发布。** core / TUI 的已完成改动归入 [0.8.0 更新说明](../zero-beat-tui/docs/release-notes-v0.8.0.md)，等待 GUI 完成并通过联合验收后统一发布；以下标签与打包顺序仅用于届时发布，本地版本标识不代表已经发布。
+**当前 v0.8.0 未发布。** core / TUI 的已完成改动归入 [0.8.0 更新说明](../zero-beat-tui/docs/release-notes-v0.8.0.md)，等待桌面 GUI 与联合验收后统一发布；以下标签与打包顺序仅用于届时发布，本地版本标识不代表已经发布。Android GUI 可以单独发布 v0.1.0 测试包，且必须标为预发布。不要在主仓库创建 `v0.1.0`：`v*` 标签会走 TUI 的 GoReleaser，非预发布还会替换 `releases/latest`。
 
 - 所有命令统一从仓库根目录执行：`make help` 查看入口，`make check` 检查两个模块与文档，`make build` 输出 bin/zero。
 - `make verify` 汇总本地验收：`check`、独立模块消费、四平台 core 依赖检查、站点构建；真实设备与托管 Git 服务仍需单独验证。

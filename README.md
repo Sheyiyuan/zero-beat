@@ -4,7 +4,7 @@ zero-beat 的**集成与发布仓库**。共享业务、TUI、GUI 分别位于�
 
 TUI 的使用说明见 [zero-beat-tui](zero-beat-tui) 子模块。
 
-> **v0.8.0 未发布，等待 GUI 完成后统一发布。** 已完成的评论、相关推荐、用户／歌手主页、播客电台、键盘交互及同步调整汇总在 [0.8.0 更新说明](zero-beat-tui/docs/release-notes-v0.8.0.md)。本地构建的 `0.8.0` 标识不代表正式发版；GUI 已有环境配置、双端设计预览与 Dart 类型绑定，尚无完整应用。
+> **Android GUI v0.1.0 为测试版，桌面端暂缓。TUI / core v0.8.0 仍未发布。** 手机 arm64 安装包在 [zero-beat-gui v0.1.0](https://github.com/Sheyiyuan/zero-beat-gui/releases/tag/v0.1.0)。主仓库 `releases/latest` 继续是 TUI v0.7.0。已完成的评论、相关推荐、用户／歌手主页、播客电台、键盘交互及同步调整汇总在 [0.8.0 更新说明](zero-beat-tui/docs/release-notes-v0.8.0.md)。本地构建的 `0.8.0` 标识不代表 TUI 正式发版。
 
 ## 仓库关系
 
@@ -12,7 +12,7 @@ TUI 的使用说明见 [zero-beat-tui](zero-beat-tui) 子模块。
 | --- | --- | --- |
 | `zero-beat-core/` | [zero-beat-core](https://github.com/Sheyiyuan/zero-beat-core) | 共享 Go 模块：app/store/source/player/sync/media 等 |
 | `zero-beat-tui/` | [zero-beat-tui](https://github.com/Sheyiyuan/zero-beat-tui) | TUI 应用；`go.mod` 依赖 `zero-beat-core v0.8.0` |
-| `zero-beat-gui/` | [zero-beat-gui](https://github.com/Sheyiyuan/zero-beat-gui) | GUI 开发文档、双端 SVG 预览、Go/Dart 类型绑定与环境脚本 |
+| `zero-beat-gui/` | [zero-beat-gui](https://github.com/Sheyiyuan/zero-beat-gui) | Flutter GUI。Android v0.1.0 为测试包，桌面安装包暂缓 |
 | `zero-beat-site/` | 本仓库普通目录 | VitePress 网站；读取 TUI/GUI 子模块文档 |
 | `docs/`、`assets/` | 本仓库 | 集成、架构与发布文档，以及网站品牌素材 |
 | `scripts/`、`Makefile` | 本仓库 | 统一检查、构建、打包与发布 |

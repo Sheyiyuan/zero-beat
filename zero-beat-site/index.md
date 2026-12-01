@@ -64,7 +64,9 @@ features:
   <a href="./changelog/v0.7.0.html">发布说明 →</a>
 </div>
 
-> **v0.8.0 未发布**：评论、相关推荐、用户／歌手主页、播客电台与默认关闭的登录态同步已在开发版接入，等待 GUI 完成后统一发布。见 [0.8.0 更新说明](/changelog/v0.8.0)。
+> **v0.8.0 未发布**：评论、相关推荐、用户／歌手主页、播客电台与默认关闭的登录态同步已在开发版接入，等待桌面 GUI 与联合验收后统一发布。见 [0.8.0 更新说明](/changelog/v0.8.0)。
+>
+> **Android GUI v0.1.0 测试版**：仅手机 arm64 安装包，桌面端暂缓。安装包在 [zero-beat-gui v0.1.0](https://github.com/Sheyiyuan/zero-beat-gui/releases/tag/v0.1.0)。
 
 <img src="/assets/readme/hero.svg" alt="zero-beat 零拍：两个平台，为你同频" style="width:100%;border-radius:12px" />
 
