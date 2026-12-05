@@ -8,6 +8,7 @@ const site = path.join(repo, 'zero-beat-site')
 const tui = path.join(repo, 'zero-beat-tui')
 const gui = path.join(repo, 'zero-beat-gui')
 const guiDesign = path.join(gui, 'design')
+const guiImages = path.join(gui, 'docs/images')
 const designAsset = /\.(svg|png|webp|html|css|js|json)$/i
 const pages = []
 const push = (source, src, dest, route) => pages.push({ source, src, dest, route })
@@ -67,6 +68,11 @@ function rewrite(link, from) {
     if (!fs.existsSync(target)) throw new Error(`无效设计资源：${path.relative(repo, from)} -> ${link}`)
     return '/gui-design/' + design.split(path.sep).join('/') + suffix
   }
+  const guiImg = path.relative(guiImages, target)
+  if (!guiImg.startsWith('..') && !path.isAbsolute(guiImg)) {
+    if (!fs.existsSync(target)) throw new Error(`无效 GUI 图片：${path.relative(repo, from)} -> ${link}`)
+    return '/images/gui/' + guiImg.split(path.sep).join('/') + suffix
+  }
   const images = path.relative(path.join(tui, 'docs/images'), target)
   if (!images.startsWith('..') && !path.isAbsolute(images)) return '/images/' + images.split(path.sep).join('/') + suffix
   for (const root of [tui, repo]) {
@@ -86,6 +92,9 @@ for (const dir of ['guide', 'reference', 'adr', 'architecture', 'design', 'chang
   fs.rmSync(path.join(site, dir), { recursive: true, force: true })
 }
 fs.cpSync(path.join(tui, 'docs/images'), path.join(site, 'public/images'), { recursive: true })
+if (fs.existsSync(guiImages)) {
+  fs.cpSync(guiImages, path.join(site, 'public/images/gui'), { recursive: true })
+}
 fs.cpSync(path.join(repo, 'assets'), path.join(site, 'public/assets'), { recursive: true })
 if (fs.existsSync(guiDesign)) {
   fs.cpSync(guiDesign, path.join(site, 'public/gui-design'), {
@@ -103,7 +112,7 @@ for (const [index, page] of pages.entries()) {
     .replace(imgRe, (_, pre, target, post) => pre + rewrite(target, from) + post)
   const title = manifest[index].title
   const frontmatter = `---\ntitle: ${JSON.stringify(title)}\n---\n`
-  const notice = page.source === gui ? '\n::: info GUI 开发与验收文档\nGUI 已提供 Linux 与 Android 本地调试版本，功能与设备验收仍在进行，尚未正式发布。本栏目区分已实现、自动验证与设备验证状态。\n:::\n\n' : ''
+  const notice = page.source === gui ? '\n::: info GUI 文档与测试版状态\nAndroid GUI 已发布 v0.1.1 测试补丁版，桌面端暂缓。本栏目区分已实现、自动验证与设备验证状态。\n:::\n\n' : ''
   const content = body.startsWith('---\n')
     ? body.replace(/^(---\n[\s\S]*?\n---\n)/, '$1' + notice)
     : frontmatter + notice + body

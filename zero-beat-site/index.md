@@ -3,18 +3,21 @@ layout: home
 
 hero:
   name: zero-beat · 零拍
-  text: B 站 + 网易云音乐终端播放器
-  tagline: 在同一个终端里搜索、收藏、排队、播放 B 站与网易云；本机文件夹、逐行歌词与手动歌词来源也在同一个界面。
+  text: B 站 + 网易云多端音乐播放器
+  tagline: 终端 TUI 与 Android 移动端共用同一套曲库、播放与 Git 同步核心；在同一处搜索、收藏、排队、离线下载与逐行歌词。
   image:
     src: /assets/icons/appicon-round.svg
     alt: zero-beat 应用图标
   actions:
     - theme: brand
+      text: 下载 Android APK（v0.1.1 测试版）
+      link: https://github.com/Sheyiyuan/zero-beat-gui/releases/tag/v0.1.1
+    - theme: alt
+      text: 桌面终端安装
+      link: '#downloads'
+    - theme: alt
       text: 快速上手
       link: /guide/quickstart
-    - theme: alt
-      text: 安装
-      link: /guide/install
     - theme: alt
       text: GitHub
       link: https://github.com/Sheyiyuan/zero-beat
@@ -54,38 +57,107 @@ features:
     details: 全局与单曲 dB 补偿，自动响度均衡可选。
   - icon: >-
         <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19h8M4 17l6-6l-6-6"/></svg>
-    title: 为终端而生
-    details: Linux 下接入系统媒体面板与媒体键，封面只在面板里显示、不占终端；支持鼠标与命令面板。
+    title: 终端与移动端协同
+    details: 终端 TUI 轻快顺手、接入系统媒体键；Android 移动端触屏交互、支持后台播放与锁屏控制，两端共用曲库与 Git 同步。
 ---
 
+## 各平台下载 {#downloads}
+
+<div class="download-grid">
+  <div class="download-card download-card--featured">
+    <div class="download-card-head">
+      <strong>Android 移动端</strong>
+      <span class="download-badge download-badge--beta">v0.1.1 测试补丁版</span>
+    </div>
+    <p>Flutter 图形界面 + Go 核心，支持后台播放、锁屏媒体控制、下载与 Git 同步。仅提供 <code>arm64-v8a</code> 侧载测试包。</p>
+    <div class="download-actions">
+      <a class="download-btn download-btn--primary" href="https://github.com/Sheyiyuan/zero-beat-gui/releases/tag/v0.1.1">下载 v0.1.1 APK</a>
+      <a class="download-btn" href="./gui/release-notes-v0.1.1.html">发布说明</a>
+    </div>
+  </div>
+
+  <div class="download-card">
+    <div class="download-card-head">
+      <strong>Linux / macOS（终端 TUI）</strong>
+      <span class="download-badge">v0.7.0 正式版</span>
+    </div>
+    <p>一行脚本安装（需系统 <code>ffmpeg</code>）；Arch Linux 可通过 AUR 安装 <code>zero-beat-bin</code> 或 <code>zero-beat-git</code>。</p>
+    <pre class="download-cmd"><code>curl -fsSLO https://github.com/Sheyiyuan/zero-beat/releases/latest/download/install.sh &amp;&amp; sh install.sh</code></pre>
+    <div class="download-actions">
+      <a class="download-btn" href="./guide/install.html">完整安装指南</a>
+      <a class="download-btn" href="https://github.com/Sheyiyuan/zero-beat/releases/latest">GitHub Releases</a>
+    </div>
+  </div>
+
+  <div class="download-card">
+    <div class="download-card-head">
+      <strong>Windows（终端 TUI）</strong>
+      <span class="download-badge">v0.7.0 预编译包</span>
+    </div>
+    <p>提供预编译 zip 压缩包，需自备 <code>ffmpeg</code> 与现代终端（如 Windows Terminal）。桌面端 GUI 安装包暂缓发布。</p>
+    <div class="download-actions">
+      <a class="download-btn" href="https://github.com/Sheyiyuan/zero-beat/releases/latest">下载 Windows zip</a>
+      <a class="download-btn" href="./gui/index.html">查看平台规划</a>
+    </div>
+  </div>
+</div>
+
 <div class="release-note">
-  <strong>v0.7.0 已发布</strong>
+  <strong>TUI v0.7.0 已发布</strong>
   <span>本地音乐库、本地歌词与歌词来源绑定；同步仓库升级到 v2</span>
   <a href="./changelog/v0.7.0.html">发布说明 →</a>
 </div>
 
 > **v0.8.0 未发布**：评论、相关推荐、用户／歌手主页、播客电台与默认关闭的登录态同步已在开发版接入，等待桌面 GUI 与联合验收后统一发布。见 [0.8.0 更新说明](/changelog/v0.8.0)。
 >
-> **Android GUI v0.1.0 测试版**：仅手机 arm64 安装包，桌面端暂缓。安装包在 [zero-beat-gui v0.1.0](https://github.com/Sheyiyuan/zero-beat-gui/releases/tag/v0.1.0)。
+> **Android GUI v0.1.1 测试补丁版已发布**：仅手机 arm64 安装包，桌面端暂缓。可直接下载 [zero-beat-gui v0.1.1](https://github.com/Sheyiyuan/zero-beat-gui/releases/tag/v0.1.1)；本版重点修复网易云歌词 `weapi` 请求问题与移动端缓冲／警告提示自动清除问题，详见 [v0.1.1 测试版发布说明](/gui/release-notes-v0.1.1) 与 [v0.1.0 发布说明](/gui/release-notes-v0.1.0)。
 
 <img src="/assets/readme/hero.svg" alt="zero-beat 零拍：两个平台，为你同频" style="width:100%;border-radius:12px" />
 
-## 一行安装
-
-```bash
-curl -fsSLO https://github.com/Sheyiyuan/zero-beat/releases/latest/download/install.sh
-sh install.sh && zero
-```
-
-还需要系统 `ffmpeg` 负责音频解码。官方支持 Linux 和 macOS，Arch 有 AUR 包 `zero-beat-bin`（预编译）与 `zero-beat-git`（源码）；Windows 提供了 zip 包，需要自己准备好 ffmpeg 和终端环境。
-
-## 界面
+## TUI 界面
 
 <ShotCarousel />
 
+## Android GUI 预览（测试版）
+
+与 TUI 共用 `zero-beat-core` 曲库、播放与跨设备同步能力；**v0.1.1 手机 arm64 测试补丁包**已发布（修复网易云歌词 `weapi` 与移动端缓冲／警告提示自动清除）。详见 [GUI 概览](/gui/) 与 [v0.1.1 测试版发布说明](/gui/release-notes-v0.1.1)。
+
+<div class="gui-preview-grid">
+<div class="gui-preview-card">
+
+![Android GUI 首页（深色主题）](/images/gui/android-home-dark.png)
+
+<div class="gui-preview-caption"><strong>首页 · 深色</strong><span>双源曲库与底部播放环</span></div>
+</div>
+<div class="gui-preview-card">
+
+![Android GUI 首页（浅色主题）](/images/gui/android-home-light.png)
+
+<div class="gui-preview-caption"><strong>首页 · 浅色</strong><span>佐洛红浅色主题适配</span></div>
+</div>
+<div class="gui-preview-card">
+
+![Android GUI 播放页](/images/gui/android-playing.png)
+
+<div class="gui-preview-caption"><strong>播放与歌词</strong><span>进度环、封面与逐行歌词</span></div>
+</div>
+<div class="gui-preview-card">
+
+![Android GUI 歌单页](/images/gui/android-playlist.png)
+
+<div class="gui-preview-caption"><strong>歌单详情</strong><span>混源歌单与曲目操作</span></div>
+</div>
+<div class="gui-preview-card">
+
+![Android GUI 我的页面](/images/gui/android-mine.png)
+
+<div class="gui-preview-caption"><strong>我的</strong><span>账号状态、下载与同步入口</span></div>
+</div>
+</div>
+
 ## 文档地图
 
-- GUI：[开发概览](/gui/) · [双端设计预览](/gui/15-design-preview)（环境与类型契约已有验证，完整应用尚未实现）
+- GUI：[开发概览](/gui/) · [v0.1.1 测试版发布说明](/gui/release-notes-v0.1.1) · [v0.1.0 测试版发布说明](/gui/release-notes-v0.1.0) · [双端设计预览](/gui/15-design-preview)
 - 用户先看：[安装](/guide/install) → [快速上手](/guide/quickstart) → [按键速查](/reference/keys)
 - 功能专题：[曲库与歌单](/guide/library)（含本地音乐库）、[播放与歌词](/guide/playback)（含歌词来源绑定）、[下载](/guide/download)、[跨设备同步](/guide/sync)、[系统媒体](/guide/sysmedia)、[主题与配色](/guide/theme)
 - 配置参考：[自定义快捷键](/reference/keymap)、[CLI 子命令](/reference/cli)

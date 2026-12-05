@@ -41,10 +41,20 @@ const changelog = manifest
   .sort((a, b) => b.route.localeCompare(a.route))
   .map((p) => ({ text: p.title, link: p.route }))
 
+const guiReleaseLabel: Record<string, string> = {
+  '/gui/release-notes-v0.1.1': 'v0.1.1 测试版发布说明',
+  '/gui/release-notes-v0.1.0': 'v0.1.0 测试版发布说明',
+}
+
+const guiReleaseNotes = manifest
+  .filter((p) => p.route.startsWith('/gui/release-notes-'))
+  .sort((a, b) => b.route.localeCompare(a.route))
+  .map((p) => ({ text: guiReleaseLabel[p.route] || p.title, link: p.route }))
+
 export default defineConfig({
   lang: 'zh-CN',
   title: 'zero-beat 零拍',
-  description: 'B 站 + 网易云音乐终端播放器：双源搜索、混源队列、本地音乐库、逐行歌词与歌词来源绑定、下载与跨设备同步',
+  description: 'B 站 + 网易云多端音乐播放器（终端 TUI & Android 移动端）：双源搜索、混源队列、本地音乐库、逐行歌词与歌词来源绑定、下载与跨设备同步',
   // GitHub Pages 项目页部署在 /<repo>/ 下；本地 dev 默认根路径。
   base,
   // GitHub Pages 不做 clean URL 重写，统一输出 .html。
@@ -74,12 +84,28 @@ export default defineConfig({
       },
       { text: 'TUI 参考', activeMatch: '/reference/', link: '/reference/keys' },
       { text: 'TUI 更新', activeMatch: '/changelog/', items: changelog.slice(0, 3) },
-      { text: 'GUI 开发', activeMatch: '/gui/', link: '/gui/' },
+      { text: '移动端 / GUI', activeMatch: '/gui/', link: '/gui/' },
     ],
     sidebar: {
       '/gui/': [
-        { text: 'GUI（开发与验收）', items: manifest.filter(p => p.route.startsWith('/gui/') && !p.route.startsWith('/gui/decisions/')).map(p => ({ text: p.title, link: p.route })) },
-        { text: '设计决策', items: manifest.filter(p => p.route.startsWith('/gui/decisions/')).map(p => ({ text: p.title, link: p.route })) },
+        ...(guiReleaseNotes.length ? [{ text: '发布说明', items: guiReleaseNotes }] : []),
+        {
+          text: 'GUI（开发与验收）',
+          items: manifest
+            .filter(
+              (p) =>
+                p.route.startsWith('/gui/') &&
+                !p.route.startsWith('/gui/decisions/') &&
+                !p.route.startsWith('/gui/release-notes-')
+            )
+            .map((p) => ({ text: p.title, link: p.route })),
+        },
+        {
+          text: '设计决策',
+          items: manifest
+            .filter((p) => p.route.startsWith('/gui/decisions/'))
+            .map((p) => ({ text: p.title, link: p.route })),
+        },
       ],
       '/': [
         group('用户手册', 'guide', order.guide),
