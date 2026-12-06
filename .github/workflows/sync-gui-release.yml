@@ -1,0 +1,95 @@
+name: Sync GUI Release to Site
+
+on:
+  repository_dispatch:
+    types: [gui-release]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "zero-beat-gui release tag to sync (e.g. v0.1.2)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: sync-gui-release
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Resolve tag
+        id: meta
+        run: |
+          tag="${{ github.event.client_payload.tag || github.event.inputs.tag }}"
+          if [[ -z "$tag" ]]; then
+            echo "Missing gui release tag" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout integration repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          token: ${{ secrets.SYNC_SITE_TOKEN || github.token }}
+
+      - name: Update zero-beat-gui submodule to release tag
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          git -C zero-beat-gui fetch --tags origin
+          git -C zero-beat-gui checkout "$TAG"
+          git -C zero-beat-core fetch origin main
+          git -C zero-beat-core checkout origin/main
+
+      - name: Update download links to latest GUI release tag
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re
+
+          tag = os.environ["TAG"]
+          for rel in ["zero-beat-site/index.md", "README.md"]:
+              p = pathlib.Path(rel)
+              if not p.exists():
+                  continue
+              text = p.read_text(encoding="utf-8")
+              updated = re.sub(
+                  r"https://github\.com/Sheyiyuan/zero-beat-gui/releases/tag/v[0-9A-Za-z._-]+",
+                  f"https://github.com/Sheyiyuan/zero-beat-gui/releases/tag/{tag}",
+                  text,
+              )
+              if updated != text:
+                  p.write_text(updated, encoding="utf-8")
+          PY
+
+      - name: Commit and push submodule update
+        id: push
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add zero-beat-gui zero-beat-core zero-beat-site/index.md README.md
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git commit -m "chore: sync Android GUI ${TAG} release and update site"
+          git push origin HEAD:main
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Trigger Deploy Site workflow
+        if: steps.push.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_SITE_TOKEN || github.token }}
+        run: |
+          gh workflow run pages.yml --ref main

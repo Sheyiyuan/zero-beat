@@ -51,7 +51,7 @@ help:
 		'  make check-gui-bindings  Go/Dart 类型契约、生成漂移与静态分析（需 Dart）' \
 		'  make check-gui        绑定检查 + GUI Go 测试 + RPC Dart 测试 + flutter test' \
 		'  make gui-linux        构建 libzero.so 与 Linux debug bundle' \
-		'  make gui-android      构建 16KB 对齐的 libzero.so 与 Android debug APK' \
+		'  make gui-android      构建 16KB 对齐的 libzero.so 与 Android release/debug APK' \
 		'  make site-install     安装站点依赖' \
 		'  make site-build       读取 TUI/GUI 文档并构建站点' \
 		'  make verify           check + check-modules + check-deps + check-site' \
