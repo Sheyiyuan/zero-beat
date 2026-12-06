@@ -79,7 +79,7 @@ features:
   <div class="download-card">
     <div class="download-card-head">
       <strong>Linux / macOS（终端 TUI）</strong>
-      <span class="download-badge">v0.7.0 正式版</span>
+      <span class="download-badge">v0.7.1 正式版</span>
     </div>
     <p>一行脚本安装（需系统 <code>ffmpeg</code>）；Arch Linux 可通过 AUR 安装 <code>zero-beat-bin</code> 或 <code>zero-beat-git</code>。</p>
     <pre class="download-cmd"><code>curl -fsSLO https://github.com/Sheyiyuan/zero-beat/releases/latest/download/install.sh &amp;&amp; sh install.sh</code></pre>
@@ -92,7 +92,7 @@ features:
   <div class="download-card">
     <div class="download-card-head">
       <strong>Windows（终端 TUI）</strong>
-      <span class="download-badge">v0.7.0 预编译包</span>
+      <span class="download-badge">v0.7.1 预编译包</span>
     </div>
     <p>提供预编译 zip 压缩包，需自备 <code>ffmpeg</code> 与现代终端（如 Windows Terminal）。桌面端 GUI 安装包暂缓发布。</p>
     <div class="download-actions">
@@ -103,9 +103,9 @@ features:
 </div>
 
 <div class="release-note">
-  <strong>TUI v0.7.0 已发布</strong>
-  <span>本地音乐库、本地歌词与歌词来源绑定；同步仓库升级到 v2</span>
-  <a href="./changelog/v0.7.0.html">发布说明 →</a>
+  <strong>TUI v0.7.1 已发布</strong>
+  <span>修复网易云歌词 weapi 请求与非 JSON 响应报错（延续 v0.7.0 本地音乐库与同步 v2）</span>
+  <a href="https://github.com/Sheyiyuan/zero-beat/releases/tag/v0.7.1">发布说明 →</a>
 </div>
 
 > **v0.8.0 未发布**：评论、相关推荐、用户／歌手主页、播客电台与默认关闭的登录态同步已在开发版接入，等待桌面 GUI 与联合验收后统一发布。见 [0.8.0 更新说明](/changelog/v0.8.0)。

@@ -4,7 +4,7 @@ zero-beat 的**集成与发布仓库**。共享业务、TUI、GUI 分别位于�
 
 TUI 的使用说明见 [zero-beat-tui](zero-beat-tui) 子模块。
 
-> **Android GUI v0.1.1 测试补丁版已发布，桌面端暂缓。TUI / core v0.8.0 仍未发布。** 最新手机 arm64 安装包在 [zero-beat-gui v0.1.1](https://github.com/Sheyiyuan/zero-beat-gui/releases/tag/v0.1.1)，GUI 概览与补丁变更（含网易云歌词 `weapi` 修复与移动端缓冲／警告提示自动清除）见 [zero-beat-gui/README.md](zero-beat-gui/README.md) 与 [v0.1.1 测试版发布说明](zero-beat-gui/docs/release-notes-v0.1.1.md)。主仓库 `releases/latest` 继续是 TUI v0.7.0。已完成的评论、相关推荐、用户／歌手主页、播客电台、键盘交互及同步调整汇总在 [0.8.0 更新说明](zero-beat-tui/docs/release-notes-v0.8.0.md)。本地构建的 `0.8.0` 标识不代表 TUI 正式发版。
+> **Android GUI v0.1.1 测试补丁版已发布，桌面端暂缓。TUI / core v0.8.0 仍未发布。** 最新手机 arm64 安装包在 [zero-beat-gui v0.1.1](https://github.com/Sheyiyuan/zero-beat-gui/releases/tag/v0.1.1)，GUI 概览与补丁变更（含网易云歌词 `weapi` 修复与移动端缓冲／警告提示自动清除）见 [zero-beat-gui/README.md](zero-beat-gui/README.md) 与 [v0.1.1 测试版发布说明](zero-beat-gui/docs/release-notes-v0.1.1.md)。主仓库 `releases/latest` 为 TUI v0.7.1（在 v0.7.0 基础上补丁修复网易云歌词 `weapi` 解析）。已完成的评论、相关推荐、用户／歌手主页、播客电台、键盘交互及同步调整汇总在 [0.8.0 更新说明](zero-beat-tui/docs/release-notes-v0.8.0.md)。本地构建的 `0.8.0` 标识不代表 TUI 正式发版。
 
 ## 仓库关系
 
