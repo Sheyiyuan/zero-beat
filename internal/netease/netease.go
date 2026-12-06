@@ -6,6 +6,7 @@
 package netease
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -39,6 +40,7 @@ const (
 	sessionAppVer = "8.10.35"
 
 	refreshAPI = musicHost + "/weapi/login/token/refresh"
+	lyricAPI   = musicHost + "/weapi/song/lyric"
 )
 
 var (
@@ -712,22 +714,71 @@ func qualityLabel(level string, br int) string {
 }
 
 // Lyrics 实现 source.Source。
+//
+// 协议库的 LyricService 走的是旧 linuxapi（/api/linux/forward），容易触发风控
+// 返回 HTML，且底层 CreateRequest 在 JSON 提取 code 失败时会把状态伪装成 200。
+// 这里直接走 weapi/song/lyric，并校验 HTTP 状态码。
 func (c *Client) Lyrics(ctx context.Context, ref source.Ref) ([]lyrics.Line, string, error) {
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
-	svc := &neaservice.LyricService{ID: ref.ExternalID}
-	code, body := svc.Lyric()
-	if code != 200 {
-		return nil, "", &APIError{Code: int(code), Message: "歌词不可用", Path: "song/lyric"}
+	body, err := c.fetchLyrics(ctx, ref.ExternalID)
+	if err != nil {
+		return nil, "", err
 	}
 	lines, err := parseLyrics(body)
 	if err != nil || len(lines) == 0 {
 		return nil, "", err
 	}
 	return lines, "网易云歌词", nil
+}
+
+func (c *Client) fetchLyrics(ctx context.Context, id string) ([]byte, error) {
+	jar := neautil.GetGlobalCookieJar()
+	params, err := neautil.ApiParamsEncode(map[string]interface{}{
+		"id":         id,
+		"lv":         -1,
+		"kv":         -1,
+		"tv":         -1,
+		"os":         sessionOS,
+		"csrf_token": neautil.GetCsrfToken(jar),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("netease: 编码歌词请求: %w", err)
+	}
+	form := url.Values{}
+	for k, v := range params {
+		form.Set(k, v)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, lyricAPI, strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, fmt.Errorf("netease: 构造歌词请求: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("User-Agent", defaultUA)
+	req.Header.Set("Referer", musicHost)
+
+	timeout := neautil.HTTPClientTimeout
+	if timeout <= 0 {
+		timeout = 20 * time.Second
+	}
+	client := &http.Client{Timeout: timeout, Jar: jar}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("netease: 请求歌词失败: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, fmt.Errorf("netease: 读取歌词响应: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("netease: 歌词接口返回 HTTP %d", resp.StatusCode)
+	}
+	return body, nil
 }
 
 func parseLyrics(body []byte) ([]lyrics.Line, error) {
@@ -744,6 +795,9 @@ func parseLyrics(body []byte) ([]lyrics.Line, error) {
 		} `json:"tlyric"`
 	}
 	if err := json.Unmarshal(body, &data); err != nil {
+		if bytes.HasPrefix(bytes.TrimSpace(body), []byte("<")) {
+			return nil, fmt.Errorf("netease: 歌词接口返回了非 JSON 页面（可能触发风控或网络异常）")
+		}
 		return nil, fmt.Errorf("netease: 解析歌词响应: %w", err)
 	}
 	if data.Code != 0 && data.Code != 200 {

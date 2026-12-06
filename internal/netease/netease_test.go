@@ -3,6 +3,9 @@ package netease
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -321,4 +324,66 @@ func TestEnsureCsrf(t *testing.T) {
 	if second := c.Session()["__csrf"]; second != first {
 		t.Fatalf("已有 __csrf 时不应重新生成: %q -> %q", first, second)
 	}
+}
+
+type lyricTestTransport func(*http.Request) (*http.Response, error)
+
+func (f lyricTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestLyricsUsesWeapiAndHandlesNonJSON(t *testing.T) {
+	c := New()
+	ref := source.Ref{Source: source.NetEase, ExternalID: "12345"}
+
+	t.Run("weapi success", func(t *testing.T) {
+		old := http.DefaultTransport
+		t.Cleanup(func() { http.DefaultTransport = old })
+		http.DefaultTransport = lyricTestTransport(func(r *http.Request) (*http.Response, error) {
+			if r.Method != http.MethodPost || r.URL.Path != "/weapi/song/lyric" {
+				t.Fatalf("应走 POST /weapi/song/lyric，实际 %s %s", r.Method, r.URL.Path)
+			}
+			if err := r.ParseForm(); err != nil {
+				t.Fatalf("解析表单失败: %v", err)
+			}
+			if r.Form.Get("params") == "" || r.Form.Get("encSecKey") == "" {
+				t.Fatalf("缺少 weapi 加密参数: %v", r.Form)
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"code":200,"lrc":{"lyric":"[00:01.00]第一句"}}`)),
+				Request:    r,
+			}, nil
+		})
+		lines, label, err := c.Lyrics(context.Background(), ref)
+		if err != nil {
+			t.Fatalf("获取歌词失败: %v", err)
+		}
+		if label != "网易云歌词" || len(lines) != 1 || lines[0].Text != "第一句" {
+			t.Fatalf("歌词结果不符: label=%q lines=%+v", label, lines)
+		}
+	})
+
+	t.Run("http error status", func(t *testing.T) {
+		old := http.DefaultTransport
+		t.Cleanup(func() { http.DefaultTransport = old })
+		http.DefaultTransport = lyricTestTransport(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusForbidden,
+				Header:     http.Header{"Content-Type": []string{"text/html"}},
+				Body:       io.NopCloser(strings.NewReader("<html><body>403 Forbidden</body></html>")),
+				Request:    r,
+			}, nil
+		})
+		_, _, err := c.Lyrics(context.Background(), ref)
+		if err == nil || !strings.Contains(err.Error(), "HTTP 403") {
+			t.Fatalf("非 200 状态码应直接报错，实际: %v", err)
+		}
+	})
+
+	t.Run("html body with 200", func(t *testing.T) {
+		_, err := parseLyrics([]byte("  <!DOCTYPE html><html><body>blocked</body></html>"))
+		if err == nil || !strings.Contains(err.Error(), "非 JSON 页面") {
+			t.Fatalf("HTML 响应应给出明确提示，实际: %v", err)
+		}
+	})
 }
