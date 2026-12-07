@@ -39,8 +39,9 @@ const (
 	sessionOS     = "pc"
 	sessionAppVer = "8.10.35"
 
-	refreshAPI = musicHost + "/weapi/login/token/refresh"
-	lyricAPI   = musicHost + "/weapi/song/lyric"
+	refreshAPI  = musicHost + "/weapi/login/token/refresh"
+	lyricAPI    = musicHost + "/weapi/song/lyric"
+	playlistAPI = musicHost + "/weapi/v6/playlist/detail"
 )
 
 var (
@@ -605,20 +606,28 @@ func (c *Client) Track(ctx context.Context, ref source.Ref) (source.Track, error
 }
 
 func parseSongDetail(body []byte) (source.Track, error) {
+	songs, err := parseSongDetails(body)
+	if err != nil {
+		return source.Track{}, err
+	}
+	if len(songs) == 0 {
+		return source.Track{}, fmt.Errorf("netease: 歌曲不存在")
+	}
+	return songs[0].track(), nil
+}
+
+func parseSongDetails(body []byte) ([]neSong, error) {
 	var data struct {
 		Code  int      `json:"code"`
 		Songs []neSong `json:"songs"`
 	}
 	if err := json.Unmarshal(body, &data); err != nil {
-		return source.Track{}, fmt.Errorf("netease: 解析歌曲信息: %w", err)
+		return nil, fmt.Errorf("netease: 解析歌曲信息: %w", err)
 	}
 	if data.Code != 0 && data.Code != 200 {
-		return source.Track{}, &APIError{Code: data.Code, Message: "歌曲信息不可用", Path: "song/detail"}
+		return nil, &APIError{Code: data.Code, Message: "歌曲信息不可用", Path: "song/detail"}
 	}
-	if len(data.Songs) == 0 {
-		return source.Track{}, fmt.Errorf("netease: 歌曲不存在")
-	}
-	return data.Songs[0].track(), nil
+	return data.Songs, nil
 }
 
 func levelFor(q source.Quality) neaservice.SongQualityLevel {
@@ -736,25 +745,29 @@ func (c *Client) Lyrics(ctx context.Context, ref source.Ref) ([]lyrics.Line, str
 }
 
 func (c *Client) fetchLyrics(ctx context.Context, id string) ([]byte, error) {
-	jar := neautil.GetGlobalCookieJar()
-	params, err := neautil.ApiParamsEncode(map[string]interface{}{
-		"id":         id,
-		"lv":         -1,
-		"kv":         -1,
-		"tv":         -1,
-		"os":         sessionOS,
-		"csrf_token": neautil.GetCsrfToken(jar),
+	return fetchWeAPI(ctx, lyricAPI, "歌词", 4<<20, map[string]interface{}{
+		"id": id,
+		"lv": -1,
+		"kv": -1,
+		"tv": -1,
 	})
+}
+
+func fetchWeAPI(ctx context.Context, endpoint, label string, maxResponseBytes int64, payload map[string]interface{}) ([]byte, error) {
+	jar := neautil.GetGlobalCookieJar()
+	payload["os"] = sessionOS
+	payload["csrf_token"] = neautil.GetCsrfToken(jar)
+	params, err := neautil.ApiParamsEncode(payload)
 	if err != nil {
-		return nil, fmt.Errorf("netease: 编码歌词请求: %w", err)
+		return nil, fmt.Errorf("netease: 编码%s请求: %w", label, err)
 	}
 	form := url.Values{}
 	for k, v := range params {
 		form.Set(k, v)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, lyricAPI, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		return nil, fmt.Errorf("netease: 构造歌词请求: %w", err)
+		return nil, fmt.Errorf("netease: 构造%s请求: %w", label, err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("User-Agent", defaultUA)
@@ -767,16 +780,25 @@ func (c *Client) fetchLyrics(ctx context.Context, id string) ([]byte, error) {
 	client := &http.Client{Timeout: timeout, Jar: jar}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("netease: 请求歌词失败: %w", err)
+		return nil, fmt.Errorf("netease: 请求%s失败: %w", label, err)
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil, fmt.Errorf("netease: 读取歌词响应: %w", err)
-	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("netease: 歌词接口返回 HTTP %d", resp.StatusCode)
+		var status struct {
+			Code int `json:"code"`
+		}
+		if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&status) == nil && isAuthCode(status.Code) {
+			return nil, apiError(status.Code, label+"不可用", req.URL.Path)
+		}
+		return nil, fmt.Errorf("netease: %s接口返回 HTTP %d", label, resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("netease: 读取%s响应: %w", label, err)
+	}
+	if int64(len(body)) > maxResponseBytes {
+		return nil, fmt.Errorf("netease: %s响应过大", label)
 	}
 	return body, nil
 }
@@ -962,12 +984,62 @@ func (c *Client) PlaylistTracks(ctx context.Context, remoteID string) ([]source.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	svc := &neaservice.PlaylistDetailService{Id: strconv.FormatInt(id, 10), S: "8"}
-	code, body := svc.PlaylistDetail()
-	if code != 200 {
-		return nil, apiError(int(code), "歌单不可用", "playlist/detail")
+	body, err := fetchWeAPI(ctx, playlistAPI, "歌单详情", 16<<20, map[string]interface{}{
+		"id":        strconv.FormatInt(id, 10),
+		"n":         "100000",
+		"s":         "8",
+		"timestamp": strconv.FormatInt(time.Now().UnixMilli(), 10),
+	})
+	if err != nil {
+		return nil, err
 	}
-	return parsePlaylistTracks(body)
+	detail, err := parsePlaylistDetail(body)
+	if err != nil {
+		return nil, err
+	}
+	if len(detail.order) == 0 {
+		return detail.tracks, nil
+	}
+	byID := make(map[string]source.Track, len(detail.order))
+	for _, track := range detail.tracks {
+		byID[track.ExternalID] = track
+	}
+	missing := make([]string, 0)
+	for _, id := range detail.order {
+		if _, ok := byID[id]; !ok {
+			missing = append(missing, id)
+		}
+	}
+	const batchSize = 100
+	for start := 0; start < len(missing); start += batchSize {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		end := min(start+batchSize, len(missing))
+		svc := &neaservice.SongDetailService{Ids: strings.Join(missing[start:end], ",")}
+		code, body := svc.SongDetail()
+		if code != 200 {
+			return nil, apiError(int(code), "歌曲信息不可用", "song/detail")
+		}
+		songs, err := parseSongDetails(body)
+		if err != nil {
+			return nil, err
+		}
+		for _, song := range songs {
+			track := song.track()
+			byID[track.ExternalID] = track
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	tracks := make([]source.Track, 0, len(detail.order))
+	for _, id := range detail.order {
+		if track, ok := byID[id]; ok {
+			tracks = append(tracks, track)
+		}
+	}
+	return tracks, nil
 }
 
 // AddToPlaylist 实现 source.PlaylistWriter：把一首歌加入当前账号的网易云歌单。
@@ -1060,34 +1132,56 @@ func parsePlaylistWriteResponse(body []byte) error {
 	return nil
 }
 
-func parsePlaylistTracks(body []byte) ([]source.Track, error) {
+type playlistDetail struct {
+	tracks []source.Track
+	order  []string
+}
+
+func parsePlaylistDetail(body []byte) (playlistDetail, error) {
 	var data struct {
 		Code   int `json:"code"`
-		Result struct {
+		Result *struct {
 			Tracks []neSong `json:"tracks"`
 		} `json:"result"`
-		Playlist struct {
-			Tracks []neSong `json:"tracks"`
+		Playlist *struct {
+			Tracks   []neSong `json:"tracks"`
+			TrackIDs []struct {
+				ID int64 `json:"id"`
+			} `json:"trackIds"`
 		} `json:"playlist"`
 	}
 	if err := json.Unmarshal(body, &data); err != nil {
-		return nil, fmt.Errorf("netease: 解析歌单详情: %w", err)
+		return playlistDetail{}, fmt.Errorf("netease: 解析歌单详情: %w", err)
 	}
-	if data.Code != 0 && data.Code != 200 {
-		return nil, apiError(data.Code, "歌单不可用", "playlist/detail")
+	if data.Code != 200 {
+		return playlistDetail{}, apiError(data.Code, "歌单不可用", "playlist/detail")
 	}
-	raw := data.Result.Tracks
-	if len(raw) == 0 {
-		raw = data.Playlist.Tracks // v3 /playlist/detail 把 tracks 放在 playlist 下
+	if data.Result == nil && data.Playlist == nil {
+		return playlistDetail{}, fmt.Errorf("netease: 歌单详情响应缺少歌单")
 	}
-	out := make([]source.Track, 0, len(raw))
-	for _, s := range raw {
-		if s.ID == 0 {
-			continue
+	var raw []neSong
+	if data.Result != nil {
+		raw = data.Result.Tracks
+	}
+	var detail playlistDetail
+	if data.Playlist != nil {
+		if len(raw) == 0 {
+			raw = data.Playlist.Tracks
 		}
-		out = append(out, s.track())
+		detail.order = make([]string, 0, len(data.Playlist.TrackIDs))
+		for _, track := range data.Playlist.TrackIDs {
+			if track.ID != 0 {
+				detail.order = append(detail.order, strconv.FormatInt(track.ID, 10))
+			}
+		}
 	}
-	return out, nil
+	detail.tracks = make([]source.Track, 0, len(raw))
+	for _, song := range raw {
+		if song.ID != 0 {
+			detail.tracks = append(detail.tracks, song.track())
+		}
+	}
+	return detail, nil
 }
 
 func parseAccount(body []byte) (source.User, error) {

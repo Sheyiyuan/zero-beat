@@ -167,16 +167,62 @@ func TestParsePlaylistTracksSupportsBothShapes(t *testing.T) {
 	resultShape := []byte(`{"code":200,"result":{"tracks":[
 		{"id":1,"name":"A","duration":100000,"fee":0,"ar":[{"name":"歌手"}],"al":{"name":"专辑"}}
 	]}}`)
-	tracks, err := parsePlaylistTracks(resultShape)
-	if err != nil || len(tracks) != 1 || tracks[0].Duration != 100 {
-		t.Fatalf("result.tracks 解析失败: %+v %v", tracks, err)
+	detail, err := parsePlaylistDetail(resultShape)
+	if err != nil || len(detail.tracks) != 1 || detail.tracks[0].Duration != 100 {
+		t.Fatalf("result.tracks 解析失败: %+v %v", detail, err)
 	}
 	playlistShape := []byte(`{"code":200,"playlist":{"tracks":[
 		{"id":2,"name":"B","dt":223000,"artists":[{"name":"歌手2"}],"album":{"name":"专辑2"}}
 	]}}`)
-	tracks, err = parsePlaylistTracks(playlistShape)
-	if err != nil || len(tracks) != 1 || tracks[0].Duration != 223 || tracks[0].Artist != "歌手2" {
-		t.Fatalf("playlist.tracks 解析失败: %+v %v", tracks, err)
+	detail, err = parsePlaylistDetail(playlistShape)
+	if err != nil || len(detail.tracks) != 1 || detail.tracks[0].Duration != 223 || detail.tracks[0].Artist != "歌手2" {
+		t.Fatalf("playlist.tracks 解析失败: %+v %v", detail, err)
+	}
+}
+
+func TestPlaylistTracksUsesWeapiAndFillsMissingTracks(t *testing.T) {
+	c := New()
+	old := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = old })
+	calls := 0
+	http.DefaultTransport = testTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.Method != http.MethodPost {
+			t.Fatalf("应走 POST，实际 %s", r.Method)
+		}
+		if err := r.ParseForm(); err != nil || r.Form.Get("params") == "" || r.Form.Get("encSecKey") == "" {
+			t.Fatalf("应发送 weapi 加密参数: %v", err)
+		}
+		var body string
+		switch {
+		case calls == 1 && r.URL.Path == "/weapi/v6/playlist/detail":
+			body = `{"code":200,"playlist":{"trackIds":[{"id":3},{"id":1},{"id":2}],"tracks":[{"id":1,"name":"A"}]}}`
+		case calls == 2 && r.URL.Path == "/weapi/v3/song/detail":
+			body = `{"code":200,"songs":[{"id":2,"name":"B"},{"id":3,"name":"C"}]}`
+		default:
+			t.Fatalf("意外请求 %d: %s", calls, r.URL.Path)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})
+	tracks, err := c.PlaylistTracks(context.Background(), "12345")
+	if err != nil || len(tracks) != 3 || tracks[0].Title != "C" || tracks[1].Title != "A" || tracks[2].Title != "B" {
+		t.Fatalf("应按歌单顺序补全曲目: %+v %v", tracks, err)
+	}
+}
+
+func TestPlaylistTracksReportsHTTPFailure(t *testing.T) {
+	c := New()
+	old := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = old })
+	http.DefaultTransport = testTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusBadGateway,
+			Body:       io.NopCloser(strings.NewReader("<html>Bad Gateway</html>")),
+			Request:    r,
+		}, nil
+	})
+	if _, err := c.PlaylistTracks(context.Background(), "12345"); err == nil || !strings.Contains(err.Error(), "HTTP 502") {
+		t.Fatalf("歌单请求应报告 HTTP 502: %v", err)
 	}
 }
 
@@ -326,9 +372,9 @@ func TestEnsureCsrf(t *testing.T) {
 	}
 }
 
-type lyricTestTransport func(*http.Request) (*http.Response, error)
+type testTransport func(*http.Request) (*http.Response, error)
 
-func (f lyricTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func (f testTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestLyricsUsesWeapiAndHandlesNonJSON(t *testing.T) {
 	c := New()
@@ -337,7 +383,7 @@ func TestLyricsUsesWeapiAndHandlesNonJSON(t *testing.T) {
 	t.Run("weapi success", func(t *testing.T) {
 		old := http.DefaultTransport
 		t.Cleanup(func() { http.DefaultTransport = old })
-		http.DefaultTransport = lyricTestTransport(func(r *http.Request) (*http.Response, error) {
+		http.DefaultTransport = testTransport(func(r *http.Request) (*http.Response, error) {
 			if r.Method != http.MethodPost || r.URL.Path != "/weapi/song/lyric" {
 				t.Fatalf("应走 POST /weapi/song/lyric，实际 %s %s", r.Method, r.URL.Path)
 			}
@@ -366,7 +412,7 @@ func TestLyricsUsesWeapiAndHandlesNonJSON(t *testing.T) {
 	t.Run("http error status", func(t *testing.T) {
 		old := http.DefaultTransport
 		t.Cleanup(func() { http.DefaultTransport = old })
-		http.DefaultTransport = lyricTestTransport(func(r *http.Request) (*http.Response, error) {
+		http.DefaultTransport = testTransport(func(r *http.Request) (*http.Response, error) {
 			return &http.Response{
 				StatusCode: http.StatusForbidden,
 				Header:     http.Header{"Content-Type": []string{"text/html"}},
