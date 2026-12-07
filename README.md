@@ -4,7 +4,7 @@ zero-beat 的**集成与发布仓库**。共享业务、TUI、GUI 分别位于�
 
 TUI 的使用说明见 [zero-beat-tui](zero-beat-tui) 子模块。
 
-> **Android GUI v0.1.1 测试补丁版已发布，桌面端暂缓。TUI / core v0.8.0 仍未发布。** 最新手机 arm64 安装包在 [zero-beat-gui v0.1.1](https://github.com/Sheyiyuan/zero-beat-gui/releases/tag/v0.1.1)，GUI 概览与补丁变更（含网易云歌词 `weapi` 修复与移动端缓冲／警告提示自动清除）见 [zero-beat-gui/README.md](zero-beat-gui/README.md) 与 [v0.1.1 测试版发布说明](zero-beat-gui/docs/release-notes-v0.1.1.md)。主仓库 `releases/latest` 为 TUI v0.7.1（在 v0.7.0 基础上补丁修复网易云歌词 `weapi` 解析）。已完成的评论、相关推荐、用户／歌手主页、播客电台、键盘交互及同步调整汇总在 [0.8.0 更新说明](zero-beat-tui/docs/release-notes-v0.8.0.md)。本地构建的 `0.8.0` 标识不代表 TUI 正式发版。
+> **TUI v0.7.2 和 Android GUI v0.1.2 已发布，均修复网易云歌单加载。** [TUI Release](https://github.com/Sheyiyuan/zero-beat/releases/tag/v0.7.2) 提供 Linux、macOS 和 Windows 安装包。[Android arm64 测试包](https://github.com/Sheyiyuan/zero-beat-gui/releases/tag/v0.1.2) 使用新测试签名，从旧版升级请先同步或备份数据，再卸载旧版并安装。见 [Android v0.1.2 发布说明](zero-beat-gui/docs/release-notes-v0.1.2.md)。TUI / core v0.8.0 仍未发布，开发进度见 [0.8.0 更新说明](zero-beat-tui/docs/release-notes-v0.8.0.md)。
 
 ## 仓库关系
 
@@ -12,7 +12,7 @@ TUI 的使用说明见 [zero-beat-tui](zero-beat-tui) 子模块。
 | --- | --- | --- |
 | `zero-beat-core/` | [zero-beat-core](https://github.com/Sheyiyuan/zero-beat-core) | 共享 Go 模块：app/store/source/player/sync/media 等 |
 | `zero-beat-tui/` | [zero-beat-tui](https://github.com/Sheyiyuan/zero-beat-tui) | TUI 应用；`go.mod` 依赖 `zero-beat-core v0.8.0` |
-| `zero-beat-gui/` | [zero-beat-gui](https://github.com/Sheyiyuan/zero-beat-gui) | Flutter GUI。Android v0.1.1 测试补丁版已发布，桌面安装包暂缓 |
+| `zero-beat-gui/` | [zero-beat-gui](https://github.com/Sheyiyuan/zero-beat-gui) | Flutter GUI。Android v0.1.2 测试补丁版已发布，桌面安装包暂缓 |
 | `zero-beat-site/` | 本仓库普通目录 | VitePress 网站；读取 TUI/GUI 子模块文档 |
 | `docs/`、`assets/` | 本仓库 | 集成、架构与发布文档，以及网站品牌素材 |
 | `scripts/`、`Makefile` | 本仓库 | 统一检查、构建、打包与发布 |

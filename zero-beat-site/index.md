@@ -10,8 +10,8 @@ hero:
     alt: zero-beat 应用图标
   actions:
     - theme: brand
-      text: 下载 Android APK（v0.1.1 测试版）
-      link: https://github.com/Sheyiyuan/zero-beat-gui/releases/tag/v0.1.1
+      text: 下载 Android APK（v0.1.2 测试版）
+      link: https://github.com/Sheyiyuan/zero-beat-gui/releases/tag/v0.1.2
     - theme: alt
       text: 桌面终端安装
       link: '#downloads'
@@ -67,19 +67,19 @@ features:
   <div class="download-card download-card--featured">
     <div class="download-card-head">
       <strong>Android 移动端</strong>
-      <span class="download-badge download-badge--beta">v0.1.1 测试补丁版</span>
+      <span class="download-badge download-badge--beta">v0.1.2 测试补丁版</span>
     </div>
     <p>Flutter 图形界面 + Go 核心，支持后台播放、锁屏媒体控制、下载与 Git 同步。仅提供 <code>arm64-v8a</code> 侧载测试包。</p>
     <div class="download-actions">
-      <a class="download-btn download-btn--primary" href="https://github.com/Sheyiyuan/zero-beat-gui/releases/tag/v0.1.1">下载 v0.1.1 APK</a>
-      <a class="download-btn" href="./gui/release-notes-v0.1.1.html">发布说明</a>
+      <a class="download-btn download-btn--primary" href="https://github.com/Sheyiyuan/zero-beat-gui/releases/tag/v0.1.2">下载 v0.1.2 APK</a>
+      <a class="download-btn" href="./gui/release-notes-v0.1.2.html">发布说明</a>
     </div>
   </div>
 
   <div class="download-card">
     <div class="download-card-head">
       <strong>Linux / macOS（终端 TUI）</strong>
-      <span class="download-badge">v0.7.1 正式版</span>
+      <span class="download-badge">v0.7.2 正式版</span>
     </div>
     <p>一行脚本安装（需系统 <code>ffmpeg</code>）；Arch Linux 可通过 AUR 安装 <code>zero-beat-bin</code> 或 <code>zero-beat-git</code>。</p>
     <pre class="download-cmd"><code>curl -fsSLO https://github.com/Sheyiyuan/zero-beat/releases/latest/download/install.sh &amp;&amp; sh install.sh</code></pre>
@@ -92,7 +92,7 @@ features:
   <div class="download-card">
     <div class="download-card-head">
       <strong>Windows（终端 TUI）</strong>
-      <span class="download-badge">v0.7.1 预编译包</span>
+      <span class="download-badge">v0.7.2 预编译包</span>
     </div>
     <p>提供预编译 zip 压缩包，需自备 <code>ffmpeg</code> 与现代终端（如 Windows Terminal）。桌面端 GUI 安装包暂缓发布。</p>
     <div class="download-actions">
@@ -103,14 +103,14 @@ features:
 </div>
 
 <div class="release-note">
-  <strong>TUI v0.7.1 已发布</strong>
-  <span>修复网易云歌词 weapi 请求与非 JSON 响应报错（延续 v0.7.0 本地音乐库与同步 v2）</span>
-  <a href="https://github.com/Sheyiyuan/zero-beat/releases/tag/v0.7.1">发布说明 →</a>
+  <strong>TUI v0.7.2 已发布</strong>
+  <span>修复网易云歌单加载，并按原顺序补全大歌单曲目。</span>
+  <a href="https://github.com/Sheyiyuan/zero-beat/releases/tag/v0.7.2">发布说明 →</a>
 </div>
 
 > **v0.8.0 未发布**：评论、相关推荐、用户／歌手主页、播客电台与默认关闭的登录态同步已在开发版接入，等待桌面 GUI 与联合验收后统一发布。见 [0.8.0 更新说明](/changelog/v0.8.0)。
 >
-> **Android GUI v0.1.1 测试补丁版已发布**：仅手机 arm64 安装包，桌面端暂缓。可直接下载 [zero-beat-gui v0.1.1](https://github.com/Sheyiyuan/zero-beat-gui/releases/tag/v0.1.1)；本版重点修复网易云歌词 `weapi` 请求问题与移动端缓冲／警告提示自动清除问题，详见 [v0.1.1 测试版发布说明](/gui/release-notes-v0.1.1) 与 [v0.1.0 发布说明](/gui/release-notes-v0.1.0)。
+> **Android GUI v0.1.2 测试补丁版已发布**：仅手机 arm64 安装包，桌面端暂缓。可直接下载 [zero-beat-gui v0.1.2](https://github.com/Sheyiyuan/zero-beat-gui/releases/tag/v0.1.2)。本版修复网易云歌单加载并更换测试签名，旧版用户请先同步或备份数据，再卸载旧版并安装。详见 [v0.1.2 测试版发布说明](/gui/release-notes-v0.1.2) 与 [v0.1.0 发布说明](/gui/release-notes-v0.1.0)。
 
 <img src="/assets/readme/hero.svg" alt="zero-beat 零拍：两个平台，为你同频" style="width:100%;border-radius:12px" />
 
@@ -120,7 +120,7 @@ features:
 
 ## Android GUI 预览（测试版）
 
-与 TUI 共用 `zero-beat-core` 曲库、播放与跨设备同步能力；**v0.1.1 手机 arm64 测试补丁包**已发布（修复网易云歌词 `weapi` 与移动端缓冲／警告提示自动清除）。详见 [GUI 概览](/gui/) 与 [v0.1.1 测试版发布说明](/gui/release-notes-v0.1.1)。
+与 TUI 共用 `zero-beat-core` 曲库、播放与跨设备同步能力；**v0.1.2 手机 arm64 测试补丁包**已发布，修复网易云歌单加载。详见 [GUI 概览](/gui/) 与 [v0.1.2 测试版发布说明](/gui/release-notes-v0.1.2)。
 
 <div class="gui-preview-grid">
 <div class="gui-preview-card">
@@ -157,7 +157,7 @@ features:
 
 ## 文档地图
 
-- GUI：[开发概览](/gui/) · [v0.1.1 测试版发布说明](/gui/release-notes-v0.1.1) · [v0.1.0 测试版发布说明](/gui/release-notes-v0.1.0) · [双端设计预览](/gui/15-design-preview)
+- GUI：[开发概览](/gui/) · [v0.1.2 测试版发布说明](/gui/release-notes-v0.1.2) · [v0.1.0 测试版发布说明](/gui/release-notes-v0.1.0) · [双端设计预览](/gui/15-design-preview)
 - 用户先看：[安装](/guide/install) → [快速上手](/guide/quickstart) → [按键速查](/reference/keys)
 - 功能专题：[曲库与歌单](/guide/library)（含本地音乐库）、[播放与歌词](/guide/playback)（含歌词来源绑定）、[下载](/guide/download)、[跨设备同步](/guide/sync)、[系统媒体](/guide/sysmedia)、[主题与配色](/guide/theme)
 - 配置参考：[自定义快捷键](/reference/keymap)、[CLI 子命令](/reference/cli)

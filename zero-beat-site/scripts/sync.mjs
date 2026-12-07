@@ -112,7 +112,7 @@ for (const [index, page] of pages.entries()) {
     .replace(imgRe, (_, pre, target, post) => pre + rewrite(target, from) + post)
   const title = manifest[index].title
   const frontmatter = `---\ntitle: ${JSON.stringify(title)}\n---\n`
-  const notice = page.source === gui ? '\n::: info GUI 文档与测试版状态\nAndroid GUI 已发布 v0.1.1 测试补丁版，桌面端暂缓。本栏目区分已实现、自动验证与设备验证状态。\n:::\n\n' : ''
+  const notice = page.source === gui ? '\n::: info GUI 文档与测试版状态\nAndroid GUI 已发布 v0.1.2 测试补丁版，桌面端暂缓。本栏目区分已实现、自动验证与设备验证状态。\n:::\n\n' : ''
   const content = body.startsWith('---\n')
     ? body.replace(/^(---\n[\s\S]*?\n---\n)/, '$1' + notice)
     : frontmatter + notice + body
