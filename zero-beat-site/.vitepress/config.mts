@@ -23,7 +23,7 @@ const order = {
     'limitations',
     'privacy',
   ],
-  reference: ['keys', 'keymap', 'cli'],
+  reference: ['keys', 'keymap', 'cli', 'control-protocol'],
 }
 
 function group(title, dir, ranked) {
@@ -82,7 +82,13 @@ export default defineConfig({
           { text: '已知限制', link: '/guide/limitations' },
         ]
       },
-      { text: 'TUI 参考', activeMatch: '/reference/', link: '/reference/keys' },
+      {
+        text: 'TUI 参考', activeMatch: '/reference/', items: [
+          { text: '按键速查', link: '/reference/keys' },
+          { text: 'CLI 与 MCP', link: '/reference/cli' },
+          { text: '本机控制与事件协议', link: '/reference/control-protocol' },
+        ],
+      },
       { text: 'TUI 更新', activeMatch: '/changelog/', items: changelog.slice(0, 3) },
       { text: '移动端 / GUI', activeMatch: '/gui/', link: '/gui/' },
     ],
@@ -118,6 +124,7 @@ export default defineConfig({
       pattern: ({ filePath }) => {
         // 此函数会被序列化到客户端，所有映射都在函数内，不能闭包引用 manifest。
         if (filePath === 'index.md') return 'https://github.com/Sheyiyuan/zero-beat/edit/main/zero-beat-site/index.md'
+        if (filePath === 'reference/control-protocol.md') return 'https://github.com/Sheyiyuan/zero-beat/edit/main/docs/zero-control-protocol.md'
         if (filePath.startsWith('gui/')) {
           const source = filePath === 'gui/index.md' ? 'README.md' : 'docs/' + filePath.slice(4).replace(/(^|\/)index\.md$/, '$1README.md')
           return 'https://github.com/Sheyiyuan/zero-beat-gui/edit/main/' + source

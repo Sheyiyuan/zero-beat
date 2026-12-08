@@ -94,6 +94,39 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 - 用途：同步口令的 Argon2id / HKDF / XChaCha20-Poly1305，CLI 无回显读取口令，以及本地歌词文本的 Unicode 归一化与 GB18030 解码。
 - 项目：https://pkg.go.dev/golang.org/x/crypto 、https://pkg.go.dev/golang.org/x/term 、https://pkg.go.dev/golang.org/x/text
 
+## Gorilla WebSocket
+
+Gorilla WebSocket v1.5.3 采用 BSD-2-Clause 许可，用于可选的本机 WebSocket 控制通道。 [Gorilla WebSocket](https://github.com/gorilla/websocket)
+
+```text
+Copyright (c) 2013 The Gorilla WebSocket Authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+  Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+  Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## Go MCP SDK
+
+Go MCP SDK v1.4.0 用于 `zero mcp` 的 stdio 接口。上游许可文件包含 Apache-2.0 及仍采用 MIT 许可的贡献。 [上游许可](https://github.com/modelcontextprotocol/go-sdk/blob/v1.4.0/LICENSE)
+
 ## 其他
 
 其余 Go 依赖及版本见 [core/go.mod](zero-beat-core/go.mod) 和 [TUI/go.mod](zero-beat-tui/go.mod)；许可信息随各模块分发。

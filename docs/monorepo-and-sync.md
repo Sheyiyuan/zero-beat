@@ -1,6 +1,6 @@
 # 模块迁移与双 Git 后端
 
-本次已运行的检查和环境阻塞见[本地验证记录](implementation-validation.md)；TUI 自动测试已跑通，手工音频、真机与发布验收尚未完成。
+早期模块迁移见[本地验证记录](implementation-validation.md)。本轮 TUI 变更和验证记录见 [v0.8.0 更新说明](../zero-beat-tui/docs/release-notes-v0.8.0.md)。
 
 ## 当前结构
 
@@ -10,29 +10,30 @@ zero-beat 是集成与发布主仓库，根目录管理 `go.work`、CI 与应用
 | --- | --- |
 | zero-beat-core | 公开业务包、媒体类型、数据和同步 |
 | zero-beat-tui | zero-beat-tui/cmd/zero、终端界面、桌面音频和媒体控制 |
-| zero-beat-gui | 导入的 GUI 设计文档，未来 Flutter 与 RPC 入口 |
+| zero-beat-gui | Flutter 应用、原生 Core 桥接、RPC 与设计文档 |
 | zero-beat-site | 主仓库普通目录：VitePress、导航、主题和文档生成 |
 
-两个 Go module 分别为 `github.com/sheyiyuan/zero-beat-core` 和 `github.com/sheyiyuan/zero-beat-tui`。根 `go.work` 用于本地联调。GUI 目前没有 Go module；实现入口后再加入工作区。原 GUI 仓库保留历史，导入来源见 [IMPORT](../zero-beat-gui/IMPORT.md)。
+Core、TUI 和 GUI 的 Go 模块通过根 `go.work` 进行本地联调。原 GUI 仓库保留历史，导入来源见 [IMPORT](../zero-beat-gui/IMPORT.md)。
 
-core 不依赖 TUI、Bubble Tea、oto 或 DBus。完整 Session 门面和 Android 下载适配尚未实现；本轮保持原业务接口和桌面下载行为。GUI 将独立打包，Dart 包标识使用 zero_beat_gui。
+Core 提供共享 Session，TUI 和 GUI 各自接入界面和播放后端。GUI 独立打包，Dart 包标识为 `zero_beat_gui`。
 
 迁移清单：原 `internal/{app,bili,config,cover,download,downloader,instance,library,lrclib,lyrics,netease,player,source,store,sync}` 移到 core 的公开包；纯媒体类型归 core/media，键位解析与校验归 core/keymap。原 `cmd/zero`、`internal/{audio,control,desktop,sysmedia,tui}` 与嵌入图标包归 TUI；TUI/internal/keymap 只适配 Bubble Tea 按键。网站源码位于主仓库 zero-beat-site，用户内容从 TUI/GUI 子模块生成，根 assets 提供品牌素材。网站迁移来源见 [IMPORT](../zero-beat-site/IMPORT.md)。
 
 ## 构建与发布
 
-**当前 v0.8.0 未发布。** core / TUI 的已完成改动归入 [0.8.0 更新说明](../zero-beat-tui/docs/release-notes-v0.8.0.md)，等待桌面 GUI 与联合验收后统一发布；以下标签与打包顺序仅用于届时发布，本地版本标识不代表已经发布。Android GUI 可以单独发布 v0.1.0 测试包，且必须标为预发布。不要在主仓库创建 `v0.1.0`：`v*` 标签会走 TUI 的 GoReleaser，非预发布还会替换 `releases/latest`。
+TUI 稳定安装包由集成仓库分发。Android 0.1.x 测试包由 GUI 仓库独立发布，桌面 GUI 暂缓。 [TUI Releases](https://github.com/Sheyiyuan/zero-beat/releases/latest) [GUI 测试版](https://github.com/Sheyiyuan/zero-beat-gui/releases)
 
 - 所有命令统一从仓库根目录执行：`make help` 查看入口，`make check` 检查两个模块与文档，`make build` 输出 bin/zero。
 - `make verify` 汇总本地验收：`check`、独立模块消费、四平台 core 依赖检查、站点构建；真实设备与托管 Git 服务仍需单独验证。
-- 站点统一用 `make site-install` / `make site-build` 构建（内部调用 `pnpm`），不再要求进入 `zero-beat-site` 手动执行；TUI 用户文档来源为 `zero-beat-tui/docs/`，GUI 设计文档来源为 `zero-beat-gui/`。TUI 原页面地址保持不变，GUI 使用 `/gui/`；生成页面不提交。
+- 在主仓库运行 `make site-install` 或 `make site-build`。网站读取 `zero-beat-tui/docs/` 和 `zero-beat-gui/` 的文档，也把本仓库的[控制协议](zero-control-protocol.md)同步到 `/reference/control-protocol.html`。生成页面由 Pages 构建。
 - `make tidy` 使用临时模块代理整理依赖；不在 go.mod 提交兄弟模块相对路径 replace。本地联调由 go.work 指向检出的 core；固定模块版本用于独立消费。
 - `make check-modules` 在临时消费目录、GOWORK=off 下运行 test/vet/build。
 - `python3 scripts/check-core-deps.py` 检查 Linux、macOS、Windows、Android 的核心依赖和编译；这不是 GUI 平台功能验收。
 - 网易云依赖的第三方 replace 必须出现在每个消费模块，不能仅依赖 core 的 replace。
-- 首次模块版本配套使用 v0.8.0。在 core 仓库发布 `v0.8.0`，再在 TUI 仓库发布 `v0.8.0`；最后更新主仓库指针，由主仓库 `v0.8.0` 触发现有应用发布流水线。组件仓库根模块不使用目录前缀标签。后续版本同样先 core 后 TUI，最后应用标签。
-- 保持 zero 命令、zero_<version>_<os>_<arch> 安装资产和 releases/latest 入口。未来 GUI 发布须设为非 latest，不抢占 TUI 安装入口。
-- 源码安装路径改为 `github.com/sheyiyuan/zero-beat-tui/cmd/zero@版本`；旧根模块路径仅对应历史版本。
+- TUI v0.8.0 使用包含网易云音轨 ID 校验的 Core v0.8.1。发布后续组件版本时，先确认固定的 Core 版本包含所需修复，更新 TUI 的 `go.mod`，并用 `GOWORK=off` 验证独立构建。 [Core v0.8.1](https://github.com/Sheyiyuan/zero-beat-core/tree/v0.8.1)
+- 独立构建通过后，发布 TUI 组件标签 `v0.8.0`，更新主仓库的 Core 和 TUI 子模块指针，再由主仓库 `v0.8.0` 标签触发应用打包流水线。各组件标签位于各自的模块仓库根目录。
+- TUI 继续使用 `zero` 命令、`zero_<version>_<os>_<arch>` 安装资产和 `releases/latest` 入口。GUI 通过独立仓库发布。
+- 源码构建使用带子模块的集成仓库检出，从根目录运行 `make build`。TUI 的依赖包含 Go 模块替换，源码构建由检出的模块配置处理。 [安装指南](../zero-beat-tui/docs/guide/install.md)
 - 当前检出没有 .aur 目录；外部 AUR 源码包维护者需更新构建工作目录，二进制包继续使用原资产名。
 
 ## 同步配置

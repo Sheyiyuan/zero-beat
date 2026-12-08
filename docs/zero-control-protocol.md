@@ -1,0 +1,160 @@
+# Zero 本机控制与事件协议
+
+运行中的 Zero TUI 持有唯一的播放会话。CLI、本机 WebSocket 和 MCP 工具通过这个会话读状态、发命令和读取事件。Unix socket 与 WebSocket 共用方法定义、权限判断、事件日志和游标。键盘、媒体键和自然播放引起的变化也写入这份日志。 [TUI 架构](../ARCHITECTURE.md)
+
+通过 `zero rpc <方法> [JSON 参数]` 调用 Unix socket 的结构化接口，通过 `zero events` 读取事件批次。`zero frame`、`zero +<按键>` 和 `zero +type` 继续走原有控制入口。结构化方法命名参考 GUI 本机 RPC，由 TUI 的播放会话执行。 [TUI CLI](../zero-beat-tui/docs/reference/cli.md#控制通道) [GUI RPC](../zero-beat-gui/docs/02-rpc.md#已实现方法api-1)
+
+## 请求类型
+
+| 类型 | 契约 |
+| --- | --- |
+| **Query** | 只读取播放、队列、曲库、设置或任务状态。可以查询远端数据，也可以保持一条事件读流。 |
+| **Command** | 请求变更播放、队列、曲库、设置或任务状态。服务器返回执行结果，异步操作先返回受理结果。 |
+| **Event** | 报告已经发生的状态变化。客户端按实例内的事件序号和游标消费。 |
+
+服务端为每个方法固定 Query 或 Command 类别。监控客户端可以只获得 Query 权限。`core.hello` 管理连接握手，返回协议版本及本连接可用的方法。它位于业务方法之外。`events.subscribe` 是流式 Query，订阅的建立和结束属于连接生命周期。
+
+Unix socket 位于 Zero 数据目录下的 `control.sock`。WebSocket **默认关闭**。执行 `zero tui --ws` 后，TUI 在 `127.0.0.1` 上选择空闲端口，在数据目录写入发现文件 `control-ws.json`，Unix 文件权限为 `0600`。文件提供 `url`、`query_token` 和 `command_token`。客户端发送 `core.hello` 并在 `params.token` 提交对应令牌。浏览器通过启动参数 `--ws-origin` 允许指定 Origin。TUI 正常退出时清理发现文件。
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"core.hello","params":{"token":"<query-token>"}}
+```
+
+Query 可以重新读取。Command 超时或断线后，客户端先用状态、任务结果或事件确认执行情况，再决定是否重发。尤其是 `player.next`、`player.toggle` 和入队操作，重复执行会产生新的动作。
+
+## MCP 客户端
+
+`zero mcp` 使用官方 Go SDK 提供标准输入输出（stdio）服务，并经本机 Unix socket 调用正在运行的 TUI。先以同一用户和配置目录启动 TUI，再在支持 `mcpServers` 的客户端配置 Zero 的绝对路径。
+
+```json
+{
+  "mcpServers": {
+    "zero": {
+      "command": "/home/me/.local/bin/zero",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+工具名以 `zero_` 开头，方法名中的点换成下划线，例如 `content.comments` 对应 `zero_content_comments`。客户端可从工具列表读取实际可用的方法和输入。MCP 的 `zero_events_read` 支持按游标补读；实时订阅使用下面的 Unix socket 或 WebSocket 接口。 [MCP 入口](../zero-beat-tui/cmd/zero/mcp.go)
+
+## Query 清单
+
+| 方法 | 输入与结果 |
+| --- | --- |
+| `player.state` | 返回当前曲目、播放状态、`position_ms`、`duration_ms`、模式、音量、静音、当前歌单、队列摘要和 `cursor`。快照与游标取自同一会话状态点。 |
+| `player.queue` | 按 `offset`、`limit` 分页返回队列项和当前索引，并返回 `queue_revision`。 |
+| `events.read` | 按可选的 `after` 游标补读一批事件。 |
+| `events.subscribe` | 按可选的 `after` 游标先补读，再推送后续事件。连接关闭时结束订阅。 |
+| `settings.get` | 读取音量、静音、音质、响度均衡、本地优先和睡眠定时等播放设置。 |
+| `library.playlists` | 读取本机已保存的歌单及导入副本。 |
+| `library.songs` | 按 `playlist_id`、`offset`、`limit` 读取歌单曲目。混合歌单返回已保存引用展开后的曲目。 |
+| `library.refs` | 读取混合歌单的引用列表。 |
+| `library.remote` | 列出指定音源的远端歌单，可以筛选可写目标。 |
+| `search.local` | 搜索本机已保存的曲目，可限定歌单。 |
+| `search.query` | 按关键词、页码和可选音源搜索在线曲目。结果提供可传给播放命令的曲目引用。 |
+| `source.open_link` | 解析支持的链接，返回曲目引用或匹配结果。 |
+| `content.comments` | 查询平台评论。参数为可选的 `song_id` 或 `track_ref`，以及从 1 开始的 `page`。使用平台默认排序和分页大小，返回 `comments`、`page` 和 `has_more`。 |
+| `content.related` | 用可选的 `song_id` 或 `track_ref` 查询相关推荐，可用 `size` 限制为 1–100 条。从 `candidates[].track.track_ref` 取可播放的引用。 |
+| `browse.roots` | 用可选的 `source` 筛选浏览入口，返回带 `browse_ref` 的 `entries`。 |
+| `browse.page` | 传 `browse_ref`（`source`、`kind`、可选 `id`）和可选 `page`（默认 1）。页面结果含 `entries`、`page` 和 `has_more`。 |
+| `browse.parse` | 传 `text` 解析支持的主页或电台链接，返回可传给 `browse.page` 的 `ref`。 |
+| `browse.profiles` | 用可选的 `song_id` 或 `track_ref` 查询曲目关联主页，可传 `authors_only: true` 只看歌手或主播。 |
+| `tasks.list`、`tasks.batch_result`、`tasks.folder_result` | 读取后台任务列表、进度和结果。 |
+
+公开的 `library.playlists`、`library.songs` 与限歌单的 `search.local` 使用本机已保存的视图。现有 Core 的相关方法可能补建默认或推荐歌单、刷新远端内容或重扫目录。宿主启动时完成歌单初始化，主动刷新和重扫分别通过 `library.refresh` 与 `library.folder.start` 执行。共用 Query 调用只读路径，会话凭据的保存由宿主单独处理。 [歌单初始化](../zero-beat-core/app/library.go) [曲目读取](../zero-beat-core/session/library.go) [限歌单搜索与会话保存](../zero-beat-core/session/features.go)
+
+`content.comments`、`content.related` 和 `browse.profiles` 省略曲目引用时使用当前曲目，显式指定时在 `song_id` 与 `track_ref` 中选一种。评论是只读的平台用户内容。网易云播客节目可以查询评论和所属电台，相关推荐按音源和曲目类型提供。 [内容查询实现](../zero-beat-tui/internal/tui/content_rpc.go)
+
+### 浏览网易云电台
+
+1. 用 `zero rpc browse.roots '{"source":"netease"}'` 查找入口。
+2. 将入口的 `entries[].browse_ref` 作为 `browse.page` 的 `browse_ref` 参数。选择一个电台，再传该电台条目的 `browse_ref` 打开节目列表。
+3. 取所选节目的 `entries[].track.track_ref`，作为 `player.play` 或 `player.enqueue` 的 `track_ref` 参数。查询该期评论时，同一个引用也可以传给 `content.comments`。
+
+## Command 清单
+
+| 方法 | 输入与行为 |
+| --- | --- |
+| `player.play` | 从 `song_id`、`track_ref`、`queue_index` 中选择一种曲目定位方式，可带 `start_at_ms`。 |
+| `player.pause`、`player.resume`、`player.toggle` | 暂停、继续或切换当前播放状态。 |
+| `player.stop` | 停止播放，保留队列。 |
+| `player.next`、`player.prev` | 按 TUI 的播放模式切换上下首。 |
+| `player.seek` | 按 `position_ms` 跳转到当前曲目的绝对位置。 |
+| `player.volume` | 设置 `volume`，范围为 `0–1`。 |
+| `player.mode` | 设置 `mode`，可用值为 `list_loop`、`loop_one`、`shuffle`、`ordered`。 |
+| `settings.set` | 用 `{key,value}` 更新播放偏好。支持 `muted`、`auto_gain`、`local_first`、`comp_db`、`song_comp_db`、`sleep_minutes` 和 `quality`。音质可设为 `auto`、`high` 或 `lossless`。 |
+| `player.enqueue`、`player.insert_next` | 将曲目追加到队尾，或插到当前曲目之后。 |
+| `player.queue_move`、`player.queue_remove` | 移动或移除队列项。 |
+| `player.queue_clear` | 清空待播队列，保留正在播放或暂停的当前曲目。 |
+| `library.batch` | 对一张歌单或一组曲目执行 `play`、`enqueue` 或 `next`。`play` 替换队列并起播。 |
+| `library.create`、`library.rename`、`library.delete`、`library.refresh` | 创建、改名、删除本地歌单或导入副本，或刷新歌单内容。 |
+| `library.batch.start` | 对 `target` 歌单批量 `add` 或 `remove`，返回 `task_id`。用 `playlist_id` 或显式曲目列表选择输入。 |
+| `library.refs.set`、`library.import_remote`、`library.unlock` | 更新混合歌单引用、导入远端歌单或将同步歌单转为本地歌单。 |
+| `library.folder.start` | `action` 取 `add`、`rescan` 或 `replace`。添加时传 `path`，重扫时传 `playlist_id`，更换目录时传两者。返回 `task_id`。 |
+| `tasks.cancel` | 请求取消指定的后台任务。 |
+
+播放和入队命令可直接使用推荐或节目返回的 `track_ref`。曲目信息缺失时，Zero 会尝试通过音源详情补齐。详情暂不可用时，仍可按引用继续处理播放或入队。
+
+使用队列索引的命令携带 `player.queue` 返回的 `queue_revision`。队列已变动时返回冲突，客户端重新读取队列后再定位目标。删除当前项时队列还有曲目就接着播，队列为空则停止。 [TUI 队列移除](../zero-beat-tui/internal/tui/model.go)
+
+TUI 等待流解析或编辑播放片段时，暂停、继续、播放切换和跳转命令会返回状态冲突。
+
+## Event 清单
+
+事件外层为 `{seq, type, time, data}`。`seq` 在同一实例中递增，`time` 为 UTC 时间。下表的 `track` 含 `id`、`title`、`artist`、`source`。
+
+| 事件 | 触发条件与 `data` |
+| --- | --- |
+| `track_changed` | 第一次成功起播或实际换歌。含 `track`、`playlist_id`。 |
+| `playback_playing` | 开始或恢复播放。含 `track`、`playlist_id`、可选 `reason`，续播为 `resumed`。 |
+| `playback_paused` | 进入暂停。含 `track`、`playlist_id`、`reason`，目前为 `user` 或 `sleep_timer`。 |
+| `track_ended` | 曲目自然播完或选定的播放片段结束。含 `track`、`playlist_id`、`reason`，取 `natural_end` 或 `clip_end`。 |
+| `play_mode_changed` | 模式实际变化。含 `previous_mode`、`mode`。 |
+| `queue_changed` | 队列成员或顺序变化。含 `action`、`length`，动作取 `replace`、`enqueue`、`insert_next`、`reorder`、`remove`、`clear`。 |
+| `playlist_changed` | 歌单发生变化。含 `action`、`playlist_id`、可选 `title` 和 `count`。动作取 `created`、`updated`、`tracks_changed`、`deleted`、`cloud_tracks_added`。 |
+| `active_playlist_changed` | 队列关联的播放歌单变化。含 `previous_playlist_id`、`playlist_id`，空字符串表示无关联歌单。 |
+| `playback_buffering` | 开始加载曲目。含 `track`、可选 `request_id`。 |
+| `playback_stopped` | 主动停止，或移除当前项后队列为空。含 `reason` 和可选 `track`。 |
+| `playback_failed` | 起播或播放最终失败。含可选 `track`、`request_id`，以及 `code`、`message`。 |
+| `playback_cancelled` | 待起播请求被停止或被更新的请求替代。含 `request_id`、`reason`。 |
+| `playback_seeked` | 跳转已生效。含 `track`、`previous_position_ms`、`position_ms`。 |
+| `playback_settings_changed` | 音量、静音、音质等设置实际变化。`changes` 包含变化的字段。 |
+| `queue_ended` | 顺序模式播到队尾，紧跟最后一首曲目的 `track_ended`。 |
+| `task_changed` | 歌单后台任务状态变化。含 `task_id`、`kind`、`state`，按需带进度或错误。 |
+
+一次操作可以产生多条事件，例如播放整张歌单会改变队列、歌单来源和当前曲目。自然播完后切到另一首时，依次记录 `track_ended`、`track_changed` 和 `playback_playing`。单曲循环同一首时记录 `track_ended` 和 `playback_playing`。手动跳到另一首时记录新曲目的换歌和起播事件。`playlist_changed.count` 在 `cloud_tracks_added` 中表示本次新增数，其他场景通常为歌单曲目数。 [事件实现](../zero-beat-tui/internal/tui/events.go) [云端加歌回执](../zero-beat-tui/internal/tui/model.go#L834)
+
+## 消息和重连
+
+结构化请求采用 JSON-RPC 信封。现有 CLI 通过 `control.sock` 发送 `{kind: ...}` 请求，由原控制入口解析。共用协议按请求信封分派，并复用同一份事件日志。 [现有 Unix socket 信封](../zero-beat-tui/internal/control/control.go#L62)
+
+RPC 的 `id` 配对单次请求和响应。返回 `started: true` 表示异步播放请求已受理，`request_id` 用来关联最终的 `playback_playing`、`playback_failed` 或 `playback_cancelled`。异步跳转成功时通过 `playback_seeked` 确认。显式重新起播同一首的请求也通过带 `request_id` 的 `playback_playing` 确认。顺序模式在队尾请求下一首时，可以返回 `started: false`。后台任务用 `task_id` 查询状态和结果。
+
+```jsonl
+{"jsonrpc":"2.0","id":7,"method":"player.next","params":{}}
+{"jsonrpc":"2.0","id":7,"result":{"request_id":42,"started":true}}
+```
+
+`events.read` 返回一个批次。实时订阅在确认后推送相同的批次。WebSocket 用 `events.batch` 通知承载，批次放在 `params`。每条 WebSocket 连接维护一条订阅，再次调用 `events.subscribe` 时从新的 `after` 位置替换订阅。Unix socket 可以用独立长连接承载订阅，`zero events --follow` 将批次逐行输出到 stdout。
+
+```json
+{
+  "events": [
+    {
+      "seq": 81,
+      "type": "play_mode_changed",
+      "time": "2026-12-08T02:00:00Z",
+      "data": {"previous_mode": "list_loop", "mode": "ordered"}
+    }
+  ],
+  "cursor": "<opaque-cursor>"
+}
+```
+
+1. 要建立初始状态时，先调用 `player.state`，再用该快照的游标订阅。只关心此后的变化时，可以省略 `after`，第一批返回当前游标。
+2. 按序处理批次，处理成功后保存 `cursor`。断线后用最后保存的游标补读或重新订阅。
+3. 收到 `reset` 时，从 `player.state` 取得新快照和游标，按需重读队列与歌单，然后续订。
+
+当前每个 TUI 实例在内存中保留最近 256 条事件。旧实例游标、已被覆盖的游标和无效游标分别返回 `instance_changed`、`cursor_expired`、`invalid_cursor`。当前 CLI 在重置批次返回新的末尾游标，可从该点继续监听。连续播放进度适合用 `player.state` 查询或即时通知，事件日志用于可补读的变化。 [事件缓冲区](../zero-beat-tui/internal/control/events.go) [CLI 游标用法](../zero-beat-tui/docs/reference/cli.md#播放事件)

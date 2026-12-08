@@ -1,4 +1,4 @@
-// 从主仓库锁定的 TUI/GUI 子模块生成页面；组件仓库维护原文，本站维护导航与主题。
+// 从主仓库和锁定的子模块生成页面；本站维护导航与主题。
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -30,6 +30,7 @@ for (const file of fs.readdirSync(path.join(tui, 'docs')).sort()) {
   const match = file.match(/^release-notes-(.+)\.md$/)
   if (match) push(tui, `docs/${file}`, `changelog/${match[1]}.md`, `/changelog/${match[1]}`)
 }
+push(repo, 'docs/zero-control-protocol.md', 'reference/control-protocol.md', '/reference/control-protocol')
 push(gui, 'README.md', 'gui/index.md', '/gui/')
 function addGUIDocs(dir = '') {
   for (const entry of fs.readdirSync(path.join(gui, 'docs', dir), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -112,7 +113,7 @@ for (const [index, page] of pages.entries()) {
     .replace(imgRe, (_, pre, target, post) => pre + rewrite(target, from) + post)
   const title = manifest[index].title
   const frontmatter = `---\ntitle: ${JSON.stringify(title)}\n---\n`
-  const notice = page.source === gui ? '\n::: info GUI 文档与测试版状态\nAndroid GUI 已发布 v0.1.2 测试补丁版，桌面端暂缓。本栏目区分已实现、自动验证与设备验证状态。\n:::\n\n' : ''
+  const notice = page.source === gui ? '\n::: info GUI 发布与验收\nAndroid GUI v0.1.x 测试版提供手机 arm64 安装包。Linux 桌面可本地构建，桌面安装包暂缓。 [GUI 测试版下载](https://github.com/Sheyiyuan/zero-beat-gui/releases)\n:::\n\n' : ''
   const content = body.startsWith('---\n')
     ? body.replace(/^(---\n[\s\S]*?\n---\n)/, '$1' + notice)
     : frontmatter + notice + body
@@ -125,4 +126,4 @@ fs.writeFileSync(path.join(site, '.vitepress/manifest.json'), JSON.stringify(man
 function titleOf(body, fallback) {
   return (body.match(/^#\s+(.+)$/m)?.[1] || fallback).trim()
 }
-console.log(`已同步 ${pages.length} 个页面：TUI 用户文档与 GUI 开发文档`)
+console.log(`已同步 ${pages.length} 个页面：TUI 用户文档、本机控制协议与 GUI 开发文档`)

@@ -46,7 +46,7 @@ features:
   - icon: >-
         <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/></g></svg>
     title: 跨设备同步
-    details: 歌单、键位、注释与加密登录态同步到你自己的 git 仓库；文件夹歌单、仅本机歌单与本地歌词绑定留在本机，冲突逐项选择。
+    details: 歌单、键位与注释可同步到你自己的 git 仓库；文件夹歌单、仅本机歌单与本地歌词绑定留在本机，冲突逐项选择。
   - icon: >-
         <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M12 22a1 1 0 0 1 0-20a10 9 0 0 1 10 9a5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"/><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/></g></svg>
     title: 多彩主题
@@ -79,7 +79,7 @@ features:
   <div class="download-card">
     <div class="download-card-head">
       <strong>Linux / macOS（终端 TUI）</strong>
-      <span class="download-badge">v0.7.2 正式版</span>
+      <span class="download-badge">稳定版</span>
     </div>
     <p>一行脚本安装（需系统 <code>ffmpeg</code>）；Arch Linux 可通过 AUR 安装 <code>zero-beat-bin</code> 或 <code>zero-beat-git</code>。</p>
     <pre class="download-cmd"><code>curl -fsSLO https://github.com/Sheyiyuan/zero-beat/releases/latest/download/install.sh &amp;&amp; sh install.sh</code></pre>
@@ -92,7 +92,7 @@ features:
   <div class="download-card">
     <div class="download-card-head">
       <strong>Windows（终端 TUI）</strong>
-      <span class="download-badge">v0.7.2 预编译包</span>
+      <span class="download-badge">预编译包</span>
     </div>
     <p>提供预编译 zip 压缩包，需自备 <code>ffmpeg</code> 与现代终端（如 Windows Terminal）。桌面端 GUI 安装包暂缓发布。</p>
     <div class="download-actions">
@@ -103,14 +103,12 @@ features:
 </div>
 
 <div class="release-note">
-  <strong>TUI v0.7.2 已发布</strong>
-  <span>修复网易云歌单加载，并按原顺序补全大歌单曲目。</span>
-  <a href="https://github.com/Sheyiyuan/zero-beat/releases/tag/v0.7.2">发布说明 →</a>
+  <strong>TUI v0.8.0</strong>
+  <span>评论、相关推荐、用户与歌手主页、网易云电台及本机控制。</span>
+  <a href="./changelog/v0.8.0.html">v0.8.0 更新说明 →</a>
 </div>
 
-> **v0.8.0 未发布**：评论、相关推荐、用户／歌手主页、播客电台与默认关闭的登录态同步已在开发版接入，等待桌面 GUI 与联合验收后统一发布。见 [0.8.0 更新说明](/changelog/v0.8.0)。
->
-> **Android GUI v0.1.2 测试补丁版已发布**：仅手机 arm64 安装包，桌面端暂缓。可直接下载 [zero-beat-gui v0.1.2](https://github.com/Sheyiyuan/zero-beat-gui/releases/tag/v0.1.2)。本版修复网易云歌单加载并更换测试签名，旧版用户请先同步或备份数据，再卸载旧版并安装。详见 [v0.1.2 测试版发布说明](/gui/release-notes-v0.1.2) 与 [v0.1.0 发布说明](/gui/release-notes-v0.1.0)。
+> Android GUI v0.1.2 修复了网易云歌单加载并更换了测试签名。旧版用户请先同步或备份数据，再卸载旧版并安装。 [v0.1.2 测试版发布说明](/gui/release-notes-v0.1.2)
 
 <img src="/assets/readme/hero.svg" alt="zero-beat 零拍：两个平台，为你同频" style="width:100%;border-radius:12px" />
 
@@ -155,13 +153,19 @@ features:
 </div>
 </div>
 
+## AI 电台与本机控制
+
+v0.8.0 可把正在播放的 Zero TUI 接到 AI 客户端。Linux 和 macOS 上，将 Zero 可执行文件的绝对路径填入客户端的 `command`，参数设为 `["mcp"]`。启动 TUI 后，客户端可以读取当前歌曲、评论和推荐，生成文字串场，并将选中的推荐排到下一首。 [MCP 接入](/reference/cli#mcp-接入) · [Zero Skill](https://github.com/Sheyiyuan/zero-beat/tree/main/skills/zero-events)
+
+脚本可使用 `zero rpc` 查询状态，用 `zero events --follow` 实时接收切歌、暂停和队列变化，断线后按游标补读。需要 WebSocket 时，启动 TUI 时加 `--ws` 开启本机监听。 [本机控制与事件协议](/reference/control-protocol)
+
 ## 文档地图
 
-- GUI：[开发概览](/gui/) · [v0.1.2 测试版发布说明](/gui/release-notes-v0.1.2) · [v0.1.0 测试版发布说明](/gui/release-notes-v0.1.0) · [双端设计预览](/gui/15-design-preview)
-- 用户先看：[安装](/guide/install) → [快速上手](/guide/quickstart) → [按键速查](/reference/keys)
-- 功能专题：[曲库与歌单](/guide/library)（含本地音乐库）、[播放与歌词](/guide/playback)（含歌词来源绑定）、[下载](/guide/download)、[跨设备同步](/guide/sync)、[系统媒体](/guide/sysmedia)、[主题与配色](/guide/theme)
-- 配置参考：[自定义快捷键](/reference/keymap)、[CLI 子命令](/reference/cli)
-- 上手前建议读：[已知限制](/guide/limitations)、[数据与隐私](/guide/privacy)
+- 用户先看 [安装](/guide/install) → [快速上手](/guide/quickstart) → [按键速查](/reference/keys)。
+- 功能专题包括 [曲库与歌单](/guide/library)、[播放与歌词](/guide/playback)、[下载](/guide/download)、[跨设备同步](/guide/sync)、[系统媒体](/guide/sysmedia)和[主题与配色](/guide/theme)。
+- 配置与接口见[自定义快捷键](/reference/keymap)、[CLI 子命令](/reference/cli)和[本机控制与事件协议](/reference/control-protocol)。
+- 图形客户端见 [GUI 开发概览](/gui/)和[双端设计预览](/gui/15-design-preview)。
+- 使用边界见[已知限制](/guide/limitations)和[数据与隐私](/guide/privacy)。
 
 ## 免责声明
 

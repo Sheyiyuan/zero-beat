@@ -5,10 +5,10 @@ zero-beat 主仓库内的 VitePress 网站目录，统一发布到 <https://shey
 ## 内容来源
 
 - TUI 用户指南、参考、发布说明和截图：`../zero-beat-tui/docs/`。保留现有 `/guide/`、`/reference/`、`/changelog/` 和 `/images/` 地址。
-- GUI 概览与开发文档：`../zero-beat-gui/README.md` 和 `../zero-beat-gui/docs/`，生成 `/gui/` 栏目，明确区分准备工作与尚未实现的完整应用。
+- GUI 概览与开发文档：`../zero-beat-gui/README.md` 和 `../zero-beat-gui/docs/`，生成 `/gui/` 栏目，涵盖 Android 测试版与桌面验收进度。
 - GUI SVG 预览、索引与 token：来自 `../zero-beat-gui/design/`，复制静态资源至 `/gui-design/`；源码和生成脚本仍在 GUI 仓库维护。
 - 网站首页、导航、主题：本目录；品牌素材：主仓库 `../assets/`。
-- 集成与统一发布说明：主仓库 `../docs/`，需要时链接到 GitHub。
+- 本机控制协议：从主仓库 `../docs/zero-control-protocol.md` 生成 `/reference/control-protocol`，保留一份协议原文。其余集成文档需要时链接到 GitHub。
 
 构建使用主仓库锁定的子模块提交，不拉取组件最新分支。生成页面和图片不提交，也不直接编辑；页面的“在 GitHub 编辑本页”会跳到源仓库。未生成到网站的源码/设计链接使用源仓库提交地址，避免跨子模块的 GitHub 链接失效。
 
