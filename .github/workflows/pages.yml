@@ -2,7 +2,7 @@ name: Deploy Site
 
 on:
   push:
-    branches: [main]
+    branches: [main, v0-main]
     paths:
       - "zero-beat-site/**"
       - "zero-beat-tui"
@@ -28,8 +28,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout main (v1)
+        uses: actions/checkout@v4
         with:
+          ref: main
+          path: site-main
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Checkout v0-main (v0)
+        uses: actions/checkout@v4
+        with:
+          ref: v0-main
+          path: site-v0
           fetch-depth: 0
           submodules: recursive
 
@@ -41,27 +52,44 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: zero-beat-site/pnpm-lock.yaml
+          cache-dependency-path: site-main/zero-beat-site/pnpm-lock.yaml
 
-      - name: Install
-        working-directory: zero-beat-site
-        run: pnpm install --frozen-lockfile
-
-      - name: Check documentation sources
+      - name: Check documentation sources (main)
+        working-directory: site-main
         run: python3 scripts/check-doc-links.py
 
-      - name: Build
-        working-directory: zero-beat-site
+      - name: Install and build main (/)
+        working-directory: site-main/zero-beat-site
         env:
           # 项目页地址是 https://<owner>.github.io/<repo>/；自定义域名时改成 /
           SITE_BASE: /${{ github.event.repository.name }}/
-        run: pnpm build
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Check documentation sources (v0-main)
+        working-directory: site-v0
+        run: python3 scripts/check-doc-links.py
+
+      - name: Install and build v0-main (/v0/)
+        working-directory: site-v0/zero-beat-site
+        env:
+          SITE_BASE: /${{ github.event.repository.name }}/v0/
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Assemble combined site
+        run: |
+          mkdir -p site-dist/v0
+          cp -a site-main/zero-beat-site/.vitepress/dist/. site-dist/
+          cp -a site-v0/zero-beat-site/.vitepress/dist/. site-dist/v0/
 
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: zero-beat-site/.vitepress/dist
+          path: site-dist
 
   deploy:
     needs: build
