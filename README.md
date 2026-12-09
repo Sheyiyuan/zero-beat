@@ -1,19 +1,16 @@
 # zero-beat · 零拍
 
-零拍是在终端里听 B 站、网易云音乐和本地歌曲的播放器。本仓库通过 Git 子模块集成 Core、TUI 和 GUI，负责统一构建、应用打包与网站发布。
+零拍是面向 Linux 桌面的 AI Native 多源音乐播放器，支持 B 站、网易云音乐与本地曲库。
 
-[网页文档](https://sheyiyuan.github.io/zero-beat/) · [下载 TUI 稳定版](https://github.com/Sheyiyuan/zero-beat/releases/latest) · [Android 测试包](https://github.com/Sheyiyuan/zero-beat-gui/releases)
+> **分支说明**：当前 `main` 分支已进入 **v1.x** 开发线（Linux 优先、Core Daemon + 平级 TUI / GUI / MCP / CLI 架构，见 [v1 架构蓝图](docs/v1-architecture.md)）。如需 **v0.8.x 稳定版**或 **Android GUI 测试版**，请切换至 `v0-main` 分支或访问 [v0 文档](https://sheyiyuan.github.io/zero-beat/v0/)。
 
-## TUI v0.8.0
+[网页文档](https://sheyiyuan.github.io/zero-beat/) · [v0 历史文档](https://sheyiyuan.github.io/zero-beat/v0/) · [下载稳定版](https://github.com/Sheyiyuan/zero-beat/releases/latest)
 
-安装入口提供 Linux、macOS 和 Windows 构建。Android GUI v0.1.2 测试包独立分发，修复了网易云歌单加载并更换了测试签名。旧版 Android 用户请先同步或备份数据，再卸载旧版并安装。 [Android v0.1.2 发布说明](zero-beat-gui/docs/release-notes-v0.1.2.md)
+## v1 演进方向（main）
 
-- **评论、推荐和播客电台**。用 `i` 读评论、`I` 找相关推荐、`u` 打开当前曲目作者主页。页头菜单和 `N` 命令面板可打开网易云播客／电台并将节目入队。
-- **脚本控制与播放事件**。`zero rpc` 通过 Unix socket 查状态、查队列和控制播放。`zero events --follow` 实时订阅，`zero events --after <cursor>` 从游标补读。WebSocket 默认关闭，需要时用 `zero tui --ws` 启用本机连接。 [控制协议](docs/zero-control-protocol.md)
-- **AI 电台**。在运行 TUI 后，以 `zero mcp` 为 MCP 客户端的启动命令。AI 可查询曲目、评论和相关推荐，选下一首并按事件核对交接。 [Zero Events Skill](skills/zero-events/SKILL.md)
-- **同步**。登录态同步默认关闭。新建同步仓库使用支持无口令初始化的 v3，已有 v2 加密仓库可继续同步。
-
-[v0.8.0 更新说明](zero-beat-tui/docs/release-notes-v0.8.0.md) · [v0.7.2 历史补丁](https://github.com/Sheyiyuan/zero-beat/releases/tag/v0.7.2)
+- **Core Daemon 独立宿主**：由 `zero` 核心统一持有播放会话、音频输出、Linux MPRIS 与 SNI 系统托盘，任意入口按需拉起，关窗不中断播放。
+- **四端平级接入**：`zero tui`、`zero gui`、`zero mcp` 与 `zero rpc` / `zero events` 共用同一套结构化控制与事件游标协议。 [控制协议](docs/zero-control-protocol.md)
+- **AI 电台与工具链**：以 `zero mcp` 作为 AI 一等入口，配合 [Zero Events Skill](skills/zero-events/SKILL.md) 实现选曲、队列编排与事件驱动串场。
 
 ## 仓库关系
 

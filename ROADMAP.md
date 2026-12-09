@@ -1,8 +1,19 @@
 # 路线图
 
-> 当前：**v0.7.0 已发布**（2026-11-10，本地音乐库、本地歌词、歌词来源绑定与同步格式 v2）。
+> 当前：`main` 已切入 **v1.x 开发线**（Linux 优先、Core Daemon + 平级入口架构，见 [v1 架构蓝图](docs/v1-architecture.md)）。
+> `v0.x` 稳定系列维护在 `v0-main` 分支（含 v0.7.0 / v0.8.0 及 Android 测试版）。
 
-## v0.7.0 已完成
+## v1.0.0 规划（main 主线）
+
+| 能力 | 状态 |
+| --- | --- |
+| Core Daemon 独立宿主 | ⏳ 将 `session`、音频引擎与 RPC/Event 服务从 TUI 拆出，支持任意入口按需拉起 |
+| Linux SNI 系统托盘 | ⏳ 核心通过纯 D-Bus 托管系统托盘、播放状态与 `core.shutdown` 强制退出 |
+| 平级客户端瘦身 | ⏳ `zero tui` 与桌面 GUI 改为薄客户端，取消桌面互斥，关窗不断音 |
+| 全量 MCP 工具覆盖 | ⏳ 补齐 `search.*`、`library.*`、`player.seek/mode`、`settings.set` 等 MCP 映射 |
+| 开发期数据隔离 | ⏳ v1 实验期独立数据目录与 socket 路径，避免与 `v0-main` 曲库冲突 |
+
+## v0.7.0 已完成（归档于 `v0-main`）
 
 | 能力 | 状态 |
 | --- | --- |

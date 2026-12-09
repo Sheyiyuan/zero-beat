@@ -91,6 +91,7 @@ export default defineConfig({
       },
       { text: 'TUI 更新', activeMatch: '/changelog/', items: changelog.slice(0, 3) },
       { text: '移动端 / GUI', activeMatch: '/gui/', link: '/gui/' },
+      { text: 'v0 文档', link: 'https://sheyiyuan.github.io/zero-beat/v0/' },
     ],
     sidebar: {
       '/gui/': [
