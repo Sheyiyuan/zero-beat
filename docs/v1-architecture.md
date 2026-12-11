@@ -30,6 +30,10 @@ zero daemon ────┼─ zero mcp   (AI / Agent 一等入口：无需人�
 - **按需拉起，显式退出**：任意入口启动时若核心未运行则自动拉起 `zero daemon`。一旦启动即常驻后台，无论是否播放均不自动退出，仅通过托盘「退出」或 CLI/RPC `core.shutdown` 显式关闭。
 - **GUI 窗口与托盘联动**：GUI 默认关窗即退出前端进程（下次点击托盘由 Core 按配置拉起 GUI 或 TUI）；若用户偏好设为“关闭时隐藏”，则 GUI 保持后台连接并由 Core 发送 `ui.activate` 事件唤起。
 - **TUI 随时接入**：关闭终端窗口只断开 TUI 客户端，后台播放不中断，可随时重新 `attach`。
+- **核心断开策略（前端本地配置）**：Core Daemon 在优雅退出前（托盘「退出」、`core.shutdown` 或信号退出）向所有订阅者广播 `core.shutting_down` 事件。前端断开后的响应策略由 **TUI / GUI 各自在本地配置**（`on_core_disconnect`，不归 Core 管理）：
+  - `smart`（默认）：收到 `core.shutting_down` 时跟随关闭前端窗口；若为意外断开/失联，则冻结当前页面并弹出选择菜单（「重启核心并重连」或「关闭窗口」）。
+  - `prompt`：无论主动退出还是意外断开，一律冻结页面并弹出「重启核心并重连 / 关闭窗口」菜单。
+  - `quit`：无论何种原因断开，一律直接关闭前端窗口。
 
 ### 3. AI Native（MCP + Skill）演进方向
 
@@ -41,3 +45,7 @@ zero daemon ────┼─ zero mcp   (AI / Agent 一等入口：无需人�
 - **同步仓库原则上向后兼容**：v1 继续兼容 `v0` 的歌单、混合歌单引用、单曲注释与 `keymap.toml` 同步仓库格式。
 - **明确弃用登录凭证同步**：v1 不再提供账号登录态的加密同步。遇到旧仓库中已有的加密凭证文件（v2 / 加密 v3）时，v1 静默忽略并保留原文件（不破坏 `v0-main` 设备的继续使用），仅读写歌单/注释/键位快照并提示登录凭证同步已弃用。
 - **开发期本机隔离**：v1 开发实验期如涉及 SQLite 表结构或控制协议调整，应使用独立的数据目录与 socket 路径，避免影响日常使用的 `v0-main` 本机库。
+- **配置文件归属（文件级隔离）**：Core 与各前端不争抢同一配置文件：
+  - **Core（共享领域配置）**：`zero-beat.db`（`settings` 表）、`lyrics.toml`、`sync.toml`。
+  - **TUI（终端前端配置）**：`tui.toml`（含 `on_core_disconnect`）、`theme.toml`、`keymap.toml`（`core/sync` 仅出于 v0 仓库兼容透传同步 `keymap.toml`，Core 运行时不依赖它）。
+  - **GUI（桌面前端配置）**：`gui_settings.json`（含 `closeAction`、`on_core_disconnect` 等）。
