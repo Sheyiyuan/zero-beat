@@ -22,8 +22,6 @@ builds:
       - -s -w -X main.version={{ .Version }}
     goos:
       - linux
-      - darwin
-      - windows
     goarch:
       - amd64
       - arm64
@@ -33,10 +31,6 @@ archives:
   - id: default
     formats:
       - tar.gz
-    format_overrides:
-      - goos: windows
-        formats:
-          - zip
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     wrap_in_directory: false
     files:
@@ -68,15 +62,13 @@ release:
   draft: false
   prerelease: auto
   footer: |
-    ## 安装
-
-    Linux / macOS:
+    ## 安装（Linux）
 
     ```bash
     curl -fsSLO https://github.com/sheyiyuan/zero-beat/releases/latest/download/install.sh
     sh install.sh
     ```
 
-    需要 `ffmpeg`；安装脚本会检查并给出对应平台的安装命令。
+    Arch Linux（AUR）：`zero-beat-bin` / `zero-beat-git`。
 
-    Windows 会附带交叉编译 zip，但未适配、不维护、不保证可用；需要的用户请自行处理，欢迎 PR。
+    需要 `ffmpeg`；安装脚本会检查并给出对应发行版的安装命令。v1 专注 Linux 桌面；macOS / Windows 旧版及 Android GUI 测试线请参见 `v0-main` 分支与 [v0.8.0](https://github.com/Sheyiyuan/zero-beat/releases/tag/v0.8.0)。
