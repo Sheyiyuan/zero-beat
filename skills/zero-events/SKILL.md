@@ -65,14 +65,15 @@ zero stop
 ```
 
 - 用户指定歌名时，先通过 `search.local` / `search.query` / `source.open_link` 查询并取返回的 `song_id`（曲目的 `id` 字段）或 `track_ref`，再调用 `player.play`。按队列索引播放、移动或移除时，从最新的 `player.queue` 取索引和 `queue_revision`。遇到冲突，重读队列并按原目标曲目重新定位。
-- 只发送用户要求的 Command。`started: true` 表示已受理。用 `request_id` 匹配 `playback_playing`、`playback_failed`、`playback_cancelled`，异步跳转匹配 `playback_seeked`。可以先拿 `player.state` 的游标，发命令后用它补读确认。
+- 只发送用户要求的 Command。`player.play` 受理后返回 `request_id`、`started`、`state` 与目标 `track` 摘要；`player.insert_next` / `player.enqueue` 支持单曲或 `items` 数组批量按正序排歌，返回 `index`、`changed`、`track`/`tracks`、`play_mode`、`effective_next`、`consecutive_next` 与可选 `current_remaining_ms`，通常无需再额外调用一次 `player.state`。核对接下来要播的歌可直接用 `player.queue` 传 `from_current: true`。
+- **随机模式（`shuffle`）注意事项**：Zero 的 `shuffle` 是切入时一次性预洗牌队列，之后严格按队列索引线性推进；因此排在当前曲目后的多首歌本来就会按顺序连播，**切勿为保序而把 `shuffle` 切回其他模式**（退出 `shuffle` 会恢复洗牌前的原队列顺序，反而打散刚排好的歌）。用 `request_id` 匹配 `playback_playing`、`playback_failed`、`playback_cancelled`，异步跳转匹配 `playback_seeked`。
 - Command 超时或断线时，先查状态、事件或任务结果，再决定是否重发。`player.next`、`player.toggle` 和入队动作可能已经执行。 [完整方法参数](../../docs/zero-control-protocol.md)
 
 ## 歌词缓存、语义打标与语义检索
 
 Zero Core Daemon 在本地 SQLite 中持久化歌词缓存（Read-Through，不进入 Git 同步）和结构化曲目标签，支持按场景、情绪、纯音乐、能量等级与歌词正文进行本地语义检索：
 
-- **获取歌词缓存**：调用 `library.lyrics.get`（MCP：`zero_library_lyrics_get`）。省略 `song_id` 时默认读取当前正在播放的曲目；未命中缓存且 `fetch` 未设为 `false` 时，自动调用核心歌词解析链路并落库，返回 `{ song_id, cached, source, scope, plain_text, synced_lrc, fetched_at }`。
+- **获取歌词缓存**：调用 `library.lyrics.get`（MCP：`zero_library_lyrics_get`）。省略 `song_id` 时默认读取当前正在播放的曲目；支持 `format: "plain" | "synced" | "both"`（默认 `"both"`），**仅做歌词阅读、鉴赏或语义总结时推荐传 `format: "plain"` 以节省约一半上下文 Token**。未命中缓存且 `fetch` 未设为 `false` 时，自动调用核心歌词解析链路并落库。
 - **查询与写入标签**：
   - `library.tags.get`（MCP：`zero_library_tags_get`）：按 `song_id`（省略则取当前曲目）读取 `{ song_id, found, tags, summary, instrumental, energy, updated_at }`。
   - `library.tags.untagged`（MCP：`zero_library_tags_untagged`）：分页列出全库或指定 `playlist_id` 内尚未打标的曲目（`limit` 默认 50，上限 200），适合批量整理曲库。
