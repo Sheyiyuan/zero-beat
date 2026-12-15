@@ -5,7 +5,7 @@
 
 SHELL := /bin/bash
 BINARY := zero
-VERSION ?= 1.0.0
+VERSION ?= 1.0.1
 GO ?= go
 PYTHON ?= python3
 PNPM ?= pnpm

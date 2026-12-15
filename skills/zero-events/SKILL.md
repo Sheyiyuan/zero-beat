@@ -64,7 +64,7 @@ zero rpc player.mode '{"mode":"shuffle"}'
 zero stop
 ```
 
-- 用户指定歌名时，先通过 `search.local` / `search.query` / `source.open_link` 查询并取返回的 `song_id`（曲目的 `id` 字段）或 `track_ref`，再调用 `player.play`。按队列索引播放、移动或移除时，从最新的 `player.queue` 取索引和 `queue_revision`。遇到冲突，重读队列并按原目标曲目重新定位。
+- 用户指定歌名时，先通过 `search.local` / `search.query` / `source.open_link` 查询并取返回的 `song_id`（曲目的 `id` 字段）或 `track_ref`，再调用 `player.play`。浏览歌单挑歌或冷启动即兴荐歌时，优先使用 `library.songs` 搭配 `compact: true`（仅回 `id/title/artist/duration_ms` 防大输出落盘）与 `sample: true`（支持省略 `playlist_id` 从全库随机抽样 30 首）。按队列索引播放、移动或移除时，从最新的 `player.queue` 取索引和 `queue_revision`。遇到冲突，重读队列并按原目标曲目重新定位。
 - 只发送用户要求的 Command。`player.play` 受理后返回 `request_id`、`started`、`state` 与目标 `track` 摘要；`player.insert_next` / `player.enqueue` 支持单曲或 `items` 数组批量按正序排歌，返回 `index`、`changed`、`track`/`tracks`、`play_mode`、`effective_next`、`consecutive_next` 与可选 `current_remaining_ms`，通常无需再额外调用一次 `player.state`。核对接下来要播的歌可直接用 `player.queue` 传 `from_current: true`。
 - **随机模式（`shuffle`）注意事项**：Zero 的 `shuffle` 是切入时一次性预洗牌队列，之后严格按队列索引线性推进；因此排在当前曲目后的多首歌本来就会按顺序连播，**切勿为保序而把 `shuffle` 切回其他模式**（退出 `shuffle` 会恢复洗牌前的原队列顺序，反而打散刚排好的歌）。用 `request_id` 匹配 `playback_playing`、`playback_failed`、`playback_cancelled`，异步跳转匹配 `playback_seeked`。
 - Command 超时或断线时，先查状态、事件或任务结果，再决定是否重发。`player.next`、`player.toggle` 和入队动作可能已经执行。 [完整方法参数](../../docs/zero-control-protocol.md)
