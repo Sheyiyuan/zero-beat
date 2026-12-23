@@ -94,8 +94,10 @@ func (m *Model) controlSnapshot() controlState {
 	case viewSearch:
 		// 搜索页的焦点在搜索结果上，和曲库的 songIdx 不是一回事。
 		switch {
-		case m.searchMode == searchSource && m.searchIdx >= 0 && m.searchIdx < len(m.searchResults):
-			s.Selected = songInfo(m.searchResultSong(m.searchIdx))
+		case m.searchMode == searchSource:
+			if song, ok := m.selectedSearchSong(m.searchIdx); ok {
+				s.Selected = songInfo(song)
+			}
 		case m.searchMode != searchSource && m.searchIdx >= 0 && m.searchIdx < len(m.localResults):
 			s.Selected = songInfo(m.localResults[m.searchIdx])
 		}

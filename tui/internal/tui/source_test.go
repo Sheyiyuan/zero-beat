@@ -210,9 +210,15 @@ func TestLoadPlaylistsAndSongsFromSources(t *testing.T) {
 	if _, ok := found["bili-fav-1"]; ok {
 		t.Fatalf("B 站收藏夹不应自动同步: %+v", msg.items)
 	}
-	daily, ok := found[app.DailyPlaylistID(source.NetEase)]
-	if !ok {
-		t.Fatalf("网易云日推入口缺失: %+v", msg.items)
+	if _, ok := found[app.DailyPlaylistID(source.NetEase)]; ok {
+		t.Fatalf("网易云日推不应自动注入曲库: %+v", msg.items)
+	}
+	daily, err := m.service().ImportBrowsePlaylist(context.Background(), source.BrowseRef{
+		Source: source.NetEase,
+		Kind:   source.BrowseDaily,
+	}, "")
+	if err != nil {
+		t.Fatalf("按需导入网易云日推失败: %v", err)
 	}
 	dmsg := m.loadSongsCmdFor(daily, false)().(songsMsg)
 	if dmsg.err != nil || len(dmsg.items) != 1 || dmsg.items[0].RemoteID != "9" {

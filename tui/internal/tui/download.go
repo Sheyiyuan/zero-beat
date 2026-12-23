@@ -83,9 +83,7 @@ func (m *Model) selectedDownloadSong() (store.Song, bool) {
 		}
 	case viewSearch:
 		if m.searchMode == searchSource {
-			if m.searchIdx >= 0 && m.searchIdx < len(m.searchResults) {
-				return m.searchResultSong(m.searchIdx), true
-			}
+			return m.selectedSearchSong(m.searchIdx)
 		} else if m.searchIdx >= 0 && m.searchIdx < len(m.localResults) {
 			return m.localResults[m.searchIdx], true
 		}

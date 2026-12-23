@@ -102,8 +102,8 @@ func (m *Model) openPageMenu(x, y int) {
 			current: i == current,
 		})
 	}
-	if root, ok := m.neteaseRadioRoot(); ok {
-		items = append(items, menuItem{label: root.Title, act: actRadio})
+	if len(m.allBrowseRoots()) > 0 {
+		items = append(items, menuItem{label: "发现 / 电台与热门", act: actDiscover})
 	}
 	m.menu = newMenu(menuPage, "页面", items, x, y, m.width)
 }

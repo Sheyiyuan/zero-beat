@@ -63,13 +63,16 @@ type foldersMsg struct {
 }
 
 type searchMsg struct {
-	keyword    string
-	page       int
-	source     source.ID // 空表示全部音源
-	candidates []source.Candidate
-	pages      int
-	warn       error
-	err        error
+	keyword      string
+	page         int
+	source       source.ID // 空表示全部音源
+	kind         source.SearchKind
+	candidates   []source.Candidate
+	typedEntries []source.BrowseEntry
+	hasMore      bool
+	pages        int
+	warn         error
+	err          error
 }
 
 type streamMsg struct {
@@ -262,11 +265,19 @@ func (m *Model) loadSongsCmdFor(p store.Playlist, force bool) tea.Cmd {
 }
 
 func (m *Model) searchCmd(keyword string, page int) tea.Cmd {
-	svc, filter := m.service(), m.searchSource
+	svc, filter, kind := m.service(), m.searchSource, m.activeSearchKind()
 	return func() tea.Msg {
-		msg := searchMsg{keyword: keyword, page: page, source: filter}
+		msg := searchMsg{keyword: keyword, page: page, source: filter, kind: kind}
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
+		if kind != source.SearchTracks {
+			res, err := svc.SearchTyped(ctx, keyword, kind, page, filter)
+			msg.typedEntries = res.Entries
+			msg.hasMore = res.HasMore
+			msg.warn = res.Warn
+			msg.err = err
+			return msg
+		}
 		res, err := svc.Search(ctx, keyword, page, filter)
 		msg.candidates = res.Candidates
 		msg.pages = res.Pages
@@ -476,6 +487,58 @@ func writeQRCodePNG(content string, srcID source.ID) string {
 		return ""
 	}
 	return path
+}
+
+var openExternalURL = openLocalFile
+
+// bilibiliVideoURL 构造 B 站视频观看链接；多 P 附带 p 参数，当前曲目附带播放秒数 t。
+func bilibiliVideoURL(song store.Song, positionSec int) (string, bool) {
+	if source.ID(song.Source) != source.Bilibili {
+		return "", false
+	}
+	bvid := strings.TrimSpace(song.RemoteID)
+	if bvid == "" {
+		return "", false
+	}
+	q := url.Values{}
+	if song.Page > 1 {
+		q.Set("p", fmt.Sprintf("%d", song.Page))
+	}
+	if positionSec > 0 {
+		q.Set("t", fmt.Sprintf("%d", positionSec))
+	}
+	raw := "https://www.bilibili.com/video/" + url.PathEscape(bvid)
+	if encoded := q.Encode(); encoded != "" {
+		raw += "?" + encoded
+	}
+	return raw, true
+}
+
+func (m *Model) openBilibiliVideo(song store.Song) tea.Cmd {
+	isCurrent := m.current != nil && m.current.ID == song.ID
+	posSec := 0
+	if isCurrent {
+		posSec = int(m.clipPosition() / time.Second)
+	}
+	target, ok := bilibiliVideoURL(song, posSec)
+	if !ok {
+		m.setNotice("当前曲目不是 B 站视频", true)
+		return nil
+	}
+	var pauseCmd tea.Cmd
+	if isCurrent && (m.state == audio.StatePlaying || m.state == audio.StateBuffering) {
+		if m.isDaemonClient() {
+			pauseCmd = m.daemonRPCCmd("player.pause", nil, "")
+		} else {
+			pauseCmd = m.togglePlayback()
+		}
+	}
+	if err := openExternalURL(target); err != nil {
+		m.setNotice(fmt.Sprintf("打开 B 站视频失败：%v", err), true)
+		return pauseCmd
+	}
+	m.setNotice("已在浏览器打开 B 站视频", false)
+	return pauseCmd
 }
 
 func openLocalFile(path string) error {

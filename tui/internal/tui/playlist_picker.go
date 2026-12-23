@@ -134,7 +134,7 @@ func (m *Model) openAddSongsPicker(songs []store.Song) tea.Cmd {
 	p.normalize()
 
 	var cmd tea.Cmd
-	if srcID := p.commonSource(); srcID != "" {
+	if srcID := p.commonSource(); srcID != "" && !hasNetEaseProgram(prepared) {
 		if src := m.sources.GetString(srcID); src != nil && src.LoggedIn() && src.Caps().Has(source.CapPlaylistWrite) {
 			p.remoteBusy = true
 			cmd = m.loadTargetRemotesCmd(src.ID())
@@ -195,6 +195,17 @@ func requiresLocalOnly(songs []store.Song) bool {
 	return false
 }
 
+// hasNetEaseProgram 判断这批曲目里是否包含网易云电台/播客声音节目。
+// 网易云云端歌单不支持加入电台节目，选择器应自动隐藏网易云云端歌单。
+func hasNetEaseProgram(songs []store.Song) bool {
+	for _, song := range songs {
+		if isNetEaseProgram(song) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Model) localTargets(mergeOnly bool, excludeID string) []playlistTarget {
 	out := make([]playlistTarget, 0, len(m.playlists))
 	for _, p := range m.playlists {
@@ -232,9 +243,9 @@ func (m *Model) localTargets(mergeOnly bool, excludeID string) []playlistTarget 
 	// 已导入的远端歌单也能直接写云端，先放进来；未导入的等异步列表补齐。
 	songSource := m.pickerSongSource()
 	src := m.sources.GetString(songSource)
-	writableCloud := src != nil && src.LoggedIn() && src.Caps().Has(source.CapPlaylistWrite)
+	writableCloud := src != nil && src.LoggedIn() && src.Caps().Has(source.CapPlaylistWrite) && !hasNetEaseProgram(m.pickerSongs())
 	for _, p := range m.playlists {
-		if !writableCloud || p.Kind != "remote" || p.RemoteID == "" || app.IsDailyPlaylist(p) || p.Source != songSource {
+		if !writableCloud || p.Kind != "remote" || p.RemoteID == "" || app.IsReadOnlyRemoteID(p.RemoteID) || p.Source != songSource {
 			continue
 		}
 		out = append(out, playlistTarget{
@@ -576,10 +587,7 @@ func (m *Model) songForPlaylistAdd() (store.Song, bool) {
 		return m.songs[m.songIdx], true
 	case viewSearch:
 		if m.searchMode == searchSource {
-			if m.searchIdx < 0 || m.searchIdx >= len(m.searchResults) {
-				return store.Song{}, false
-			}
-			return m.searchResultSong(m.searchIdx), true
+			return m.selectedSearchSong(m.searchIdx)
 		}
 		if m.searchIdx < 0 || m.searchIdx >= len(m.localResults) {
 			return store.Song{}, false

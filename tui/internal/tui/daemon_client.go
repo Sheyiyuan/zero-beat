@@ -1272,6 +1272,92 @@ func (m *Model) daemonCycleSleep() tea.Cmd {
 	return m.daemonSetSetting("sleep_minutes", mins, notice)
 }
 
+type daemonSearchCandidate struct {
+	Track rpcLibraryTrack `json:"track"`
+	VIP   bool            `json:"vip"`
+}
+
+type daemonSearchQueryResult struct {
+	Kind       string                  `json:"kind,omitempty"`
+	Entries    []contentBrowseEntry    `json:"entries,omitempty"`
+	HasMore    bool                    `json:"has_more,omitempty"`
+	Candidates []daemonSearchCandidate `json:"candidates,omitempty"`
+	Page       int                     `json:"page,omitempty"`
+	Pages      int                     `json:"pages,omitempty"`
+	Warning    string                  `json:"warning,omitempty"`
+}
+
+// ImportBrowse 通过 daemon RPC library.import_browse 将可导入的浏览页面加入曲库。
+func (c *DaemonClient) ImportBrowse(ctx context.Context, ref source.BrowseRef, title string) (rpcLibraryPlaylist, error) {
+	params := map[string]any{
+		"browse_ref": publicBrowseRef(ref),
+	}
+	if t := strings.TrimSpace(title); t != "" {
+		params["title"] = t
+	}
+	var out rpcLibraryPlaylist
+	err := c.Call(ctx, "library.import_browse", params, &out)
+	return out, err
+}
+
+// StartFM 通过 daemon RPC player.fm 开启指定音源（或默认音源）的私人漫游 FM。
+func (c *DaemonClient) StartFM(ctx context.Context, src source.ID) error {
+	params := map[string]any{}
+	if src != "" {
+		params["source"] = string(src)
+	}
+	return c.Call(ctx, "player.fm", params, nil)
+}
+
+// SearchQuery 通过 daemon RPC search.query 执行常规或按类型（track/radio/program）的在线搜索。
+func (c *DaemonClient) SearchQuery(ctx context.Context, query string, src source.ID, kind source.SearchKind, page int) (daemonSearchQueryResult, error) {
+	params := map[string]any{
+		"query": strings.TrimSpace(query),
+		"page":  max(1, page),
+	}
+	if src != "" {
+		params["source"] = string(src)
+	}
+	if parsed := source.ParseSearchKind(string(kind)); kind != "" {
+		params["kind"] = string(parsed)
+	}
+	var out daemonSearchQueryResult
+	err := c.Call(ctx, "search.query", params, &out)
+	return out, err
+}
+
+func (m *Model) daemonStartFM(src source.ID) tea.Cmd {
+	params := map[string]any{}
+	if src != "" {
+		params["source"] = string(src)
+	}
+	return m.daemonRPCCmd("player.fm", params, "已开启私人漫游 FM")
+}
+
+func (m *Model) daemonImportBrowse(ref source.BrowseRef, title string) tea.Cmd {
+	client := m.daemon
+	if client == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		imported, err := client.ImportBrowse(ctx, ref, title)
+		return browseImportMsg{
+			title: imported.Title,
+			playlist: store.Playlist{
+				ID:       imported.ID,
+				Title:    imported.Title,
+				Kind:     imported.Kind,
+				Source:   imported.Source,
+				RemoteID: imported.RemoteID,
+				Count:    imported.Count,
+			},
+			err: err,
+		}
+	}
+}
+
 func clampFloat(v, low, high float64) float64 {
 	return math.Max(low, math.Min(high, v))
 }

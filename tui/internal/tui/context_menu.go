@@ -46,8 +46,8 @@ func (m *Model) songAt(zone hitZone) (store.Song, view, bool) {
 		}
 	case hitSearchResult:
 		if m.searchMode == searchSource {
-			if zone.index >= 0 && zone.index < len(m.searchResults) {
-				return m.searchResultSong(zone.index), viewSearch, true
+			if song, ok := m.selectedSearchSong(zone.index); ok {
+				return song, viewSearch, true
 			}
 		} else if zone.index >= 0 && zone.index < len(m.localResults) {
 			return m.localResults[zone.index], viewSearch, true
@@ -255,6 +255,9 @@ func (m *Model) contentMenuItems(song store.Song) []menuItem {
 	}
 	if m.browseSource(source.ID(song.Source)) != nil {
 		items = append(items, menuItem{label: "此曲的歌手 / 用户主页", act: actProfiles})
+	}
+	if _, ok := bilibiliVideoURL(song, 0); ok {
+		items = append(items, menuItem{label: "在 B 站打开视频", act: actOpenBilibili})
 	}
 	return items
 }

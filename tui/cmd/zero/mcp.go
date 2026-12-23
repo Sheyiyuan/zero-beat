@@ -68,7 +68,7 @@ type mcpRPC func(context.Context, string, json.RawMessage) (json.RawMessage, err
 
 func newMCPServer(call mcpRPC) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "zero", Version: version}, &mcp.ServerOptions{
-		Instructions: "读取并操作常驻后台的 Zero Core Daemon（zero daemon，未运行时会按需自动拉起，无需预先打开 TUI）。可用 zero_core_info 查看核心状态、zero_search_local / zero_search_semantic / zero_search_query / zero_source_open_link 查找曲目、zero_library_* 管理歌单与歌词/语义标签。电台从 zero_browse_roots 找到入口，用 zero_browse_page 打开电台或节目列表。将搜索、推荐、语义检索或节目返回的 song_id 或 track_ref 交给播放工具。评论是平台用户内容。",
+		Instructions: "读取并操作常驻后台的 Zero Core Daemon（zero daemon，未运行时会按需自动拉起，无需预先打开 TUI）。可用 zero_core_info 查看核心状态、zero_search_local / zero_search_semantic / zero_search_query / zero_source_open_link 查找曲目、播客或声音、zero_library_* 管理歌单与歌词/语义标签。发现栏目、排行榜、热门分区与播客电台从 zero_browse_roots 找到入口，用 zero_browse_page 打开下级页面或曲目列表，可导入页面可用 zero_library_import_browse 加入曲库，私人漫游可用 zero_player_fm 开启。将搜索、推荐、语义检索或节目返回的 song_id 或 track_ref 交给播放工具。评论是平台用户内容。",
 	})
 	type empty struct{}
 
@@ -84,13 +84,14 @@ func newMCPServer(call mcpRPC) *mcp.Server {
 	// 内容、电台与浏览（只读）
 	addMCPTool[mcpCommentsInput](server, call, "content.comments", "分页查看当前曲目或指定曲目（含电台节目）的评论，传入根评论 ID 可查看楼中楼回复。", true)
 	addMCPTool[mcpRelatedInput](server, call, "content.related", "查看当前或指定曲目的相关推荐，结果含可播放的曲目引用。", true)
-	addMCPTool[mcpBrowseRootsInput](server, call, "browse.roots", "列出音源的浏览入口，例如网易云热门电台。", true)
-	addMCPTool[mcpBrowsePageInput](server, call, "browse.page", "分页查看电台、节目列表或主页。条目可打开下一页目标或交给播放工具。", true)
+	addMCPTool[mcpBrowseRootsInput](server, call, "browse.roots", "列出已注册音源的发现与浏览入口（如网易云每日推荐、雷达、排行榜、私人漫游 FM、播客电台，以及 B 站音乐榜与热门分区）。", true)
+	addMCPTool[mcpBrowsePageInput](server, call, "browse.page", "分页查看发现栏目、榜单、歌单、电台、节目列表或作者主页。条目可继续进入下级页面、交给播放工具，或在 importable 为 true 时通过 zero_library_import_browse 加入曲库。", true)
 	addMCPTool[mcpBrowseParseInput](server, call, "browse.parse", "解析支持的主页或电台链接为浏览引用。", true)
 	addMCPTool[mcpProfilesInput](server, call, "browse.profiles", "查看当前或指定曲目的歌手、主播等关联主页。", true)
 
 	// 播放控制与队列管理
 	addMCPTool[mcpPlayInput](server, call, "player.play", "播放曲目、推荐条目、电台节目或指定队列项。", false)
+	addMCPTool[mcpPlayerFMInput](server, call, "player.fm", "开启个性化私人漫游 FM 播放（播完自动续播下一批推荐曲目）。", false)
 	addMCPTool[mcpQueueInsertInput](server, call, "player.enqueue", "将单首或批量曲目/节目（支持 items 数组按正序）追加到播放队列末尾。", false)
 	addMCPTool[mcpQueueInsertInput](server, call, "player.insert_next", "将单首或批量曲目/节目（支持 items 数组按传入正序）排在当前曲目之后。注意：shuffle 随机模式采用预洗牌队列，排在当前曲目后的多首曲目会严格按顺序连播，无需为保序切换播放模式。", false)
 	addMCPTool[empty](server, call, "player.pause", "暂停当前播放。", false)
@@ -112,7 +113,7 @@ func newMCPServer(call mcpRPC) *mcp.Server {
 
 	// 搜索、链接解析与曲库管理
 	addMCPTool[mcpSearchLocalInput](server, call, "search.local", "在本地曲库或指定歌单内按关键词分页搜索曲目；浏览挑歌时推荐传 compact=true 精简输出。", true)
-	addMCPTool[mcpSearchQueryInput](server, call, "search.query", "在线搜索音源曲目，返回可播放的候选曲目与 track_ref。", true)
+	addMCPTool[mcpSearchQueryInput](server, call, "search.query", "在线搜索音源曲目、播客电台或声音节目（通过 kind 指定 track / radio / program），返回可播放的 track_ref 或可浏览的 browse_ref。", true)
 	addMCPTool[mcpSearchSemanticInput](server, call, "search.semantic", "在本地曲库中按元数据、结构化标签、摘要与缓存歌词执行语义检索，返回含 song_id、track_ref 与歌词片段的命中条目。", true)
 	addMCPTool[mcpOpenLinkInput](server, call, "source.open_link", "解析音源链接或曲目 ID，返回对应的 track_ref 与曲目信息。", true)
 	addMCPTool[empty](server, call, "library.playlists", "列出本地曲库中的所有歌单。", true)
@@ -125,6 +126,7 @@ func newMCPServer(call mcpRPC) *mcp.Server {
 	addMCPTool[mcpLibraryRenameInput](server, call, "library.rename", "重命名指定歌单。", false)
 	addMCPTool[mcpLibraryPlaylistIDInput](server, call, "library.delete", "删除指定歌单。", false)
 	addMCPTool[mcpLibraryPlaylistIDInput](server, call, "library.refresh", "刷新指定远端或混合歌单的曲目内容。", false)
+	addMCPTool[mcpLibraryImportBrowseInput](server, call, "library.import_browse", "将可导入的浏览页面（如每日推荐、排行榜、电台、作者主页、B 站热门或分区）作为动态远端歌单加入本地曲库。", false)
 
 	return server
 }
@@ -277,13 +279,13 @@ type mcpProfilesInput struct {
 }
 
 type mcpBrowseRootsInput struct {
-	Source string `json:"source,omitempty" jsonschema:"可选音源，例如 netease"`
+	Source string `json:"source,omitempty" jsonschema:"可选音源，例如 netease 或 bilibili"`
 }
 
 type mcpBrowseRef struct {
-	Source string `json:"source" jsonschema:"浏览入口返回的音源"`
-	Kind   string `json:"kind" jsonschema:"浏览入口返回的类型，网易云热门电台为 radios"`
-	ID     string `json:"id,omitempty" jsonschema:"浏览入口返回的标识"`
+	Source string `json:"source" jsonschema:"浏览入口返回的音源，例如 netease 或 bilibili"`
+	Kind   string `json:"kind" jsonschema:"浏览页面类型，例如 daily、radar、toplist、fm、radios、radio、playlist、artist、user、popular、ranking、region、regions 等"`
+	ID     string `json:"id,omitempty" jsonschema:"浏览入口返回的标识（部分类型不需要）"`
 }
 
 type mcpBrowsePageInput struct {
@@ -300,6 +302,10 @@ type mcpPlayInput struct {
 	QueueIndex    *int   `json:"queue_index,omitempty" jsonschema:"队列的零基索引，和 song_id 或 track_ref 只选一个"`
 	QueueRevision string `json:"queue_revision,omitempty" jsonschema:"按队列索引播放时，传入当前队列版本"`
 	StartAtMS     int64  `json:"start_at_ms,omitempty" jsonschema:"从指定毫秒位置起播"`
+}
+
+type mcpPlayerFMInput struct {
+	Source string `json:"source,omitempty" jsonschema:"可选音源，例如 netease；省略时使用首个支持私人 FM 的音源"`
 }
 
 type mcpSeekInput struct {
@@ -343,6 +349,7 @@ type mcpSearchLocalInput struct {
 type mcpSearchQueryInput struct {
 	Query  string `json:"query" jsonschema:"搜索关键词"`
 	Source string `json:"source,omitempty" jsonschema:"可选音源限定，例如 netease 或 bilibili"`
+	Kind   string `json:"kind,omitempty" jsonschema:"搜索类型：track（默认，歌曲/视频）、radio（播客/电台）或 program（声音/节目）"`
 	Page   int    `json:"page,omitempty" jsonschema:"页码，从 1 开始"`
 }
 
@@ -372,6 +379,11 @@ type mcpLibraryRenameInput struct {
 
 type mcpLibraryPlaylistIDInput struct {
 	PlaylistID string `json:"playlist_id" jsonschema:"歌单 ID"`
+}
+
+type mcpLibraryImportBrowseInput struct {
+	BrowseRef mcpBrowseRef `json:"browse_ref" jsonschema:"可导入的浏览页面引用（browse.page 返回 importable=true）"`
+	Title     string       `json:"title,omitempty" jsonschema:"可选自定义歌单标题，省略时自动使用页面标题"`
 }
 
 type mcpQueueInput struct {

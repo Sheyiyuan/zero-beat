@@ -384,41 +384,108 @@ func TestBrowsePaletteAndCommentAuthor(t *testing.T) {
 	}
 }
 
-func TestNetEaseRadioInPageMenuAndPalette(t *testing.T) {
+func TestDiscoverInPageMenuAndPalettePreservesRefID(t *testing.T) {
 	m, src := browseFixture()
-	m.openPageMenu(6, 1)
-	if menuHasAct(m.menu, actRadio) {
-		t.Fatal("NetEase radio should require the NetEase browse root")
+	src.browseFn = func(_ context.Context, r source.BrowseRef, p int) (source.BrowsePage, error) {
+		return source.BrowsePage{Title: "栏目:" + r.String(), Page: p}, nil
 	}
-	src.fakeSource.id = source.NetEase
-	m.sources = source.NewRegistry(src)
-	m.width, m.height = 40, 12
+	// 无浏览根入口时不显示发现菜单项。
+	m.sources = source.NewRegistry(&fakeSource{id: source.NetEase, name: "网易云", mark: "网"})
+	m.openPageMenu(6, 1)
+	if menuHasAct(m.menu, actDiscover) {
+		t.Fatal("没有支持 BrowseRoots 的音源时不应显示发现入口")
+	}
+
+	neSrc := &discoverSourceFake{
+		browseSourceFake: &browseSourceFake{contentSource: &contentSource{fakeSource: &fakeSource{id: source.NetEase, name: "网易云", mark: "网"}}},
+		roots: []source.BrowseEntry{
+			{Title: "网易云播客 / 电台", Subtitle: "订阅与热门电台", Ref: source.BrowseRef{Source: source.NetEase, Kind: source.BrowseRadios}},
+			{Title: "私人漫游 FM", Ref: source.BrowseRef{Source: source.NetEase, Kind: source.BrowseFM}},
+		},
+	}
+	biliSrc := &discoverSourceFake{
+		browseSourceFake: &browseSourceFake{contentSource: &contentSource{fakeSource: &fakeSource{id: source.Bilibili, name: "哔哩哔哩", mark: "B"}}},
+		roots: []source.BrowseEntry{
+			{Title: "B 站音乐排行榜", Subtitle: "音乐区全站热榜", Ref: source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseRanking, ID: "3"}},
+		},
+	}
+	neSrc.browseFn = src.browseFn
+	biliSrc.browseFn = src.browseFn
+	m.sources = source.NewRegistry(neSrc, biliSrc)
+	m.width, m.height = 80, 20
 	m.openPageMenu(6, 1)
 	assertFrame(t, m.View().Content, m.width, m.height)
 	idx := len(navPages)
-	if len(m.menu.items) != idx+1 || m.menu.items[idx].act != actRadio || !strings.Contains(m.View().Content, "测试电台") {
-		t.Fatalf("radio is missing from the page menu: %+v", m.menu.items)
+	if len(m.menu.items) != idx+1 || m.menu.items[idx].act != actDiscover || !strings.Contains(m.View().Content, "发现 / 电台与热门") {
+		t.Fatalf("发现入口未出现在页面菜单: %+v", m.menu.items)
 	}
 	contentText(m, "4")
 	if m.view != viewQueue || m.menu != nil {
-		t.Fatal("existing page numbers should still work")
+		t.Fatal("已有数字快捷键切页不应受影响")
 	}
 	m.openPageMenu(6, 1)
 	x, y, _, _, _ := m.menuLayout()
-	_, cmd := m.Update(tea.MouseClickMsg{X: x + 2, Y: y + 1 + idx, Button: tea.MouseLeft})
-	want := source.BrowseRef{Source: source.NetEase, Kind: source.BrowseRadios}
-	if cmd == nil || m.browse == nil || m.browse.ref != want || m.menu != nil {
-		t.Fatalf("radio menu selected %+v", m.browse)
+	m.Update(tea.MouseClickMsg{X: x + 2, Y: y + 1 + idx, Button: tea.MouseLeft})
+	if m.browse == nil || !m.browse.isRoots || m.menu != nil || len(m.browse.result.Entries) != 3 {
+		t.Fatalf("点击发现菜单应打开聚合根入口: %+v", m.browse)
+	}
+	view := m.View().Content
+	if !strings.Contains(view, "[网]") || !strings.Contains(view, "[B]") || !strings.Contains(view, "音乐区全站热榜") {
+		t.Fatalf("聚合根入口缺少平台标记或副标题:\n%s", view)
+	}
+	// 移动到 B 站音乐排行榜（带 Ref.ID="3"）并按 Enter 进入，验证 ID 保留且 Backspace 返回根层。
+	contentKey(m, tea.Key{Code: tea.KeyDown})
+	contentKey(m, tea.Key{Code: tea.KeyDown})
+	cmd := contentKey(m, tea.Key{Code: tea.KeyEnter})
+	wantRank := source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseRanking, ID: "3"}
+	if cmd == nil || m.browse.ref != wantRank {
+		t.Fatalf("进入 B 站音乐排行榜丢失 ID: got %+v want %+v", m.browse.ref, wantRank)
 	}
 	m.Update(cmd())
+	contentKey(m, tea.Key{Code: tea.KeyBackspace})
+	if !m.browse.isRoots {
+		t.Fatal("Backspace 应返回聚合根选择层")
+	}
 	contentKey(m, tea.Key{Code: tea.KeyEscape})
+
+	// 命令面板：检查 Subtitle 展示（空副标题回退为「浏览公开内容」）以及 Ref.ID 保留。
+	items := m.paletteItems()
+	var foundRank, foundFM *paletteItem
+	for i := range items {
+		if items[i].label == "B 站音乐排行榜" {
+			foundRank = &items[i]
+		}
+		if items[i].label == "私人漫游 FM" {
+			foundFM = &items[i]
+		}
+	}
+	if foundRank == nil || foundRank.desc != "音乐区全站热榜" || foundRank.browseRef == nil || *foundRank.browseRef != wantRank {
+		t.Fatalf("命令面板排行榜条目异常: %+v", foundRank)
+	}
+	if foundFM == nil || foundFM.desc != "浏览公开内容" {
+		t.Fatalf("命令面板空副标题未回退默认文案: %+v", foundFM)
+	}
 	contentText(m, "N")
-	contentText(m, "测试电台")
+	contentText(m, "B 站音乐排行榜")
 	cmd = contentKey(m, tea.Key{Code: tea.KeyEnter})
-	if cmd == nil || m.browse == nil || m.browse.ref != want {
-		t.Fatalf("radio palette selected %+v", m.browse)
+	if cmd == nil || m.browse == nil || m.browse.ref != wantRank {
+		t.Fatalf("命令面板打开带 ID 入口失败: %+v", m.browse)
+	}
+	m.closeBrowse()
+
+	// 直接调用 browsePaletteAction 也必须保留 ID。
+	cmd, handled := m.browsePaletteAction(paletteAction("browse-root:bilibili:ranking:3"))
+	if !handled || cmd == nil || m.browse == nil || m.browse.ref != wantRank {
+		t.Fatalf("browsePaletteAction 丢失 ID: handled=%v browse=%+v", handled, m.browse)
 	}
 }
+
+type discoverSourceFake struct {
+	*browseSourceFake
+	roots []source.BrowseEntry
+}
+
+func (s *discoverSourceFake) BrowseRoots() []source.BrowseEntry { return s.roots }
 
 func TestBrowseRelatedReturnsToSelectedEntry(t *testing.T) {
 	m, src := browseFixture()

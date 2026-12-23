@@ -227,3 +227,72 @@ func TestContentRPCCancellationAndProviderErrors(t *testing.T) {
 		t.Fatalf("provider error = %+v, calls = %d", got, called)
 	}
 }
+
+func TestCheckedBrowseRefNewKindsAndPageMetadata(t *testing.T) {
+	validRefs := []contentBrowseRef{
+		{Source: source.NetEase, Kind: source.BrowseDaily},
+		{Source: source.NetEase, Kind: source.BrowseRadar},
+		{Source: source.NetEase, Kind: source.BrowseToplist},
+		{Source: source.NetEase, Kind: source.BrowseFM},
+		{Source: source.NetEase, Kind: source.BrowseRadioSub},
+		{Source: source.NetEase, Kind: source.BrowseRadioRecommend},
+		{Source: source.NetEase, Kind: source.BrowseRadioCategories},
+		{Source: source.NetEase, Kind: source.BrowseRadioCategory, ID: "12"},
+		{Source: source.NetEase, Kind: source.BrowseRadioPrograms},
+		{Source: source.NetEase, Kind: source.BrowsePlaylist, ID: "19723756"},
+		{Source: source.Bilibili, Kind: source.BrowsePopular},
+		{Source: source.Bilibili, Kind: source.BrowseRanking, ID: "0"},
+		{Source: source.Bilibili, Kind: source.BrowseRanking, ID: "3"},
+		{Source: source.Bilibili, Kind: source.BrowseRegion, ID: "28"},
+		{Source: source.Bilibili, Kind: source.BrowseRegions},
+		{Source: source.Bilibili, Kind: source.BrowseUser, ID: "42"},
+	}
+	for _, in := range validRefs {
+		got, err := checkedBrowseRef(&in)
+		if err != nil || got.Source != in.Source || got.Kind != in.Kind || got.ID != in.ID {
+			t.Fatalf("checkedBrowseRef(%+v) = %+v, %v", in, got, err)
+		}
+	}
+	invalidRefs := []contentBrowseRef{
+		{Source: source.NetEase, Kind: source.BrowseDaily, ID: "1"},
+		{Source: source.Bilibili, Kind: source.BrowseRegion, ID: "0"},
+		{Source: source.Bilibili, Kind: source.BrowseRadio, ID: "10"},
+	}
+	for _, in := range invalidRefs {
+		if _, err := checkedBrowseRef(&in); err == nil {
+			t.Fatalf("checkedBrowseRef(%+v) 应拒绝非法引用", in)
+		}
+	}
+
+	m, src := browseFixture()
+	src.fakeSource.id = source.Bilibili
+	m.sources = source.NewRegistry(src)
+	src.browseFn = func(_ context.Context, ref source.BrowseRef, page int) (source.BrowsePage, error) {
+		return source.BrowsePage{
+			Title: "B 站音乐排行榜",
+			Cover: "https://example.invalid/page.jpg",
+			Page:  page,
+			Entries: []source.BrowseEntry{{
+				Title:    "热门视频",
+				Subtitle: "UP主",
+				Cover:    "https://example.invalid/entry.jpg",
+				Track:    &source.Track{Source: source.Bilibili, ExternalID: "BV1xx", Page: 1, Title: "热门视频"},
+			}},
+		}, nil
+	}
+	cmd, reply := beginContentRPCTest(t, m, nil, "browse.page", `{"browse_ref":{"source":"bilibili","kind":"ranking","id":"3"},"page":1}`)
+	page := finishContentRPCTest(t, cmd, reply).Result.(map[string]any)
+	if page["importable"] != true || page["cover"] != "https://example.invalid/page.jpg" {
+		t.Fatalf("browse.page metadata = %+v", page)
+	}
+	entries := page["entries"].([]contentBrowseEntry)
+	if len(entries) != 1 || entries[0].Cover != "https://example.invalid/entry.jpg" {
+		t.Fatalf("browse.page entry cover = %+v", entries)
+	}
+
+	cmd, reply = beginContentRPCTest(t, m, nil, "browse.page", `{"browse_ref":{"source":"bilibili","kind":"regions"},"page":1}`)
+	regionsPage := finishContentRPCTest(t, cmd, reply).Result.(map[string]any)
+	if regionsPage["importable"] != false {
+		t.Fatalf("regions page should not be importable: %+v", regionsPage)
+	}
+}

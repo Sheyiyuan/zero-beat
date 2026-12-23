@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
 	"github.com/sheyiyuan/zero-beat/tui/internal/audio"
 	"github.com/sheyiyuan/zero-beat/tui/internal/keymap"
@@ -145,11 +146,12 @@ func (m *Model) helpLines(width int) []string {
 	add("右键", "歌曲 / 歌单 / 歌词上下文菜单（菜单项旁标注快捷键）；勾选多首后右键选中行打开批量菜单；歌单右键可同步刷新，歌单栏标题或空白处右键打开命令面板（新建/导入歌单，与 N 同一入口）")
 	add("滚轮", "列表 / 歌词 / 帮助页滚动；在底部播放状态行上调节音量")
 
-	section("主页与播客")
+	section("发现与播客")
 	add(m.helpKeys(keymap.Profiles), "当前播放歌曲的作者：多位时选择，只有一位直接进入主页")
-	add(m.helpKeys(keymap.New), "网易云播客 / 电台、打开主页或电台链接；电台也可从页头页面菜单进入")
-	add("enter / backspace", "主页中打开条目或播放 / 返回上层；esc 关闭")
-	add("[ / ]", "主页与节目列表翻页；r 刷新或重试")
+	add(m.helpKeys(keymap.New), "发现 / 电台与热门、打开主页或栏目链接；也可从页头页面菜单进入")
+	add("enter / 双击 / backspace", "浏览浮层中打开栏目或播放整页 / 返回上层；esc 关闭")
+	add("p / S", "播放整页或开启私人漫游 FM / 将可导入栏目加入曲库")
+	add("[ / ]", "主页与节目列表翻页；r 刷新、重试或 FM 换一批")
 	section("评论与推荐")
 	add(m.helpKeys(keymap.Comments), "打开选中曲目的评论区；歌词页使用当前播放曲目")
 	add(m.helpKeys(keymap.Related), "打开选中曲目的相关推荐；歌词页使用当前播放曲目")
@@ -160,6 +162,7 @@ func (m *Model) helpLines(width int) []string {
 	add(m.helpKeys(keymap.LocalSearch), "搜索当前歌单；r 切到本地全部")
 	add(m.helpKeys(keymap.Search), "搜索音源")
 	add(m.helpKeys(keymap.Source), "音源搜索换源；登录页切换登录源")
+	add("ctrl+g", "音源搜索切换类型：歌曲 / 播客 / 声音")
 	add(joinKeys(m.helpKeys(keymap.Login), m.helpKeys(keymap.Logout)), "登录管理 / 退出登录（登录页，W 仍兼容）")
 	add(m.helpKeys(keymap.LoginImage), "打开二维码图片（登录页）")
 	add(m.helpKeys(keymap.HelpPopup), "打开/关闭快捷键弹窗")
@@ -238,10 +241,20 @@ func (m *Model) hintLine() string {
 	switch m.view {
 	case viewSearch:
 		if m.searchEditing {
+			if m.searchMode == searchSource && m.supportsTypedSearch() {
+				return "enter 搜索 · ctrl+g 切类型 · esc 取消"
+			}
 			return "enter 搜索 · esc 取消"
 		}
 		if m.searchMode == searchSource {
-			return "enter 播放 · " + m.firstKey(keymap.Search) + " 编辑 · " + m.firstKey(keymap.DownloadSelected) + " 下载选中 · " + m.firstKey(keymap.Download) + " 下载当前 · " + m.firstKey(keymap.Source) + " 换源 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
+			if m.activeSearchKind() == source.SearchRadios {
+				return "enter 打开电台 · " + m.firstKey(keymap.Search) + " 编辑 · " + m.firstKey(keymap.Source) + " 换源 · ctrl+g 切类型 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
+			}
+			kindHint := ""
+			if m.supportsTypedSearch() {
+				kindHint = "ctrl+g 切类型 · "
+			}
+			return "enter 播放 · " + m.firstKey(keymap.Search) + " 编辑 · " + m.firstKey(keymap.DownloadSelected) + " 下载选中 · " + m.firstKey(keymap.Download) + " 下载当前 · " + m.firstKey(keymap.Source) + " 换源 · " + kindHint + m.firstKey(keymap.HelpPopup) + " 帮助"
 		}
 		return "enter 播放 · " + m.firstKey(keymap.LocalSearch) + " 编辑 · " + m.firstKey(keymap.DownloadSelected) + " 下载选中 · " + m.firstKey(keymap.Download) + " 下载当前 · r 切换歌单/全部 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
 	case viewQueue:
