@@ -14,7 +14,9 @@ import '../features/session.dart';
 import 'playback.dart';
 
 class SearchBox extends ConsumerStatefulWidget {
-  const SearchBox({super.key});
+  const SearchBox({this.semanticIdentifier, super.key});
+
+  final String? semanticIdentifier;
 
   @override
   ConsumerState<SearchBox> createState() => _SearchBoxState();
@@ -50,17 +52,21 @@ class _SearchBoxState extends ConsumerState<SearchBox> {
         Row(
           children: [
             Expanded(
-              child: TextField(
-                key: Key('search-field'),
-                focusNode: ref.watch(searchFocusProvider),
-                controller: _keyword,
-                decoration: InputDecoration(
-                  hintText: '搜索歌曲',
-                  prefixIcon: const Icon(AppIcons.search, size: 20),
+              child: Semantics(
+                identifier: widget.semanticIdentifier,
+                container: widget.semanticIdentifier != null,
+                child: TextField(
+                  key: Key('search-field'),
+                  focusNode: ref.watch(searchFocusProvider),
+                  controller: _keyword,
+                  decoration: InputDecoration(
+                    hintText: '搜索歌曲',
+                    prefixIcon: const Icon(AppIcons.search, size: 20),
+                  ),
+                  textInputAction: TextInputAction.search,
+                  onChanged: notifier.setKeyword,
+                  onSubmitted: (_) => notifier.submit(),
                 ),
-                textInputAction: TextInputAction.search,
-                onChanged: notifier.setKeyword,
-                onSubmitted: (_) => notifier.submit(),
               ),
             ),
             const SizedBox(width: 8),

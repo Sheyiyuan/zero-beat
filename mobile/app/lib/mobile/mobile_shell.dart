@@ -2,6 +2,7 @@ import '../features/navigation.dart';
 import 'package:flutter/material.dart';
 import '../app/icons.dart';
 
+import '../app/semantics_ids.dart';
 import '../app/theme.dart';
 import 'library_page.dart';
 import '../shared/player_bar.dart';
@@ -75,18 +76,33 @@ class _MobileShellState extends State<MobileShell> {
               NavigationBar(
                 selectedIndex: _tab,
                 onDestinationSelected: (index) => setState(() => _tab = index),
-                destinations: const [
-                  NavigationDestination(
-                    icon: Icon(AppIcons.library),
-                    label: '曲库',
+                destinations: [
+                  MergeSemantics(
+                    child: Semantics(
+                      identifier: SemanticsIds.navLibrary,
+                      child: const NavigationDestination(
+                        icon: Icon(AppIcons.library),
+                        label: '曲库',
+                      ),
+                    ),
                   ),
-                  NavigationDestination(
-                    icon: Icon(AppIcons.discover),
-                    label: '发现',
+                  MergeSemantics(
+                    child: Semantics(
+                      identifier: SemanticsIds.navDiscover,
+                      child: const NavigationDestination(
+                        icon: Icon(AppIcons.discover),
+                        label: '发现',
+                      ),
+                    ),
                   ),
-                  NavigationDestination(
-                    icon: Icon(AppIcons.person),
-                    label: '我的',
+                  MergeSemantics(
+                    child: Semantics(
+                      identifier: SemanticsIds.navMine,
+                      child: const NavigationDestination(
+                        icon: Icon(AppIcons.person),
+                        label: '我的',
+                      ),
+                    ),
                   ),
                 ],
               ),

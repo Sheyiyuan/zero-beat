@@ -15,14 +15,18 @@ class PageHeader extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: 30,
-              height: 1.1,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.5,
-              color: context.zero.text,
+          Semantics(
+            header: true,
+            container: true,
+            child: Text(
+              title,
+              style: TextStyle(
+                fontSize: 30,
+                height: 1.1,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.5,
+                color: context.zero.text,
+              ),
             ),
           ),
           if (subtitle != null) ...[
@@ -50,14 +54,18 @@ class GroupLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-      child: Text(
-        text,
-        style: TextStyle(
-          color: context.zero.muted,
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
+    return Semantics(
+      header: true,
+      container: true,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+        child: Text(
+          text,
+          style: TextStyle(
+            color: context.zero.muted,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ),
     );

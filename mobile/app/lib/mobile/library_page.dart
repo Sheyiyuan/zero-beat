@@ -3,6 +3,7 @@ import '../app/icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/chrome.dart';
+import '../app/semantics_ids.dart';
 import '../app/theme.dart';
 import '../features/library_actions.dart';
 import '../features/navigation.dart';
@@ -51,11 +52,16 @@ class MobileLibraryPage extends ConsumerWidget {
               const Expanded(
                 child: PageHeader(title: '曲库', subtitle: '本地音乐与导入的平台歌单。'),
               ),
-              IconButton(
-                tooltip: '搜索本地曲库',
-                icon: const Icon(AppIcons.localSearch),
-                onPressed: () =>
-                    openFeature(context, '本地曲库搜索', const LocalSearchBody()),
+              MergeSemantics(
+                child: Semantics(
+                  identifier: SemanticsIds.libraryLocalSearch,
+                  child: IconButton(
+                    tooltip: '搜索本地曲库',
+                    icon: const Icon(AppIcons.localSearch),
+                    onPressed: () =>
+                        openFeature(context, '本地曲库搜索', const LocalSearchBody()),
+                  ),
+                ),
               ),
               const LibraryTools(),
             ],

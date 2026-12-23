@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../app/chrome.dart';
 import '../app/providers.dart';
+import '../app/semantics_ids.dart';
 import '../features/downloads_page.dart';
 import '../features/sync_page.dart';
 import '../features/navigation.dart';
@@ -241,50 +242,82 @@ class _MinePageState extends ConsumerState<MinePage> {
           const PageHeader(title: '我的', subtitle: '账号、下载、同步与本机偏好。'),
           InsetGroup(
             children: [
-              ListTile(
-                key: const Key('mine-download-entry'),
-                title: const Text('下载管理'),
-                subtitle: Text(
-                  downloadSummary,
-                  key: const Key('mine-download-status'),
+              MergeSemantics(
+                child: Semantics(
+                  identifier: SemanticsIds.mineDownloads,
+                  child: ListTile(
+                    key: const Key('mine-download-entry'),
+                    title: const Text('下载管理'),
+                    subtitle: Text(
+                      downloadSummary,
+                      key: const Key('mine-download-status'),
+                    ),
+                    leading: const Icon(AppIcons.download),
+                    trailing: const Icon(AppIcons.chevronRight, size: 18),
+                    onTap: () =>
+                        openFeature(context, '下载管理', const DownloadsBody()),
+                  ),
                 ),
-                leading: const Icon(AppIcons.download),
-                trailing: const Icon(AppIcons.chevronRight, size: 18),
-                onTap: () =>
-                    openFeature(context, '下载管理', const DownloadsBody()),
               ),
-              ListTile(
-                key: const Key('mine-sync-entry'),
-                title: const Text('曲库同步'),
-                subtitle: Text(syncSummary, key: const Key('mine-sync-status')),
-                leading: const Icon(AppIcons.sync),
-                trailing: const Icon(AppIcons.chevronRight, size: 18),
-                onTap: () => openFeature(context, '曲库同步', const SyncBody()),
-              ),
-              ListTile(
-                key: const Key('mine-account-entry'),
-                title: const Text('账号与登录'),
-                subtitle: Text(
-                  accountSummary,
-                  key: const Key('mine-account-status'),
+              MergeSemantics(
+                child: Semantics(
+                  identifier: SemanticsIds.mineSync,
+                  child: ListTile(
+                    key: const Key('mine-sync-entry'),
+                    title: const Text('曲库同步'),
+                    subtitle: Text(
+                      syncSummary,
+                      key: const Key('mine-sync-status'),
+                    ),
+                    leading: const Icon(AppIcons.sync),
+                    trailing: const Icon(AppIcons.chevronRight, size: 18),
+                    onTap: () =>
+                        openFeature(context, '曲库同步', const SyncBody()),
+                  ),
                 ),
-                leading: const Icon(AppIcons.account),
-                trailing: const Icon(AppIcons.chevronRight, size: 18),
-                onTap: () => openFeature(context, '账号', const AccountsBody()),
               ),
-              ListTile(
-                title: const Text('设置'),
-                leading: const Icon(AppIcons.settings),
-                trailing: const Icon(AppIcons.chevronRight, size: 18),
-                onTap: () => openFeature(context, '设置', const SettingsBody()),
+              MergeSemantics(
+                child: Semantics(
+                  identifier: SemanticsIds.mineAccounts,
+                  child: ListTile(
+                    key: const Key('mine-account-entry'),
+                    title: const Text('账号与登录'),
+                    subtitle: Text(
+                      accountSummary,
+                      key: const Key('mine-account-status'),
+                    ),
+                    leading: const Icon(AppIcons.account),
+                    trailing: const Icon(AppIcons.chevronRight, size: 18),
+                    onTap: () =>
+                        openFeature(context, '账号', const AccountsBody()),
+                  ),
+                ),
               ),
-              ListTile(
-                key: const Key('mine-version-entry'),
-                title: const Text('版本信息'),
-                subtitle: const Text('应用版本与诊断信息'),
-                leading: const Icon(AppIcons.info),
-                trailing: const Icon(AppIcons.chevronRight, size: 18),
-                onTap: () => openFeature(context, '版本信息', const VersionBody()),
+              MergeSemantics(
+                child: Semantics(
+                  identifier: SemanticsIds.mineSettings,
+                  child: ListTile(
+                    title: const Text('设置'),
+                    leading: const Icon(AppIcons.settings),
+                    trailing: const Icon(AppIcons.chevronRight, size: 18),
+                    onTap: () =>
+                        openFeature(context, '设置', const SettingsBody()),
+                  ),
+                ),
+              ),
+              MergeSemantics(
+                child: Semantics(
+                  identifier: SemanticsIds.mineVersion,
+                  child: ListTile(
+                    key: const Key('mine-version-entry'),
+                    title: const Text('版本信息'),
+                    subtitle: const Text('应用版本与诊断信息'),
+                    leading: const Icon(AppIcons.info),
+                    trailing: const Icon(AppIcons.chevronRight, size: 18),
+                    onTap: () =>
+                        openFeature(context, '版本信息', const VersionBody()),
+                  ),
+                ),
               ),
             ],
           ),

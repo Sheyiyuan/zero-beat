@@ -42,6 +42,7 @@ Android APK 在本仓库使用 `mobile-v*` 标签发布（早期 v0.1.x 测试�
 | 数据目录 | Android 使用应用沙箱目录，与桌面端不共享本地目录，跨端只通过 Git 同步仓库互通 |
 | 交互与键位 | 桌面 TUI `keymap.toml` 保持原语义；移动端 GUI 采用触控优先设计 |
 | 宿主机原生测试 | Linux 宿主机保留 `scripts/build-lib.sh` 构建 `libzero.so` 与 `scripts/test-native-interop.sh` 互通测试，仅作自动化测试设施 |
+| 无障碍与 Agent 操控 | 移动端稳定语义标识（`zb.*`）、自定义动作与断连冻结语义保持向后兼容，详见 [19-accessibility-agent-contract](19-accessibility-agent-contract.md) |
 
 ## 术语
 

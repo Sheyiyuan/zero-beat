@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import '../app/icons.dart';
+import '../app/semantics_ids.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zero_beat_core/zero_beat_core.dart';
 import '../app/theme.dart';
 import '../features/session.dart';
 import '../features/song_actions.dart';
@@ -23,6 +26,16 @@ class LibraryPane extends ConsumerStatefulWidget {
 
 class _LibraryPaneState extends ConsumerState<LibraryPane>
     with PlaylistSelection {
+  Future<void> _confirmAndRemoveSong(Song song) async {
+    final confirmed = await confirmAction(
+      context,
+      '从歌单移除「${song.title}」',
+      '只从当前歌单移除，不会删除音频文件。',
+    );
+    if (!confirmed || !mounted) return;
+    await removeSong(song);
+  }
+
   @override
   Widget build(BuildContext context) {
     final library = ref.watch(libraryProvider);
@@ -87,9 +100,14 @@ class _LibraryPaneState extends ConsumerState<LibraryPane>
                                 .loadEarlier(),
                       child: Text(library.loadingMore ? '正在加载' : '更早的曲目'),
                     ),
-                  TextButton(
-                    onPressed: busy ? null : toggleSelecting,
-                    child: Text(selecting ? '取消多选' : '多选'),
+                  MergeSemantics(
+                    child: Semantics(
+                      identifier: SemanticsIds.librarySelectMode,
+                      child: TextButton(
+                        onPressed: busy ? null : toggleSelecting,
+                        child: Text(selecting ? '取消多选' : '多选'),
+                      ),
+                    ),
                   ),
                   if (selecting) ...[
                     Text(
@@ -119,20 +137,27 @@ class _LibraryPaneState extends ConsumerState<LibraryPane>
                       ],
                     ),
                   ],
-                  IconButton(
-                    key: const Key('library-refresh-pane'),
-                    tooltip: '刷新歌单',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: library.refreshing
-                        ? null
-                        : () => refreshPlaylistNow(context, ref),
-                    icon: library.refreshing
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(AppIcons.refresh),
+                  MergeSemantics(
+                    child: Semantics(
+                      identifier: SemanticsIds.libraryRefresh,
+                      child: IconButton(
+                        key: const Key('library-refresh-pane'),
+                        tooltip: '刷新歌单',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: library.refreshing
+                            ? null
+                            : () => refreshPlaylistNow(context, ref),
+                        icon: library.refreshing
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(AppIcons.refresh),
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -187,6 +212,30 @@ class _LibraryPaneState extends ConsumerState<LibraryPane>
                     }
                     final song = songs[index];
                     final last = index == songs.length - 1 && !library.hasMore;
+                    Future<void> openSongMenu() => showSongMenu(
+                      context,
+                      ref,
+                      song,
+                      extra: const [
+                        SongAction(
+                          id: 'select',
+                          label: '多选此曲',
+                          icon: AppIcons.select,
+                        ),
+                        SongAction(
+                          id: 'remove',
+                          label: '从当前歌单移除',
+                          icon: AppIcons.removeFromList,
+                        ),
+                      ],
+                      onExtra: (action) async {
+                        if (action == 'select') {
+                          toggleSong(song);
+                        } else if (action == 'remove') {
+                          await _confirmAndRemoveSong(song);
+                        }
+                      },
+                    );
                     return Column(
                       children: [
                         Dismissible(
@@ -234,19 +283,15 @@ class _LibraryPaneState extends ConsumerState<LibraryPane>
                                   selected: selecting
                                       ? all || selected.contains(song.id)
                                       : song.id == library.selectedSongId,
-                                  onLongPress: () => showSongMenu(
-                                    context,
-                                    ref,
-                                    song,
-                                    extra: const [
-                                      SongAction(
-                                        id: 'select',
-                                        label: '多选此曲',
-                                        icon: AppIcons.select,
-                                      ),
-                                    ],
-                                    onExtra: (_) => toggleSong(song),
-                                  ),
+                                  onLongPress: openSongMenu,
+                                  customSemanticsActions: {
+                                    const CustomSemanticsAction(
+                                      label: '更多操作',
+                                    ): openSongMenu,
+                                    const CustomSemanticsAction(
+                                      label: '从歌单移除',
+                                    ): () => _confirmAndRemoveSong(song),
+                                  },
                                   onTap: () {
                                     if (selecting) {
                                       toggleSong(song);
@@ -261,7 +306,21 @@ class _LibraryPaneState extends ConsumerState<LibraryPane>
                                   onPlay: widget.tapToPlay
                                       ? null
                                       : () => playFromPlaylist(song),
-                                  trailing: SongActions(song: song),
+                                  trailing: SongActions(
+                                    song: song,
+                                    extra: const [
+                                      SongAction(
+                                        id: 'remove',
+                                        label: '从当前歌单移除',
+                                        icon: AppIcons.removeFromList,
+                                      ),
+                                    ],
+                                    onExtra: (action) async {
+                                      if (action == 'remove') {
+                                        await _confirmAndRemoveSong(song);
+                                      }
+                                    },
+                                  ),
                                 ),
                               ),
                             ],

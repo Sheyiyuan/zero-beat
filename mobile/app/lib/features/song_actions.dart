@@ -125,18 +125,23 @@ Future<void> showSongMenu(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Text(
-              song.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: context.zero.text,
-                fontWeight: FontWeight.w700,
+            child: Semantics(
+              header: true,
+              container: true,
+              child: Text(
+                song.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: context.zero.text,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
           ),
           for (final item in actions)
             ListTile(
+              key: ValueKey('song-menu-${item.id}'),
               leading: Icon(item.icon),
               title: Text(item.label),
               onTap: () => Navigator.pop(sheetContext, item.id),
@@ -182,6 +187,7 @@ class SongActions extends ConsumerWidget {
     itemBuilder: (context) => [
       for (final item in [...songActionsFor(song), ...extra])
         PopupMenuItem(
+          key: ValueKey('song-menu-${item.id}'),
           value: item.id,
           child: Row(
             children: [

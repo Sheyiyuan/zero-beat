@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import '../app/icons.dart';
+import '../app/semantics_ids.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/providers.dart';
@@ -75,103 +77,125 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
     final queue = view.snapshot.queue;
     final index = view.snapshot.index;
     if (queue.isNotEmpty) _scheduleReveal(index, queue.length);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
-          child: Text(
-            '播放队列',
-            style: TextStyle(fontSize: 18, color: context.zero.text),
+    return Semantics(
+      identifier: SemanticsIds.queueSheet,
+      container: true,
+      explicitChildNodes: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Semantics(
+              header: true,
+              child: Text(
+                '播放队列',
+                style: TextStyle(fontSize: 18, color: context.zero.text),
+              ),
+            ),
           ),
-        ),
-        TextButton(
-          onPressed: queue.isEmpty
-              ? null
-              : () => perform(
-                  context,
-                  () => ref.read(coreApiProvider).clearQueue(),
-                ),
-          child: const Text('清空队列'),
-        ),
-        Expanded(
-          child: queue.isEmpty
-              ? Center(
-                  child: Text(
-                    '队列是空的',
-                    style: TextStyle(color: context.zero.muted),
-                  ),
-                )
-              : ReorderableListView.builder(
-                  key: const Key('queue-list'),
-                  scrollController: _scroll,
-                  buildDefaultDragHandles: false,
-                  autoScrollerVelocityScalar: 36,
-                  proxyDecorator: (child, itemIndex, animation) =>
-                      _QueueDragProxy(animation: animation, child: child),
-                  onReorder: (from, to) => perform(
-                    context,
-                    () => ref
-                        .read(coreApiProvider)
-                        .moveQueue(from, (to > from ? to - 1 : to) - from),
-                  ),
-                  itemCount: queue.length,
-                  itemBuilder: (context, itemIndex) {
-                    final song = queue[itemIndex];
-                    Future<void> remove() => perform(
+          MergeSemantics(
+            child: Semantics(
+              identifier: SemanticsIds.queueClear,
+              child: TextButton(
+                onPressed: queue.isEmpty
+                    ? null
+                    : () => perform(
+                        context,
+                        () => ref.read(coreApiProvider).clearQueue(),
+                      ),
+                child: const Text('清空队列'),
+              ),
+            ),
+          ),
+          Expanded(
+            child: queue.isEmpty
+                ? Center(
+                    child: Text(
+                      '队列是空的',
+                      style: TextStyle(color: context.zero.muted),
+                    ),
+                  )
+                : ReorderableListView.builder(
+                    key: const Key('queue-list'),
+                    scrollController: _scroll,
+                    buildDefaultDragHandles: false,
+                    autoScrollerVelocityScalar: 36,
+                    proxyDecorator: (child, itemIndex, animation) =>
+                        _QueueDragProxy(animation: animation, child: child),
+                    onReorder: (from, to) => perform(
                       context,
-                      () => ref.read(coreApiProvider).removeQueueAt(itemIndex),
-                    );
-                    final tile = SongTile(
-                      key: ValueKey('$itemIndex:${song.id}'),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ReorderableDragStartListener(
-                            key: Key('queue-drag-handle-$itemIndex'),
-                            index: itemIndex,
-                            child: Semantics(
-                              label: '拖动排序',
-                              child: SizedBox(
-                                width: 40,
-                                height: 48,
-                                child: Icon(
-                                  AppIcons.drag,
-                                  size: 20,
-                                  color: context.zero.muted,
+                      () => ref
+                          .read(coreApiProvider)
+                          .moveQueue(from, (to > from ? to - 1 : to) - from),
+                    ),
+                    itemCount: queue.length,
+                    itemBuilder: (context, itemIndex) {
+                      final song = queue[itemIndex];
+                      final isCurrent = itemIndex == index;
+                      void play() =>
+                          ref.read(transportProvider).playIndex(itemIndex);
+                      Future<void> remove() => perform(
+                        context,
+                        () =>
+                            ref.read(coreApiProvider).removeQueueAt(itemIndex),
+                      );
+                      final tile = SongTile(
+                        key: ValueKey('$itemIndex:${song.id}'),
+                        semanticIdentifier: SemanticsIds.queueItem(song.id),
+                        customSemanticsActions: {
+                          const CustomSemanticsAction(label: '从队列移除'): () {
+                            remove();
+                          },
+                        },
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ReorderableDragStartListener(
+                              key: Key('queue-drag-handle-$itemIndex'),
+                              index: itemIndex,
+                              child: Semantics(
+                                label: '拖动排序',
+                                child: SizedBox(
+                                  width: 40,
+                                  height: 48,
+                                  child: Icon(
+                                    AppIcons.drag,
+                                    size: 20,
+                                    color: context.zero.muted,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                          IconButton(
-                            tooltip: '从队列移除',
-                            onPressed: remove,
-                            icon: const Icon(AppIcons.close),
-                          ),
-                          SongActions(
-                            song: song,
-                            extra: const [
-                              SongAction(
-                                id: 'remove',
-                                label: '从队列移除',
-                                icon: AppIcons.removeFromList,
-                              ),
-                            ],
-                            onExtra: (_) => remove(),
-                          ),
-                        ],
-                      ),
-                      song: song,
-                      current: itemIndex == index,
-                      onTap: () =>
-                          ref.read(transportProvider).playIndex(itemIndex),
-                    );
-                    if (itemIndex != index) return tile;
-                    return KeyedSubtree(key: _currentTileKey, child: tile);
-                  },
-                ),
-        ),
-      ],
+                            IconButton(
+                              tooltip: '从队列移除',
+                              onPressed: remove,
+                              icon: const Icon(AppIcons.close),
+                            ),
+                            SongActions(
+                              song: song,
+                              extra: const [
+                                SongAction(
+                                  id: 'remove',
+                                  label: '从队列移除',
+                                  icon: AppIcons.removeFromList,
+                                ),
+                              ],
+                              onExtra: (_) => remove(),
+                            ),
+                          ],
+                        ),
+                        song: song,
+                        current: isCurrent,
+                        onTap: play,
+                      );
+                      if (!isCurrent) return tile;
+                      return KeyedSubtree(key: _currentTileKey, child: tile);
+                    },
+                  ),
+          ),
+        ],
+      ),
     );
   }
 }

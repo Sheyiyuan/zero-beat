@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import '../app/icons.dart';
+import '../app/semantics_ids.dart';
 import 'package:zero_beat_core/zero_beat_core.dart';
 
 import '../app/theme.dart';
@@ -183,6 +185,8 @@ class SongTile extends StatelessWidget {
     this.onLongPress,
     this.doubleTapToPlay = true,
     this.trailing,
+    this.semanticIdentifier,
+    this.customSemanticsActions,
     super.key,
   });
 
@@ -194,18 +198,29 @@ class SongTile extends StatelessWidget {
   final VoidCallback? onLongPress;
   final bool doubleTapToPlay;
   final Widget? trailing;
+  final String? semanticIdentifier;
+  final Map<CustomSemanticsAction, VoidCallback>? customSemanticsActions;
 
   @override
   Widget build(BuildContext context) {
-    final label = '${song.title}，${song.artist}，${sourceLabel(song.source)}';
+    final parts = <String>[
+      if (current) '正在播放',
+      song.title,
+      if (song.artist.isNotEmpty) song.artist,
+      sourceLabel(song.source),
+      if (song.durationMs > 0) formatClock(song.durationMs),
+    ];
+    final label = parts.join('，');
     return Semantics(
       container: true,
       explicitChildNodes: true,
+      identifier: semanticIdentifier ?? SemanticsIds.songItem(song.id),
       label: label,
-      selected: selected,
+      selected: selected || current,
       button: onTap != null,
       onTap: onTap,
       onLongPress: onLongPress,
+      customSemanticsActions: customSemanticsActions,
       child: Material(
         color: selected ? context.zero.accentSoft : Colors.transparent,
         child: InkWell(

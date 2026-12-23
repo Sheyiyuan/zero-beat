@@ -64,61 +64,63 @@ class CoverBackdrop extends StatelessWidget {
     final uri = Uri.tryParse(requested);
     final remote =
         uri != null && (uri.isScheme('http') || uri.isScheme('https'));
-    return RepaintBoundary(
-      child: ColoredBox(
-        color: canvas,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 600),
-              layoutBuilder: (current, previous) => Stack(
-                fit: StackFit.expand,
-                children: [...previous, ?current],
-              ),
-              child: remote
-                  ? Opacity(
-                      key: ValueKey(requested),
-                      opacity: dark ? 0.6 : 0.55,
-                      child: ImageFiltered(
-                        imageFilter: ImageFilter.blur(
-                          sigmaX: 40,
-                          sigmaY: 40,
-                          tileMode: TileMode.clamp,
-                        ),
-                        child: ColorFiltered(
-                          colorFilter: _saturate(1.6),
-                          child: Image(
-                            image: ResizeImage.resizeIfNeeded(
-                              48,
-                              null,
-                              CoverImageProvider(requested),
+    return ExcludeSemantics(
+      child: RepaintBoundary(
+        child: ColoredBox(
+          color: canvas,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 600),
+                layoutBuilder: (current, previous) => Stack(
+                  fit: StackFit.expand,
+                  children: [...previous, ?current],
+                ),
+                child: remote
+                    ? Opacity(
+                        key: ValueKey(requested),
+                        opacity: dark ? 0.6 : 0.55,
+                        child: ImageFiltered(
+                          imageFilter: ImageFilter.blur(
+                            sigmaX: 40,
+                            sigmaY: 40,
+                            tileMode: TileMode.clamp,
+                          ),
+                          child: ColorFiltered(
+                            colorFilter: _saturate(1.6),
+                            child: Image(
+                              image: ResizeImage.resizeIfNeeded(
+                                48,
+                                null,
+                                CoverImageProvider(requested),
+                              ),
+                              fit: BoxFit.cover,
+                              filterQuality: FilterQuality.low,
+                              errorBuilder: (context, error, stackTrace) =>
+                                  const SizedBox.shrink(),
                             ),
-                            fit: BoxFit.cover,
-                            filterQuality: FilterQuality.low,
-                            errorBuilder: (context, error, stackTrace) =>
-                                const SizedBox.shrink(),
                           ),
                         ),
-                      ),
-                    )
-                  : const SizedBox.shrink(key: ValueKey('no-cover')),
-            ),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  stops: const [0, 0.45, 0.8],
-                  colors: [
-                    canvas.withValues(alpha: dark ? 0.15 : 0.1),
-                    canvas.withValues(alpha: dark ? 0.55 : 0.6),
-                    canvas,
-                  ],
+                      )
+                    : const SizedBox.shrink(key: ValueKey('no-cover')),
+              ),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: const [0, 0.45, 0.8],
+                    colors: [
+                      canvas.withValues(alpha: dark ? 0.15 : 0.1),
+                      canvas.withValues(alpha: dark ? 0.55 : 0.6),
+                      canvas,
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

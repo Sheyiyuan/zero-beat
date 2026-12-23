@@ -25,19 +25,21 @@ class PlayProgressRing extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final value = progress;
-    return SizedBox.square(
-      dimension: size,
-      child: value == null
-          ? null
-          : CustomPaint(
-              size: Size.square(size),
-              painter: _PlayProgressRingPainter(
-                progress: value.clamp(0.0, 1.0),
-                track: context.zero.line,
-                accent: context.zero.accent,
-                strokeWidth: strokeWidth,
+    return ExcludeSemantics(
+      child: SizedBox.square(
+        dimension: size,
+        child: value == null
+            ? null
+            : CustomPaint(
+                size: Size.square(size),
+                painter: _PlayProgressRingPainter(
+                  progress: value.clamp(0.0, 1.0),
+                  track: context.zero.line,
+                  accent: context.zero.accent,
+                  strokeWidth: strokeWidth,
+                ),
               ),
-            ),
+      ),
     );
   }
 }

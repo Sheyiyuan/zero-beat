@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../app/semantics_ids.dart';
 import '../app/theme.dart';
 import '../features/session.dart';
 import 'playback.dart';
@@ -39,11 +40,13 @@ class LiveClipSubtitle extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final positionMs = ref.watch(playbackClockProvider).positionMs;
+    final positionSecond = ref.watch(
+      playbackClockProvider.select((clock) => clock.positionMs ~/ 1000),
+    );
     final text = playbackClipSubtitle(
       clipStartMs: clipStartMs,
       clipEndMs: clipEndMs,
-      positionMs: positionMs,
+      positionMs: positionSecond * 1000,
     );
     if (text == null) return const SizedBox.shrink();
     return Text(
@@ -80,6 +83,7 @@ class _SeekBarState extends State<SeekBar> {
   static const _seekSettleTimeout = Duration(milliseconds: 600);
   static const _seekSettleToleranceMs = 1500;
 
+  bool _dragging = false;
   double? _drag;
   double? _pendingSeek;
   Timer? _pendingTimer;
@@ -87,7 +91,13 @@ class _SeekBarState extends State<SeekBar> {
   @override
   void didUpdateWidget(covariant SeekBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_drag != null) {
+    if (widget.durationMs <= 0) {
+      _dragging = false;
+      _drag = null;
+      _clearPendingSeek();
+      return;
+    }
+    if (_dragging) {
       // 拖拽期间完全锁定本地滑块值，不被外部 playback.seeked / 位置事件抢走。
       return;
     }
@@ -114,9 +124,25 @@ class _SeekBarState extends State<SeekBar> {
     _pendingSeek = null;
   }
 
+  void _commitSeek(double value) {
+    final target = value.round();
+    _pendingTimer?.cancel();
+    setState(() {
+      _dragging = false;
+      _drag = null;
+      _pendingSeek = target.toDouble();
+    });
+    _pendingTimer = Timer(_seekSettleTimeout, () {
+      if (!mounted) return;
+      setState(() => _pendingSeek = null);
+    });
+    widget.onSeek(target);
+  }
+
   @override
   Widget build(BuildContext context) {
     final duration = widget.durationMs <= 0 ? 1 : widget.durationMs;
+    final enabled = widget.durationMs > 0;
     final shown = (_drag ?? _pendingSeek ?? widget.positionMs.toDouble()).clamp(
       0,
       duration.toDouble(),
@@ -126,40 +152,49 @@ class _SeekBarState extends State<SeekBar> {
       fontSize: 12,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
-    final slider = Slider(
-      padding: widget.stacked
-          ? const EdgeInsets.symmetric(horizontal: 2, vertical: 12)
-          : null,
-      value: shown.toDouble(),
-      max: duration.toDouble(),
-      label: formatClock(shown.round()),
-      onChangeStart: widget.durationMs <= 0
-          ? null
-          : (value) {
-              _clearPendingSeek();
-              setState(() => _drag = value);
-            },
-      onChanged: widget.durationMs <= 0
-          ? null
-          : (value) => setState(() => _drag = value),
-      onChangeEnd: widget.durationMs <= 0
-          ? null
-          : (value) {
-              final target = value.round();
-              _pendingTimer?.cancel();
-              setState(() {
-                _drag = null;
-                _pendingSeek = target.toDouble();
-              });
-              _pendingTimer = Timer(_seekSettleTimeout, () {
-                if (!mounted) return;
-                setState(() => _pendingSeek = null);
-              });
-              widget.onSeek(target);
-            },
+    final slider = MergeSemantics(
+      child: Semantics(
+        identifier: SemanticsIds.playerSeek,
+        label: '播放进度',
+        child: Slider(
+          padding: widget.stacked
+              ? const EdgeInsets.symmetric(horizontal: 2, vertical: 12)
+              : null,
+          value: shown.toDouble(),
+          max: duration.toDouble(),
+          label: formatClock(shown.round()),
+          semanticFormatterCallback: (value) =>
+              '${formatClock(value.round())} / ${formatClock(widget.durationMs)}',
+          onChangeStart: enabled
+              ? (value) {
+                  _clearPendingSeek();
+                  setState(() {
+                    _dragging = true;
+                    _drag = value;
+                  });
+                }
+              : null,
+          onChanged: enabled
+              ? (value) {
+                  if (_dragging) {
+                    setState(() => _drag = value);
+                    return;
+                  }
+                  // Accessibility actions (increase/decrease/setProgress) call
+                  // onChanged directly without onChangeStart/onChangeEnd.
+                  _commitSeek(value);
+                }
+              : null,
+          onChangeEnd: enabled ? _commitSeek : null,
+        ),
+      ),
     );
-    final elapsed = Text(formatClock(shown.round()), style: labelStyle);
-    final total = Text(formatClock(widget.durationMs), style: labelStyle);
+    final elapsed = ExcludeSemantics(
+      child: Text(formatClock(shown.round()), style: labelStyle),
+    );
+    final total = ExcludeSemantics(
+      child: Text(formatClock(widget.durationMs), style: labelStyle),
+    );
     if (widget.stacked) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

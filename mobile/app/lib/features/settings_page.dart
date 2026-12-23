@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 import '../app/providers.dart';
+import '../app/semantics_ids.dart';
 import 'navigation.dart';
 import 'session.dart';
 import 'lyrics_page.dart';
@@ -109,17 +110,22 @@ class SettingsBody extends ConsumerWidget {
             InsetGroup(
               dividerIndent: 16,
               children: [
-                ListTile(
-                  title: const Text('主题'),
-                  trailing: DropdownButton<String>(
-                    value: gui.theme,
-                    items: const [
-                      DropdownMenuItem(value: 'system', child: Text('跟随系统')),
-                      DropdownMenuItem(value: 'light', child: Text('浅色')),
-                      DropdownMenuItem(value: 'dark', child: Text('深色')),
-                    ],
-                    onChanged: (v) =>
-                        perform(context, () => controller.update(theme: v)),
+                MergeSemantics(
+                  child: Semantics(
+                    identifier: SemanticsIds.settingsThemeMode,
+                    child: ListTile(
+                      title: const Text('主题'),
+                      trailing: DropdownButton<String>(
+                        value: gui.theme,
+                        items: const [
+                          DropdownMenuItem(value: 'system', child: Text('跟随系统')),
+                          DropdownMenuItem(value: 'light', child: Text('浅色')),
+                          DropdownMenuItem(value: 'dark', child: Text('深色')),
+                        ],
+                        onChanged: (v) =>
+                            perform(context, () => controller.update(theme: v)),
+                      ),
+                    ),
                   ),
                 ),
                 ListTile(
@@ -139,32 +145,48 @@ class SettingsBody extends ConsumerWidget {
                     ),
                   ),
                 ),
-                ListTile(
-                  title: const Text('自定义强调色'),
-                  subtitle: Text(gui.accent.isEmpty ? '使用所选配色' : gui.accent),
-                  trailing: const Icon(AppIcons.palette),
-                  onTap: () => perform(context, () async {
-                    final value = await askText(
-                      context,
-                      '强调色',
-                      initial: gui.accent,
-                      hint: '如 #B02A52；留空恢复所选配色',
-                    );
-                    if (value == null) return;
-                    if (value.isNotEmpty &&
-                        !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(value)) {
-                      throw const FormatException('请输入 # 开头的六位颜色值，如 #B02A52');
-                    }
-                    await controller.update(accent: value);
-                  }),
+                MergeSemantics(
+                  child: Semantics(
+                    identifier: SemanticsIds.settingsAccent,
+                    child: ListTile(
+                      title: const Text('自定义强调色'),
+                      subtitle: Text(
+                        gui.accent.isEmpty ? '使用所选配色' : gui.accent,
+                      ),
+                      trailing: const Icon(AppIcons.palette),
+                      onTap: () => perform(context, () async {
+                        final value = await askText(
+                          context,
+                          '强调色',
+                          initial: gui.accent,
+                          hint: '如 #B02A52；留空恢复所选配色',
+                        );
+                        if (value == null) return;
+                        if (value.isNotEmpty &&
+                            !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(value)) {
+                          throw const FormatException(
+                            '请输入 # 开头的六位颜色值，如 #B02A52',
+                          );
+                        }
+                        await controller.update(accent: value);
+                      }),
+                    ),
+                  ),
                 ),
-                SwitchListTile(
-                  key: const Key('haptics-switch'),
-                  title: const Text('触摸振动'),
-                  subtitle: const Text('操作时轻微振动'),
-                  value: gui.haptics,
-                  onChanged: (v) =>
-                      perform(context, () => controller.update(haptics: v)),
+                MergeSemantics(
+                  child: Semantics(
+                    identifier: SemanticsIds.settingsHaptics,
+                    child: SwitchListTile(
+                      key: const Key('haptics-switch'),
+                      title: const Text('触摸振动'),
+                      subtitle: const Text('操作时轻微振动'),
+                      value: gui.haptics,
+                      onChanged: (v) => perform(
+                        context,
+                        () => controller.update(haptics: v),
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -173,22 +195,30 @@ class SettingsBody extends ConsumerWidget {
             InsetGroup(
               dividerIndent: 16,
               children: [
-                ListTile(
-                  title: const Text('音质'),
-                  trailing: DropdownButton<String>(
-                    value: p.quality.value,
-                    items: const [
-                      DropdownMenuItem(value: 'auto', child: Text('自动')),
-                      DropdownMenuItem(value: 'high', child: Text('高音质')),
-                      DropdownMenuItem(value: 'lossless', child: Text('无损')),
-                    ],
-                    onChanged: (v) => perform(context, () async {
-                      await api.playbackSetting(
-                        'quality',
-                        {'auto': 0.0, 'high': 1.0, 'lossless': 2.0}[v]!,
-                      );
-                      reload();
-                    }),
+                MergeSemantics(
+                  child: Semantics(
+                    identifier: SemanticsIds.settingsQuality,
+                    child: ListTile(
+                      title: const Text('音质'),
+                      trailing: DropdownButton<String>(
+                        value: p.quality.value,
+                        items: const [
+                          DropdownMenuItem(value: 'auto', child: Text('自动')),
+                          DropdownMenuItem(value: 'high', child: Text('高音质')),
+                          DropdownMenuItem(
+                            value: 'lossless',
+                            child: Text('无损'),
+                          ),
+                        ],
+                        onChanged: (v) => perform(context, () async {
+                          await api.playbackSetting(
+                            'quality',
+                            {'auto': 0.0, 'high': 1.0, 'lossless': 2.0}[v]!,
+                          );
+                          reload();
+                        }),
+                      ),
+                    ),
                   ),
                 ),
                 SwitchListTile(
@@ -199,24 +229,34 @@ class SettingsBody extends ConsumerWidget {
                     () => api.playbackSetting('mute', v ? 1 : 0),
                   ),
                 ),
-                SwitchListTile(
-                  title: const Text('优先使用本地下载'),
-                  value: p.localFirst,
-                  onChanged: (v) => perform(context, () async {
-                    await api.playbackSetting('local_first', v ? 1 : 0);
-                    reload();
-                  }),
+                MergeSemantics(
+                  child: Semantics(
+                    identifier: SemanticsIds.settingsLocalOnly,
+                    child: SwitchListTile(
+                      title: const Text('优先使用本地下载'),
+                      value: p.localFirst,
+                      onChanged: (v) => perform(context, () async {
+                        await api.playbackSetting('local_first', v ? 1 : 0);
+                        reload();
+                      }),
+                    ),
+                  ),
                 ),
-                SwitchListTile(
-                  title: const Text('自动响度均衡'),
-                  subtitle: loudnormSupported
-                      ? null
-                      : const Text('当前设备暂不支持自动响度均衡。'),
-                  value: p.autoGain,
-                  onChanged: (v) => perform(context, () async {
-                    await api.playbackSetting('auto_gain', v ? 1 : 0);
-                    reload();
-                  }),
+                MergeSemantics(
+                  child: Semantics(
+                    identifier: SemanticsIds.settingsLoudness,
+                    child: SwitchListTile(
+                      title: const Text('自动响度均衡'),
+                      subtitle: loudnormSupported
+                          ? null
+                          : const Text('当前设备暂不支持自动响度均衡。'),
+                      value: p.autoGain,
+                      onChanged: (v) => perform(context, () async {
+                        await api.playbackSetting('auto_gain', v ? 1 : 0);
+                        reload();
+                      }),
+                    ),
+                  ),
                 ),
                 _NumberSetting(
                   label: '所有歌曲音量补偿（dB）',

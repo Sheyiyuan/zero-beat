@@ -155,6 +155,7 @@ make mobile-lib-host     # 仅构建宿主机 mobile/build/libzero.so（供原�
 | [14-implementation-plan](docs/14-implementation-plan.md) | D0–D5 实施清单、依赖关系与 GUI 发布验收 |
 | [17-full-gui-parity](docs/17-full-gui-parity.md) | 本轮功能矩阵、自动检查和设备验收状态 |
 | [18-android-device-validation](docs/18-android-device-validation.md) | Android 16 扫描／出声／歌词验收、后台连接与 SAF 修复、设备待验证项目 |
+| [19-accessibility-agent-contract](docs/19-accessibility-agent-contract.md) | 移动端无障碍语义树、稳定 `zb.*` 标识、自定义动作与 Agent 操控契约 |
 | [15-design-preview](docs/15-design-preview.md) | 十三张 SVG 画板、四套配色与预览入口 |
 | [设计预览](design/index.html) / [设计规范](design/README.md) | 离线切换桌面与移动端画板、共享视觉 token |
 | [Dart 数据契约](packages/zero_beat_core/README.md) | 扩展 DTO、生成与校验、与当前 core 的对应边界 |

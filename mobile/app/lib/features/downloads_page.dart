@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 import '../app/providers.dart';
+import '../app/semantics_ids.dart';
 import '../shared/refreshable.dart';
 import 'navigation.dart';
 import 'tasks_page.dart';
@@ -97,18 +98,29 @@ class _DownloadsBodyState extends ConsumerState<DownloadsBody> {
         onRefresh: reload,
         padding: const EdgeInsets.all(16),
         children: [
-          ListTile(
-            title: const Text('任务与操作结果'),
-            trailing: const Icon(AppIcons.chevronRight, size: 18),
-            onTap: () => openFeature(context, '任务与操作结果', const TasksBody()),
+          MergeSemantics(
+            child: Semantics(
+              identifier: SemanticsIds.mineTasks,
+              child: ListTile(
+                title: const Text('任务与操作结果'),
+                trailing: const Icon(AppIcons.chevronRight, size: 18),
+                onTap: () =>
+                    openFeature(context, '任务与操作结果', const TasksBody()),
+              ),
+            ),
           ),
           Row(
             children: [
               const Expanded(child: Text('下载任务 · 最多同时下载 2 首')),
-              TextButton(
-                onPressed: () =>
-                    perform(context, () => api.downloadAction('cancel_all')),
-                child: const Text('全部取消'),
+              MergeSemantics(
+                child: Semantics(
+                  identifier: SemanticsIds.downloadsClear,
+                  child: TextButton(
+                    onPressed: () =>
+                        perform(context, () => api.downloadAction('cancel_all')),
+                    child: const Text('全部取消'),
+                  ),
+                ),
               ),
             ],
           ),

@@ -8,6 +8,7 @@ import '../platform/haptics.dart';
 import '../shared/player_bar.dart';
 import 'developer_log_collectors.dart';
 import 'providers.dart';
+import 'semantics_ids.dart';
 import 'theme.dart';
 
 class ZeroBeatApp extends ConsumerWidget {
@@ -110,30 +111,44 @@ class _ConnectionGate extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final connected = ref.watch(connectionProvider);
+    final frozen = !connected;
     return Stack(
       children: [
-        ExcludeFocus(
-          excluding: !connected,
-          child: AbsorbPointer(absorbing: !connected, child: child),
+        ExcludeSemantics(
+          excluding: frozen,
+          child: ExcludeFocus(
+            excluding: frozen,
+            child: AbsorbPointer(absorbing: frozen, child: child),
+          ),
         ),
-        if (!connected)
+        if (frozen)
           Positioned.fill(
-            child: ColoredBox(
-              color: Colors.black54,
-              child: Center(
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text('播放服务已断开，播放已停止'),
-                        const SizedBox(height: 16),
-                        FilledButton(
-                          onPressed: ref.read(reconnectActionProvider),
-                          child: const Text('重新连接'),
-                        ),
-                      ],
+            child: Semantics(
+              identifier: SemanticsIds.connectionGate,
+              container: true,
+              explicitChildNodes: true,
+              child: ColoredBox(
+                color: Colors.black54,
+                child: Center(
+                  child: Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text('播放服务已断开，播放已停止'),
+                          const SizedBox(height: 16),
+                          MergeSemantics(
+                            child: Semantics(
+                              identifier: SemanticsIds.connectionReconnect,
+                              child: FilledButton(
+                                onPressed: ref.read(reconnectActionProvider),
+                                child: const Text('重新连接'),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),

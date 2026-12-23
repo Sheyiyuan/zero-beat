@@ -5,7 +5,9 @@ import '../features/content_pages.dart';
 import '../features/lyrics_page.dart';
 import '../features/navigation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import '../app/icons.dart';
+import '../app/semantics_ids.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zero_beat_core/zero_beat_core.dart' hide Clip;
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
@@ -70,31 +72,41 @@ class PlayPauseButton extends ConsumerWidget {
     void toggle() => ref.read(transportProvider).toggle();
     if (filled) {
       final scheme = Theme.of(context).colorScheme;
-      return IconButton.filled(
-        key: const Key('play-pause'),
-        tooltip: label,
-        constraints: constraints,
-        padding: EdgeInsets.zero,
-        iconSize: iconSize ?? size * 0.4,
-        style: IconButton.styleFrom(
-          backgroundColor: scheme.primary,
-          foregroundColor: scheme.onPrimary,
-        ),
-        onPressed: toggle,
-        icon: Icon(
-          playing ? AppIcons.pause : AppIcons.play,
-          color: scheme.onPrimary,
+      return MergeSemantics(
+        child: Semantics(
+          identifier: SemanticsIds.playerPlayPause,
+          child: IconButton.filled(
+            key: const Key('play-pause'),
+            tooltip: label,
+            constraints: constraints,
+            padding: EdgeInsets.zero,
+            iconSize: iconSize ?? size * 0.4,
+            style: IconButton.styleFrom(
+              backgroundColor: scheme.primary,
+              foregroundColor: scheme.onPrimary,
+            ),
+            onPressed: toggle,
+            icon: Icon(
+              playing ? AppIcons.pause : AppIcons.play,
+              color: scheme.onPrimary,
+            ),
+          ),
         ),
       );
     }
-    return IconButton(
-      key: const Key('play-pause'),
-      tooltip: label,
-      constraints: constraints,
-      padding: EdgeInsets.zero,
-      iconSize: iconSize ?? size * 0.55,
-      onPressed: toggle,
-      icon: icon,
+    return MergeSemantics(
+      child: Semantics(
+        identifier: SemanticsIds.playerPlayPause,
+        child: IconButton(
+          key: const Key('play-pause'),
+          tooltip: label,
+          constraints: constraints,
+          padding: EdgeInsets.zero,
+          iconSize: iconSize ?? size * 0.55,
+          onPressed: toggle,
+          icon: icon,
+        ),
+      ),
     );
   }
 }
@@ -147,11 +159,16 @@ class RestartButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return IconButton(
-      tooltip: '从头播放',
-      iconSize: iconSize,
-      onPressed: () => ref.read(transportProvider).seek(0),
-      icon: const Icon(AppIcons.restart),
+    return MergeSemantics(
+      child: Semantics(
+        identifier: SemanticsIds.playerRestart,
+        child: IconButton(
+          tooltip: '从头播放',
+          iconSize: iconSize,
+          onPressed: () => ref.read(transportProvider).seek(0),
+          icon: const Icon(AppIcons.restart),
+        ),
+      ),
     );
   }
 }
@@ -281,51 +298,86 @@ class VolumeControl extends ConsumerWidget {
 Widget _volumeSlider({required bool expanded, required Widget slider}) =>
     expanded ? Expanded(child: slider) : SizedBox(width: 112, child: slider);
 
-class _CoreVolumeControl extends ConsumerWidget {
+class _CoreVolumeControl extends ConsumerStatefulWidget {
   const _CoreVolumeControl({this.expanded = false});
 
   final bool expanded;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_CoreVolumeControl> createState() => _CoreVolumeControlState();
+}
+
+class _CoreVolumeControlState extends ConsumerState<_CoreVolumeControl> {
+  bool _dragging = false;
+
+  @override
+  Widget build(BuildContext context) {
     final view = ref.watch(playerProvider);
     final snapshot = view.snapshot;
     final volume = snapshot.volume.clamp(0.0, 1.0).toDouble();
     final muted = snapshot.muted;
     final transport = ref.read(transportProvider);
     return Row(
-      mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
+      mainAxisSize: widget.expanded ? MainAxisSize.max : MainAxisSize.min,
       children: [
-        IconButton(
-          tooltip: muted ? '取消静音' : '静音',
-          visualDensity: VisualDensity.compact,
-          onPressed: () => perform(
-            context,
-            () => ref
-                .read(coreApiProvider)
-                .playbackSetting('mute', muted ? 0 : 1),
+        MergeSemantics(
+          child: Semantics(
+            identifier: SemanticsIds.playerVolumeMute,
+            child: IconButton(
+              tooltip: muted ? '取消静音' : '静音',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => perform(
+                context,
+                () => ref
+                    .read(coreApiProvider)
+                    .playbackSetting('mute', muted ? 0 : 1),
+              ),
+              icon: Icon(muted ? AppIcons.volumeOff : AppIcons.volume),
+            ),
           ),
-          icon: Icon(muted ? AppIcons.volumeOff : AppIcons.volume),
         ),
         _volumeSlider(
-          expanded: expanded,
-          slider: Slider(
-            key: const Key('volume-slider'),
-            value: volume,
-            onChanged: (value) => ref
-                .read(playerProvider.notifier)
-                .show(playerViewWithVolume(view, value)),
-            onChangeEnd: transport.setVolume,
+          expanded: widget.expanded,
+          slider: MergeSemantics(
+            child: Semantics(
+              identifier: SemanticsIds.playerVolume,
+              label: '媒体音量',
+              child: Slider(
+                key: const Key('volume-slider'),
+                value: volume,
+                semanticFormatterCallback: (value) => muted
+                    ? '静音，${(value * 100).round()}%'
+                    : '${(value * 100).round()}%',
+                onChangeStart: (_) => _dragging = true,
+                onChanged: (value) {
+                  if (_dragging) {
+                    ref
+                        .read(playerProvider.notifier)
+                        .show(playerViewWithVolume(view, value));
+                    return;
+                  }
+                  // Accessibility actions call onChanged directly without
+                  // onChangeStart/onChangeEnd; commit immediately.
+                  unawaited(transport.setVolume(value));
+                },
+                onChangeEnd: (value) {
+                  _dragging = false;
+                  unawaited(transport.setVolume(value));
+                },
+              ),
+            ),
           ),
         ),
-        SizedBox(
-          width: 48,
-          child: Text(
-            muted ? '静音' : '${(volume * 100).round()}%',
-            key: const Key('volume-label'),
-            textAlign: TextAlign.right,
-            style: TextStyle(
-              color: muted ? context.zero.muted : context.zero.text,
+        ExcludeSemantics(
+          child: SizedBox(
+            width: 48,
+            child: Text(
+              muted ? '静音' : '${(volume * 100).round()}%',
+              key: const Key('volume-label'),
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                color: muted ? context.zero.muted : context.zero.text,
+              ),
             ),
           ),
         ),
@@ -439,45 +491,67 @@ class _SystemVolumeControlState extends State<_SystemVolumeControl> {
     return Row(
       mainAxisSize: widget.expanded ? MainAxisSize.max : MainAxisSize.min,
       children: [
-        IconButton(
-          key: const Key('volume-mute'),
-          tooltip: muted ? '取消静音' : '静音',
-          visualDensity: VisualDensity.compact,
-          onPressed: state == null ? null : _toggleMute,
-          icon: Icon(muted ? AppIcons.volumeOff : AppIcons.volume),
+        MergeSemantics(
+          child: Semantics(
+            identifier: SemanticsIds.playerVolumeMute,
+            child: IconButton(
+              key: const Key('volume-mute'),
+              tooltip: muted ? '取消静音' : '静音',
+              visualDensity: VisualDensity.compact,
+              onPressed: state == null ? null : _toggleMute,
+              icon: Icon(muted ? AppIcons.volumeOff : AppIcons.volume),
+            ),
+          ),
         ),
         _volumeSlider(
           expanded: widget.expanded,
-          slider: Slider(
-            key: const Key('volume-slider'),
-            value: state?.fraction ?? 0,
-            onChanged: state == null
-                ? null
-                : (value) {
-                    final index = _indexFor(value, state.max);
-                    setState(
-                      () => _state = SystemVolumeState(
-                        volume: index,
-                        max: state.max,
-                      ),
-                    );
-                    // The system slider follows the finger, not just the
-                    // release. `_write` keeps the last value if a call fails.
-                    unawaited(_write(index));
-                  },
-            onChangeEnd: state == null
-                ? null
-                : (value) => _write(_indexFor(value, state.max)),
+          slider: MergeSemantics(
+            child: Semantics(
+              identifier: SemanticsIds.playerVolume,
+              label: '媒体音量',
+              child: Slider(
+                key: const Key('volume-slider'),
+                value: state?.fraction ?? 0,
+                semanticFormatterCallback: (value) {
+                  if (state == null) return '--%';
+                  final level = _indexFor(value, state.max);
+                  if (state.max > 0) {
+                    final pct = ((level / state.max) * 100).round();
+                    return '$pct% ($level/${state.max})';
+                  }
+                  return '${(value * 100).round()}%';
+                },
+                onChanged: state == null
+                    ? null
+                    : (value) {
+                        final index = _indexFor(value, state.max);
+                        setState(
+                          () => _state = SystemVolumeState(
+                            volume: index,
+                            max: state.max,
+                          ),
+                        );
+                        // The system slider follows the finger, not just the
+                        // release. `_write` keeps the last value if a call fails.
+                        unawaited(_write(index));
+                      },
+                onChangeEnd: state == null
+                    ? null
+                    : (value) => _write(_indexFor(value, state.max)),
+              ),
+            ),
           ),
         ),
-        SizedBox(
-          width: 48,
-          child: Text(
-            muted ? '静音' : percent,
-            key: const Key('volume-label'),
-            textAlign: TextAlign.right,
-            style: TextStyle(
-              color: muted ? context.zero.muted : context.zero.text,
+        ExcludeSemantics(
+          child: SizedBox(
+            width: 48,
+            child: Text(
+              muted ? '静音' : percent,
+              key: const Key('volume-label'),
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                color: muted ? context.zero.muted : context.zero.text,
+              ),
             ),
           ),
         ),
@@ -494,8 +568,26 @@ class PlayerBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final view = ref.watch(playerProvider);
+    final snapshot = view.snapshot;
     final clip = ref.watch(displayedClipProvider);
     final transport = ref.read(transportProvider);
+    final hasTrack = snapshot.current != null || snapshot.queue.isNotEmpty;
+    final buffering = snapshot.state == PlaybackStatus.valueBuffering;
+    final notice = _inlineNotice(view);
+    final openStatus = buffering
+        ? '缓冲中'
+        : notice.isNotEmpty
+        ? notice
+        : clip != null
+        ? formatClipRangeLabel(clip.startMs, clip.endMs)
+        : null;
+    String openLabel(Song? track) {
+      if (track == null || track.title.isEmpty) return '未在播放';
+      if (track.artist.isEmpty) return track.title;
+      return '${track.title}，${track.artist}';
+    }
+
     Widget titleFor(Song? track) {
       final trackTitle = track?.title.isNotEmpty == true
           ? track!.title
@@ -532,74 +624,108 @@ class PlayerBar extends ConsumerWidget {
       );
     }
 
-    return PlayerCard(
-      child: SizedBox(
-        height: 64,
-        child: SwipeToSkip(
-          key: const Key('player-bar-swipe'),
-          onNext: transport.next,
-          onPrevious: transport.previous,
-          travelExtent: 200,
-          builder: (context, frame) {
-            final magnitude = frame.magnitude;
-            // The old track drifts out with the finger and fades; the new
-            // one arrives from the side the swipe was heading towards.
-            final follow =
-                frame.progress * 56 -
-                frame.switchDirection * 56 * (1 - frame.entrance);
-            final opacity = ((1 - magnitude) * frame.entrance).clamp(0.0, 1.0);
-            return Row(
-              children: [
-                Expanded(
-                  child: InkWell(
-                    key: const Key('open-player'),
-                    onTap: onOpen,
-                    child: ClipRect(
-                      child: Transform.translate(
-                        offset: Offset(follow, 0),
-                        child: Opacity(
-                          opacity: opacity,
-                          child: Row(
-                            key: const Key('player-bar-track'),
-                            children: [
-                              const SizedBox(width: 10),
-                              CoverArt(
-                                cover: frame.current?.cover ?? '',
-                                size: 44,
+    return Semantics(
+      identifier: SemanticsIds.playerMiniBar,
+      container: true,
+      explicitChildNodes: true,
+      customSemanticsActions: hasTrack
+          ? {
+              const CustomSemanticsAction(label: '上一首'): transport.previous,
+              const CustomSemanticsAction(label: '下一首'): transport.next,
+            }
+          : null,
+      child: PlayerCard(
+        child: SizedBox(
+          height: 64,
+          child: SwipeToSkip(
+            key: const Key('player-bar-swipe'),
+            exposeSemanticsActions: false,
+            onNext: transport.next,
+            onPrevious: transport.previous,
+            travelExtent: 200,
+            builder: (context, frame) {
+              final magnitude = frame.magnitude;
+              // The old track drifts out with the finger and fades; the new
+              // one arrives from the side the swipe was heading towards.
+              final follow =
+                  frame.progress * 56 -
+                  frame.switchDirection * 56 * (1 - frame.entrance);
+              final opacity = ((1 - magnitude) * frame.entrance).clamp(
+                0.0,
+                1.0,
+              );
+              return Row(
+                children: [
+                  Expanded(
+                    child: Semantics(
+                      identifier: SemanticsIds.playerOpen,
+                      container: true,
+                      button: true,
+                      enabled: onOpen != null,
+                      label: openLabel(frame.current),
+                      value: openStatus,
+                      hint: onOpen == null ? null : '打开正在播放',
+                      onTap: onOpen,
+                      excludeSemantics: true,
+                      child: InkWell(
+                        key: const Key('open-player'),
+                        excludeFromSemantics: true,
+                        onTap: onOpen,
+                        child: ClipRect(
+                          child: Transform.translate(
+                            offset: Offset(follow, 0),
+                            child: Opacity(
+                              opacity: opacity,
+                              child: Row(
+                                key: const Key('player-bar-track'),
+                                children: [
+                                  const SizedBox(width: 10),
+                                  CoverArt(
+                                    cover: frame.current?.cover ?? '',
+                                    size: 44,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        titleFor(frame.current),
+                                        const _CompactNotice(),
+                                      ],
+                                    ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    titleFor(frame.current),
-                                    const _CompactNotice(),
-                                  ],
-                                ),
-                              ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-                const RestartButton(key: Key('player-bar-restart')),
-                const ProgressRingPlayButton(
-                  size: 32,
-                  strokeWidth: 1.8,
-                  iconSize: 18,
-                ),
-                IconButton(
-                  key: const Key('queue-button'),
-                  tooltip: '队列',
-                  onPressed: onQueue,
-                  icon: const Icon(AppIcons.queue),
-                ),
-              ],
-            );
-          },
+                  const RestartButton(key: Key('player-bar-restart')),
+                  const ProgressRingPlayButton(
+                    size: 32,
+                    strokeWidth: 1.8,
+                    iconSize: 18,
+                  ),
+                  MergeSemantics(
+                    child: Semantics(
+                      identifier: SemanticsIds.playerQueue,
+                      child: IconButton(
+                        key: const Key('queue-button'),
+                        tooltip: '队列',
+                        onPressed: onQueue,
+                        icon: const Icon(AppIcons.queue),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -684,6 +810,7 @@ class NowPlayingBody extends ConsumerWidget {
                 key: const Key('now-playing-swipe'),
                 onNext: transport.next,
                 onPrevious: transport.previous,
+                semanticsLabel: song == null ? '未在播放' : '${song.title} 封面',
                 travelExtent: cover + 32,
                 builder: (context, frame) => TrackSwipeCard(
                   frame: frame,
@@ -755,31 +882,57 @@ class NowPlayingBody extends ConsumerWidget {
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  TextButton.icon(
-                    style: actionStyle,
-                    onPressed: () =>
-                        openAuthors(context, ref.read(coreApiProvider), song),
-                    icon: const Icon(AppIcons.person, size: 16),
-                    label: const Text('作者'),
-                  ),
-                  TextButton.icon(
-                    style: actionStyle,
-                    onPressed: () => openFeature(
-                      context,
-                      '${song.title} · 歌词',
-                      LyricsBody(song: song),
+                  MergeSemantics(
+                    child: Semantics(
+                      identifier: SemanticsIds.playerContent,
+                      child: TextButton.icon(
+                        style: actionStyle,
+                        onPressed: () => openAuthors(
+                          context,
+                          ref.read(coreApiProvider),
+                          song,
+                        ),
+                        icon: const Icon(AppIcons.person, size: 16),
+                        label: const Text('作者'),
+                      ),
                     ),
-                    icon: const Icon(AppIcons.lyrics, size: 16),
-                    label: const Text('歌词'),
                   ),
-                  TextButton.icon(
-                    style: actionStyle,
-                    onPressed: () =>
-                        openFeature(context, '片段编辑', ClipEditor(song: song)),
-                    icon: const Icon(AppIcons.clip, size: 16),
-                    label: const Text('片段'),
+                  MergeSemantics(
+                    child: Semantics(
+                      identifier: SemanticsIds.playerLyrics,
+                      child: TextButton.icon(
+                        style: actionStyle,
+                        onPressed: () => openFeature(
+                          context,
+                          '${song.title} · 歌词',
+                          LyricsBody(song: song),
+                        ),
+                        icon: const Icon(AppIcons.lyrics, size: 16),
+                        label: const Text('歌词'),
+                      ),
+                    ),
                   ),
-                  SongActions(song: song),
+                  MergeSemantics(
+                    child: Semantics(
+                      identifier: SemanticsIds.playerClip,
+                      child: TextButton.icon(
+                        style: actionStyle,
+                        onPressed: () => openFeature(
+                          context,
+                          '片段编辑',
+                          ClipEditor(song: song),
+                        ),
+                        icon: const Icon(AppIcons.clip, size: 16),
+                        label: const Text('片段'),
+                      ),
+                    ),
+                  ),
+                  MergeSemantics(
+                    child: Semantics(
+                      identifier: SemanticsIds.playerMore,
+                      child: SongActions(song: song),
+                    ),
+                  ),
                 ],
               ),
             ],
@@ -796,18 +949,28 @@ class NowPlayingBody extends ConsumerWidget {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     const RestartButton(key: Key('now-playing-restart')),
-                    IconButton(
-                      tooltip: '上一首',
-                      iconSize: 30,
-                      onPressed: transport.previous,
-                      icon: const Icon(AppIcons.previous),
+                    MergeSemantics(
+                      child: Semantics(
+                        identifier: SemanticsIds.playerPrev,
+                        child: IconButton(
+                          tooltip: '上一首',
+                          iconSize: 30,
+                          onPressed: transport.previous,
+                          icon: const Icon(AppIcons.previous),
+                        ),
+                      ),
                     ),
                     const PlayPauseButton(size: 68, filled: true),
-                    IconButton(
-                      tooltip: '下一首',
-                      iconSize: 30,
-                      onPressed: transport.next,
-                      icon: const Icon(AppIcons.next),
+                    MergeSemantics(
+                      child: Semantics(
+                        identifier: SemanticsIds.playerNext,
+                        child: IconButton(
+                          tooltip: '下一首',
+                          iconSize: 30,
+                          onPressed: transport.next,
+                          icon: const Icon(AppIcons.next),
+                        ),
+                      ),
                     ),
                     Flexible(
                       child: PlaybackModeButton(
@@ -953,30 +1116,48 @@ class PlaybackModeButton extends ConsumerWidget {
     };
     void cycle() => ref.read(transportProvider).setPlaybackMode(next);
     if (compact) {
-      return IconButton(
-        key: const Key('playback-mode'),
-        tooltip: label,
-        onPressed: cycle,
-        icon: Icon(icon, color: context.zero.accent),
+      return MergeSemantics(
+        child: Semantics(
+          identifier: SemanticsIds.playerMode,
+          label: '播放模式',
+          value: label,
+          hint: '切换播放模式',
+          child: IconButton(
+            key: const Key('playback-mode'),
+            tooltip: label,
+            onPressed: cycle,
+            icon: Icon(icon, color: context.zero.accent),
+          ),
+        ),
       );
     }
-    return Tooltip(
-      message: label,
-      child: TextButton.icon(
-        key: const Key('playback-mode'),
-        style: TextButton.styleFrom(
-          visualDensity: VisualDensity.compact,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          minimumSize: const Size(0, 48),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        ),
-        onPressed: cycle,
-        icon: Icon(icon, color: context.zero.accent),
-        label: Text(
-          label,
-          key: const Key('playback-mode-label'),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+    return MergeSemantics(
+      child: Semantics(
+        identifier: SemanticsIds.playerMode,
+        label: '播放模式',
+        value: label,
+        hint: '切换播放模式',
+        child: Tooltip(
+          message: label,
+          child: TextButton.icon(
+            key: const Key('playback-mode'),
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: const Size(0, 48),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            onPressed: cycle,
+            icon: Icon(icon, color: context.zero.accent),
+            label: ExcludeSemantics(
+              child: Text(
+                label,
+                key: const Key('playback-mode-label'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
         ),
       ),
     );

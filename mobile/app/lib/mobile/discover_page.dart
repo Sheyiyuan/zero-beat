@@ -3,6 +3,7 @@ import '../features/navigation.dart';
 import '../features/content_pages.dart';
 import 'package:flutter/material.dart';
 import '../app/icons.dart';
+import '../app/semantics_ids.dart';
 import '../app/theme.dart';
 
 import '../shared/search_box.dart';
@@ -16,32 +17,37 @@ class DiscoverPage extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
       children: [
         const PageHeader(title: '发现', subtitle: '搜索哔哩哔哩、网易云与本机歌曲。'),
-        SearchBox(),
+        const SearchBox(semanticIdentifier: SemanticsIds.discoverSearch),
         const SizedBox(height: 12),
         SearchBody(),
         const SizedBox(height: 12),
         const GroupLabel('继续浏览'),
         InsetGroup(
           children: [
-            ListTile(
-              title: const Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      '电台与公开主页',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+            MergeSemantics(
+              child: Semantics(
+                identifier: SemanticsIds.discoverRadio,
+                child: ListTile(
+                  title: const Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          '电台与公开主页',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      SizedBox(width: 8),
+                      _BetaMark(),
+                    ],
                   ),
-                  SizedBox(width: 8),
-                  _BetaMark(),
-                ],
+                  subtitle: const Text('电台、歌手和用户的公开内容'),
+                  leading: const Icon(AppIcons.podcast),
+                  trailing: const Icon(AppIcons.chevronRight, size: 18),
+                  onTap: () =>
+                      openFeature(context, '发现与电台', const BrowseRootsBody()),
+                ),
               ),
-              subtitle: const Text('电台、歌手和用户的公开内容'),
-              leading: const Icon(AppIcons.podcast),
-              trailing: const Icon(AppIcons.chevronRight, size: 18),
-              onTap: () =>
-                  openFeature(context, '发现与电台', const BrowseRootsBody()),
             ),
           ],
         ),

@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 import '../app/providers.dart';
+import '../app/semantics_ids.dart';
 import '../app/theme.dart';
 import '../shared/playback.dart';
 import 'playback_clip.dart';
@@ -83,16 +84,21 @@ class _LyricsBodyState extends ConsumerState<LyricsBody> {
                     }),
                     child: const Text('重置时间'),
                   ),
-                  TextButton(
-                    onPressed: () async {
-                      await openFeature(
-                        context,
-                        '歌词来源',
-                        LyricBindingBody(song: widget.song),
-                      );
-                      if (mounted) reload();
-                    },
-                    child: const Text('更换来源'),
+                  MergeSemantics(
+                    child: Semantics(
+                      identifier: SemanticsIds.lyricsBind,
+                      child: TextButton(
+                        onPressed: () async {
+                          await openFeature(
+                            context,
+                            '歌词来源',
+                            LyricBindingBody(song: widget.song),
+                          );
+                          if (mounted) reload();
+                        },
+                        child: const Text('更换来源'),
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -247,39 +253,45 @@ class _LyricPaneState extends ConsumerState<_LyricPane> {
                   fontSize: current ? 22 : 18,
                   color: current ? Theme.of(context).colorScheme.primary : null,
                 );
-                return SizedBox(
-                  height: _lyricExtent(line),
-                  child: InkWell(
-                    onTap: widget.active
-                        ? () => ref
-                              .read(transportProvider)
-                              .seek(
-                                (line.startMs + widget.offsetMs).clamp(
-                                  0,
-                                  widget.durationMs,
+                return MergeSemantics(
+                  child: Semantics(
+                    identifier: SemanticsIds.lyricsLine(index),
+                    selected: current,
+                    child: SizedBox(
+                      height: _lyricExtent(line),
+                      child: InkWell(
+                        onTap: widget.active
+                            ? () => ref
+                                  .read(transportProvider)
+                                  .seek(
+                                    (line.startMs + widget.offsetMs).clamp(
+                                      0,
+                                      widget.durationMs,
+                                    ),
+                                  )
+                            : null,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                line.text,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: style,
+                              ),
+                              if (line.translation.isNotEmpty)
+                                Text(
+                                  line.translation,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodyMedium,
                                 ),
-                              )
-                        : null,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            line.text,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: style,
+                            ],
                           ),
-                          if (line.translation.isNotEmpty)
-                            Text(
-                              line.translation,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodyMedium,
-                            ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -342,14 +354,19 @@ class _LyricBindingBodyState extends ConsumerState<LyricBindingBody> {
     children: [
       Padding(
         padding: const EdgeInsets.all(16),
-        child: TextField(
-          controller: input,
-          onSubmitted: (v) => setState(() => query = v),
-          decoration: InputDecoration(
-            labelText: '搜索歌词',
-            suffixIcon: IconButton(
-              onPressed: () => setState(() => query = input.text),
-              icon: const Icon(AppIcons.search),
+        child: Semantics(
+          identifier: SemanticsIds.lyricsSearch,
+          container: true,
+          child: TextField(
+            controller: input,
+            onSubmitted: (v) => setState(() => query = v),
+            decoration: InputDecoration(
+              labelText: '搜索歌词',
+              suffixIcon: IconButton(
+                tooltip: '搜索歌词',
+                onPressed: () => setState(() => query = input.text),
+                icon: const Icon(AppIcons.search),
+              ),
             ),
           ),
         ),

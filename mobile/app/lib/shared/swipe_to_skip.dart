@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zero_beat_core/zero_beat_core.dart';
 
@@ -64,6 +65,8 @@ class SwipeToSkip extends ConsumerStatefulWidget {
     this.travelExtent,
     this.distanceThreshold = 72,
     this.velocityThreshold = 700,
+    this.exposeSemanticsActions = true,
+    this.semanticsLabel,
     super.key,
   });
 
@@ -78,6 +81,15 @@ class SwipeToSkip extends ConsumerStatefulWidget {
   final double? travelExtent;
   final double distanceThreshold;
   final double velocityThreshold;
+
+  /// Whether to expose previous/next [CustomSemanticsAction]s on this widget.
+  /// Callers that already expose those actions on an enclosing container can
+  /// set this to false to avoid duplicate actions.
+  final bool exposeSemanticsActions;
+
+  /// Optional accessibility label for the swipeable region when
+  /// [exposeSemanticsActions] is enabled.
+  final String? semanticsLabel;
 
   @override
   ConsumerState<SwipeToSkip> createState() => _SwipeToSkipState();
@@ -375,8 +387,22 @@ class _SwipeToSkipState extends ConsumerState<SwipeToSkip>
 
   @override
   Widget build(BuildContext context) {
-    final resolved = _resolve(ref.watch(playerProvider).snapshot);
-    return LayoutBuilder(
+    final snapshot = ref.watch(playerProvider).snapshot;
+    final resolved = _resolve(snapshot);
+    final hasTrack =
+        resolved.song != null ||
+        resolved.previous != null ||
+        resolved.next != null ||
+        snapshot.queue.isNotEmpty;
+    final actions = widget.exposeSemanticsActions && hasTrack
+        ? <CustomSemanticsAction, VoidCallback>{
+            if (widget.onPrevious != null)
+              const CustomSemanticsAction(label: '上一首'): widget.onPrevious!,
+            if (widget.onNext != null)
+              const CustomSemanticsAction(label: '下一首'): widget.onNext!,
+          }
+        : null;
+    Widget content = LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final travel = (widget.travelExtent ?? width)
@@ -414,5 +440,18 @@ class _SwipeToSkipState extends ConsumerState<SwipeToSkip>
         );
       },
     );
+    if (widget.exposeSemanticsActions &&
+        ((actions != null && actions.isNotEmpty) ||
+            widget.semanticsLabel != null)) {
+      content = Semantics(
+        container: true,
+        label: widget.semanticsLabel,
+        customSemanticsActions: actions != null && actions.isNotEmpty
+            ? actions
+            : null,
+        child: content,
+      );
+    }
+    return content;
   }
 }

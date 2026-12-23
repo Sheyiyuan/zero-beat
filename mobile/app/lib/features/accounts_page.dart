@@ -7,6 +7,7 @@ import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 import '../app/chrome.dart';
 import '../app/providers.dart';
+import '../app/semantics_ids.dart';
 import '../app/theme.dart';
 import '../core/developer_log.dart';
 import '../shared/account_status.dart';
@@ -75,9 +76,28 @@ class _AccountsBodyState extends ConsumerState<AccountsBody> {
       },
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
-        const Padding(
-          padding: EdgeInsets.fromLTRB(4, 4, 4, 12),
-          child: Text('登录后可导入平台歌单、查看收藏和评论；未登录仍可播放公开内容。'),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
+          child: Row(
+            children: [
+              const Expanded(
+                child: Text('登录后可导入平台歌单、查看收藏和评论；未登录仍可播放公开内容。'),
+              ),
+              MergeSemantics(
+                child: Semantics(
+                  identifier: SemanticsIds.accountsRefresh,
+                  child: IconButton(
+                    tooltip: '刷新账号状态',
+                    onPressed: () {
+                      _refreshNext = true;
+                      reload();
+                    },
+                    icon: const Icon(AppIcons.refresh),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: 8),
         InsetGroup(

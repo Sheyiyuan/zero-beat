@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 import '../app/providers.dart';
+import '../app/semantics_ids.dart';
 import '../shared/refreshable.dart';
 import 'navigation.dart';
 import 'tasks_page.dart';
@@ -143,12 +144,17 @@ class _SyncBodyState extends ConsumerState<SyncBody> {
                   onTap: () =>
                       openFeature(context, '归档歌单', const ArchivesBody()),
                 ),
-                ListTile(
-                  leading: const Icon(AppIcons.select),
-                  title: const Text('任务与操作结果'),
-                  trailing: const Icon(AppIcons.chevronRight, size: 18),
-                  onTap: () =>
-                      openFeature(context, '任务与操作结果', const TasksBody()),
+                MergeSemantics(
+                  child: Semantics(
+                    identifier: SemanticsIds.mineTasks,
+                    child: ListTile(
+                      leading: const Icon(AppIcons.select),
+                      title: const Text('任务与操作结果'),
+                      trailing: const Icon(AppIcons.chevronRight, size: 18),
+                      onTap: () =>
+                          openFeature(context, '任务与操作结果', const TasksBody()),
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -270,9 +276,14 @@ class _SyncLocationCard extends StatelessWidget {
               spacing: 8,
               runSpacing: 8,
               children: [
-                FilledButton(
-                  onPressed: busy ? null : onSync,
-                  child: const Text('立即同步'),
+                MergeSemantics(
+                  child: Semantics(
+                    identifier: SemanticsIds.syncNow,
+                    child: FilledButton(
+                      onPressed: busy ? null : onSync,
+                      child: const Text('立即同步'),
+                    ),
+                  ),
                 ),
                 OutlinedButton(
                   onPressed: busy ? null : onProbe,
