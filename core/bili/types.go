@@ -27,6 +27,9 @@ type Video struct {
 	OwnerID  int64
 	Owner    string
 	Duration int64 // 秒
+	Play     int64
+	Zone     string
+	Reason   string
 	Pages    []VideoPage
 }
 

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -127,6 +128,7 @@ func (s *Service) Lyrics(ctx context.Context, song store.Song) LyricsResult {
 		}
 		if entry, ok, err := s.store.GetLyricCache(song.ID); err == nil && ok &&
 			entry.Scope == string(scope) &&
+			!needsYRCUpgrade(entry, song) &&
 			(strings.TrimSpace(entry.SyncedLRC) != "" || strings.TrimSpace(entry.PlainText) != "") {
 			if cachedLines := parseCachedLyrics(entry); len(cachedLines) > 0 {
 				out.Lines = cachedLines
@@ -180,6 +182,23 @@ func (s *Service) Lyrics(ctx context.Context, song store.Song) LyricsResult {
 	return out
 }
 
+const (
+	cachedYRCVersionHeader      = "#zb-yrc-v1\n"
+	cachedPlainLRCVersionHeader = "#zb-lrc-v1\n"
+)
+
+func needsYRCUpgrade(entry store.LyricCacheEntry, song store.Song) bool {
+	if source.ID(song.Source) != source.NetEase || entry.Source != "网易云歌词" {
+		return false
+	}
+	synced := strings.TrimSpace(entry.SyncedLRC)
+	if synced == "" {
+		return false
+	}
+	return !strings.HasPrefix(synced, cachedYRCVersionHeader) &&
+		!strings.HasPrefix(synced, cachedPlainLRCVersionHeader)
+}
+
 func (s *Service) saveLyricCache(songID string, lines []lyrics.Line, sourceLabel string, scope store.BindingScope) {
 	if s.store == nil || songID == "" || len(lines) == 0 {
 		return
@@ -187,11 +206,27 @@ func (s *Service) saveLyricCache(songID string, lines []lyrics.Line, sourceLabel
 	_ = s.store.SaveLyricCache(store.LyricCacheEntry{
 		SongID:    songID,
 		PlainText: extractPlainText(lines),
-		SyncedLRC: formatLRCLines(lines),
+		SyncedLRC: encodeCachedSynced(lines, sourceLabel),
 		Source:    sourceLabel,
 		Scope:     string(scope),
 		FetchedAt: time.Now(),
 	})
+}
+
+func encodeCachedSynced(lines []lyrics.Line, sourceLabel string) string {
+	for _, l := range lines {
+		if len(l.Words) > 0 || l.EndMS > 0 {
+			if raw, err := json.Marshal(lines); err == nil {
+				return cachedYRCVersionHeader + string(raw)
+			}
+			break
+		}
+	}
+	lrc := formatLRCLines(lines)
+	if sourceLabel == "网易云歌词" && lrc != "" {
+		return cachedPlainLRCVersionHeader + lrc
+	}
+	return lrc
 }
 
 func formatLRCLines(lines []lyrics.Line) string {
@@ -232,6 +267,15 @@ func extractPlainText(lines []lyrics.Line) string {
 
 func parseCachedLyrics(entry store.LyricCacheEntry) []lyrics.Line {
 	if synced := strings.TrimSpace(entry.SyncedLRC); synced != "" {
+		if strings.HasPrefix(synced, cachedYRCVersionHeader) {
+			var lines []lyrics.Line
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(synced, cachedYRCVersionHeader)), &lines); err == nil && len(lines) > 0 {
+				return lines
+			}
+		}
+		if strings.HasPrefix(synced, cachedPlainLRCVersionHeader) {
+			synced = strings.TrimPrefix(synced, cachedPlainLRCVersionHeader)
+		}
 		if parsed := lyrics.MergeSameTimestamp(lyrics.ParseLRC(synced)); len(parsed) > 0 {
 			return parsed
 		}

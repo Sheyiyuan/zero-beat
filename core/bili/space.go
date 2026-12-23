@@ -23,7 +23,7 @@ func (c *Client) Space(ctx context.Context, mid string) (SpaceProfile, error) {
 	if err != nil {
 		return out, err
 	}
-	err = c.getJSON(ctx, withQuery(apiHost+"/x/space/wbi/acc/info", q), "https://space.bilibili.com/"+mid, &out)
+	err = c.getJSON(ctx, withQuery(c.apiBase()+"/x/space/wbi/acc/info", q), "https://space.bilibili.com/"+mid, &out)
 	return out, err
 }
 func (c *Client) SpaceVideos(ctx context.Context, mid string, page int) ([]SearchItem, bool, error) {
@@ -50,7 +50,7 @@ func (c *Client) SpaceVideos(ctx context.Context, mid string, page int) ([]Searc
 			Count int `json:"count"`
 		} `json:"page"`
 	}
-	if err := c.getJSON(ctx, withQuery(apiHost+"/x/space/wbi/arc/search", q), "https://space.bilibili.com/"+mid, &d); err != nil {
+	if err := c.getJSON(ctx, withQuery(c.apiBase()+"/x/space/wbi/arc/search", q), "https://space.bilibili.com/"+mid, &d); err != nil {
 		return nil, false, err
 	}
 	var out []SearchItem

@@ -10,11 +10,21 @@ import (
 	"strings"
 )
 
+// Word 是逐字歌词中的单个词或字及其时间跨度。
+type Word struct {
+	StartMS    int64  `json:"start_ms"`
+	DurationMS int64  `json:"duration_ms"`
+	Text       string `json:"text"`
+}
+
 // Line 是一行带起始时间的歌词；Translation 是该行译文（没有则为空）。
+// 逐字歌词（如网易云 YRC）会额外填充 EndMS 与 Words；普通 LRC 下二者为零值/空。
 type Line struct {
 	StartMS     int
+	EndMS       int64
 	Text        string
 	Translation string
+	Words       []Word
 }
 
 var lrcTag = regexp.MustCompile(`\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]`)
@@ -84,9 +94,21 @@ func Clone(lines []Line, offsetMS int) []Line {
 		return lines
 	}
 	out := make([]Line, len(lines))
+	delta := int64(offsetMS)
 	for i, l := range lines {
 		out[i] = l
 		out[i].StartMS += offsetMS
+		if l.EndMS > 0 {
+			out[i].EndMS += delta
+		}
+		if len(l.Words) > 0 {
+			words := make([]Word, len(l.Words))
+			for j, w := range l.Words {
+				w.StartMS += delta
+				words[j] = w
+			}
+			out[i].Words = words
+		}
 	}
 	return out
 }

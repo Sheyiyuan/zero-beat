@@ -192,6 +192,43 @@ type SearchPage struct {
 	Pages      int
 }
 
+// SearchKind 区分音源搜索的内容类型；空值或 "track" 表示常规歌曲/视频搜索。
+type SearchKind string
+
+const (
+	SearchTracks   SearchKind = "track"
+	SearchRadios   SearchKind = "radio"
+	SearchPrograms SearchKind = "program"
+)
+
+// ParseSearchKind 规范化搜索类型，未知值回退为歌曲搜索。
+func ParseSearchKind(raw string) SearchKind {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case string(SearchRadios), "podcast", "podcasts", "djradio":
+		return SearchRadios
+	case string(SearchPrograms), "voice", "voices", "dj":
+		return SearchPrograms
+	default:
+		return SearchTracks
+	}
+}
+
+// TypedSearchResult 是按内容类型搜索（如播客/声音）的结果页。
+type TypedSearchResult struct {
+	Entries []BrowseEntry
+	HasMore bool
+}
+
+// TypedSearcher 是可选能力：支持按类型搜索播客电台或声音单集的音源实现它。
+type TypedSearcher interface {
+	SearchTyped(ctx context.Context, keyword string, kind SearchKind, page int) (TypedSearchResult, error)
+}
+
+// FMProvider 是可选能力：提供个性化流式私人 FM / 私人漫游的音源实现它。
+type FMProvider interface {
+	PersonalFM(ctx context.Context) ([]Track, error)
+}
+
 // DailyRecommender 是可选能力：支持每日推荐的音源实现它。
 // UI 只在 CapDailyRecommendations 置位时调用，不要求所有音源都实现。
 type DailyRecommender interface {

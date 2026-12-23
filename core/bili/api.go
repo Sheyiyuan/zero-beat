@@ -11,7 +11,7 @@ import (
 
 // Nav 拉取登录用户信息；未登录不算错误，返回 LoggedIn=false。
 func (c *Client) Nav(ctx context.Context) (User, error) {
-	env, err := c.rawEnvelope(ctx, apiHost+"/x/web-interface/nav", "https://www.bilibili.com")
+	env, err := c.rawEnvelope(ctx, c.apiBase()+"/x/web-interface/nav", "https://www.bilibili.com")
 	if err != nil {
 		return User{}, err
 	}
@@ -31,6 +31,11 @@ func (c *Client) Nav(ctx context.Context) (User, error) {
 	return user, nil
 }
 
+const (
+	wbiSearchPath    = "/x/web-interface/wbi/search/type"
+	legacySearchPath = "/x/web-interface/search/type"
+)
+
 // Search 搜索视频，返回结果与总页数。
 func (c *Client) Search(ctx context.Context, keyword string, page int) ([]SearchItem, int, error) {
 	if strings.TrimSpace(keyword) == "" {
@@ -49,26 +54,28 @@ func (c *Client) Search(ctx context.Context, keyword string, page int) ([]Search
 	if err != nil {
 		return nil, 0, err
 	}
-	items, pages, err := c.doSearch(ctx, signed)
+	items, pages, err := c.doSearch(ctx, wbiSearchPath, signed)
 	if err != nil {
 		if isRiskControl(err) {
-			// 签名可能失效，退回不带签名的请求重试一次。
+			// WBI 搜索在匿名 buvid 或风控校验下会返回 -352 / v_voucher，
+			// 回退到常规搜索接口重试一次。
 			plain := url.Values{
 				"search_type": {"video"},
 				"keyword":     {keyword},
 				"page":        {strconv.Itoa(page)},
 				"page_size":   {"30"},
 			}
-			return c.doSearch(ctx, plain)
+			return c.doSearch(ctx, legacySearchPath, plain)
 		}
 		return nil, 0, err
 	}
 	return items, pages, nil
 }
 
-func (c *Client) doSearch(ctx context.Context, params url.Values) ([]SearchItem, int, error) {
+func (c *Client) doSearch(ctx context.Context, path string, params url.Values) ([]SearchItem, int, error) {
 	var data struct {
-		NumPages int `json:"numPages"`
+		NumPages int    `json:"numPages"`
+		VVoucher string `json:"v_voucher"`
 		Result   []struct {
 			Type     string `json:"type"`
 			BVID     string `json:"bvid"`
@@ -79,9 +86,16 @@ func (c *Client) doSearch(ctx context.Context, params url.Values) ([]SearchItem,
 			Play     int64  `json:"play"`
 		} `json:"result"`
 	}
-	endpoint := withQuery(apiHost+"/x/web-interface/wbi/search/type", params)
+	endpoint := withQuery(c.apiBase()+path, params)
 	if err := c.getJSON(ctx, endpoint, "https://search.bilibili.com", &data); err != nil {
 		return nil, 0, err
+	}
+	if data.VVoucher != "" && len(data.Result) == 0 {
+		return nil, 0, &APIError{
+			Code:    -352,
+			Message: "搜索触发风控校验 (v_voucher)",
+			Path:    path,
+		}
 	}
 	items := make([]SearchItem, 0, len(data.Result))
 	for _, r := range data.Result {
@@ -126,7 +140,7 @@ func (c *Client) VideoInfo(ctx context.Context, bvid string) (Video, error) {
 			Duration int64  `json:"duration"`
 		} `json:"pages"`
 	}
-	if err := c.getJSON(ctx, apiHost+"/x/web-interface/view?bvid="+url.QueryEscape(bvid), videoReferer(bvid), &data); err != nil {
+	if err := c.getJSON(ctx, c.apiBase()+"/x/web-interface/view?bvid="+url.QueryEscape(bvid), videoReferer(bvid), &data); err != nil {
 		return Video{}, err
 	}
 	v := Video{
@@ -187,7 +201,7 @@ func (c *Client) PlayURL(ctx context.Context, bvid string, cid int64, quality Qu
 	var data struct {
 		Dash dashData `json:"dash"`
 	}
-	if err := c.getJSON(ctx, withQuery(apiHost+"/x/player/playurl", params), videoReferer(bvid), &data); err != nil {
+	if err := c.getJSON(ctx, withQuery(c.apiBase()+"/x/player/playurl", params), videoReferer(bvid), &data); err != nil {
 		return Stream{}, err
 	}
 	track, err := pickAudio(data.Dash, quality)

@@ -136,26 +136,27 @@ func libraryPlaylist(p store.Playlist) rpcLibraryPlaylist {
 
 type rpcLibraryParams struct {
 	rpcLibrarySelection
-	ID      string             `json:"id"`
-	Title   string             `json:"title"`
-	Kind    string             `json:"kind"`
-	Local   bool               `json:"local_only"`
-	Refs    []string           `json:"refs"`
-	Source  string             `json:"source"`
-	Write   bool               `json:"write"`
-	Remote  rpcLibraryPlaylist `json:"remote"`
-	Query   string             `json:"query"`
-	Keyword string             `json:"keyword"`
-	Text    string             `json:"text"`
-	Page    int                `json:"page"`
-	Offset  int                `json:"offset"`
-	Limit   int                `json:"limit"`
-	Compact bool               `json:"compact"`
-	Sample  bool               `json:"sample"`
-	Action  string             `json:"action"`
-	Target  string             `json:"target"`
-	Path    string             `json:"path"`
-	TaskID  string             `json:"task_id"`
+	ID        string             `json:"id"`
+	Title     string             `json:"title"`
+	Kind      string             `json:"kind"`
+	Local     bool               `json:"local_only"`
+	Refs      []string           `json:"refs"`
+	Source    string             `json:"source"`
+	Write     bool               `json:"write"`
+	Remote    rpcLibraryPlaylist `json:"remote"`
+	BrowseRef *contentBrowseRef  `json:"browse_ref"`
+	Query     string             `json:"query"`
+	Keyword   string             `json:"keyword"`
+	Text      string             `json:"text"`
+	Page      int                `json:"page"`
+	Offset    int                `json:"offset"`
+	Limit     int                `json:"limit"`
+	Compact   bool               `json:"compact"`
+	Sample    bool               `json:"sample"`
+	Action    string             `json:"action"`
+	Target    string             `json:"target"`
+	Path      string             `json:"path"`
+	TaskID    string             `json:"task_id"`
 }
 
 func (p rpcLibraryParams) playlistID() string {
@@ -267,7 +268,7 @@ func (d *Daemon) handleLibraryRPC(req control.Invocation) {
 		}
 		res, rpcErr := d.playRPCBatch(ctx, p.Action, p.PlaylistID, songs)
 		req.Respond(res, rpcErr)
-	case "library.create", "library.rename", "library.delete", "library.refresh", "library.refs.set", "library.import_remote", "library.unlock":
+	case "library.create", "library.rename", "library.delete", "library.refresh", "library.refs.set", "library.import_remote", "library.import_browse", "library.unlock":
 		res, changes, err := runLibraryMutation(ctx, req.Method, p, svc)
 		d.emitLibraryChanges(changes)
 		if err != nil {
@@ -317,6 +318,14 @@ func validateLibraryRPC(method string, p rpcLibraryParams) *control.RPCError {
 	case "library.import_remote":
 		if p.Remote.ID == "" || p.Remote.Source == "" || p.Remote.RemoteID == "" || p.Remote.Title == "" {
 			return control.InvalidParams("缺少远端歌单信息")
+		}
+	case "library.import_browse":
+		ref, err := checkedBrowseRef(p.BrowseRef)
+		if err != nil {
+			return err
+		}
+		if !source.CanImportBrowseRef(ref) {
+			return control.InvalidParams("该浏览页面不能作为歌单加入曲库")
 		}
 	case "library.batch", "library.batch.start":
 		explicit := len(p.Songs) + len(p.SongIDs) + len(p.TrackRefs)
@@ -416,7 +425,24 @@ func queryLibrary(ctx context.Context, method string, p rpcLibraryParams, svc *a
 		if query == "" {
 			query = p.Keyword
 		}
-		result, err := svc.Search(ctx, strings.TrimSpace(query), max(1, p.Page), source.ID(p.Source))
+		trimmedQuery := strings.TrimSpace(query)
+		page := max(1, p.Page)
+		if kind := source.ParseSearchKind(p.Kind); kind != source.SearchTracks {
+			res, err := svc.SearchTyped(ctx, trimmedQuery, kind, page, source.ID(p.Source))
+			if err != nil {
+				return nil, errors.New("在线搜索失败")
+			}
+			response := map[string]any{
+				"kind":     string(kind),
+				"entries":  publicBrowseEntries(res.Entries),
+				"has_more": res.HasMore,
+			}
+			if res.Warn != nil {
+				response["warning"] = "部分音源搜索失败"
+			}
+			return response, nil
+		}
+		result, err := svc.Search(ctx, trimmedQuery, page, source.ID(p.Source))
 		if err != nil {
 			return nil, errors.New("在线搜索失败")
 		}
@@ -428,7 +454,7 @@ func queryLibrary(ctx context.Context, method string, p rpcLibraryParams, svc *a
 		for _, hit := range result.Candidates {
 			out = append(out, candidate{Track: libraryTrack(app.SongFromTrack(hit.Track)), VIP: hit.VIP})
 		}
-		response := map[string]any{"candidates": out, "page": max(1, p.Page), "pages": result.Pages}
+		response := map[string]any{"candidates": out, "page": page, "pages": result.Pages}
 		if result.Warn != nil {
 			response["warning"] = "部分音源搜索失败"
 		}
@@ -701,7 +727,7 @@ func runLibraryMutation(ctx context.Context, method string, p rpcLibraryParams, 
 	var old rpcLibrarySnapshot
 	var refs []rpcLibrarySnapshot
 	var err error
-	inspectTracks := method == "library.refs.set" || method == "library.refresh" || method == "library.import_remote"
+	inspectTracks := method == "library.refs.set" || method == "library.refresh" || method == "library.import_remote" || method == "library.import_browse"
 
 	switch method {
 	case "library.create":
@@ -712,6 +738,18 @@ func runLibraryMutation(ctx context.Context, method string, p rpcLibraryParams, 
 			err = nil
 		} else if err == nil && (old.playlist.Kind != "remote" || old.playlist.Source != p.Remote.Source || old.playlist.RemoteID != p.Remote.RemoteID) {
 			err = errors.New("远端歌单与已有歌单标识冲突")
+		}
+	case "library.import_browse":
+		ref, rpcErr := checkedBrowseRef(p.BrowseRef)
+		if rpcErr != nil {
+			return nil, nil, errors.New(rpcErr.Message)
+		}
+		id = app.BrowsePlaylistID(ref)
+		old, err = readRPCLibrarySnapshot(st, id, inspectTracks)
+		if errors.Is(err, store.ErrNotFound) {
+			err = nil
+		} else if err == nil && (old.playlist.Kind != "remote" || old.playlist.Source != string(ref.Source) || old.playlist.RemoteID != app.BrowseRemoteID(ref)) {
+			err = errors.New("浏览页面与已有歌单标识冲突")
 		}
 	default:
 		old, err = readRPCLibrarySnapshot(st, id, inspectTracks)
@@ -762,7 +800,7 @@ func runLibraryMutation(ctx context.Context, method string, p rpcLibraryParams, 
 	case "library.import_remote":
 		remote := p.Remote
 		src := svc.Sources().GetString(remote.Source)
-		if src == nil || !src.Caps().Has(source.CapRemotePlaylists) || remote.RemoteID == "daily" {
+		if src == nil || !src.Caps().Has(source.CapRemotePlaylists) || app.IsReadOnlyRemoteID(remote.RemoteID) {
 			return nil, nil, errors.New("音源不支持导入该歌单")
 		}
 		imported, impErr := svc.ImportRemotePlaylist(source.Playlist{
@@ -772,6 +810,22 @@ func runLibraryMutation(ctx context.Context, method string, p rpcLibraryParams, 
 			Title:    remote.Title,
 		})
 		if impErr == nil {
+			if _, syncErr := svc.PreparePlaylist(ctx, imported, true); syncErr != nil {
+				impErr = errors.New("已导入歌单，远端曲目刷新失败")
+			}
+		}
+		err = impErr
+	case "library.import_browse":
+		ref, rpcErr := checkedBrowseRef(p.BrowseRef)
+		if rpcErr != nil {
+			return nil, nil, errors.New(rpcErr.Message)
+		}
+		if !source.CanImportBrowseRef(ref) {
+			return nil, nil, errors.New("该浏览页面不能作为歌单加入曲库")
+		}
+		imported, impErr := svc.ImportBrowsePlaylist(ctx, ref, requestedTitle)
+		if impErr == nil {
+			id = imported.ID
 			if _, syncErr := svc.PreparePlaylist(ctx, imported, true); syncErr != nil {
 				impErr = errors.New("已导入歌单，远端曲目刷新失败")
 			}
@@ -1095,7 +1149,7 @@ func batchCloudTarget(target string, p store.Playlist) (source.ID, string, bool)
 }
 
 func batchRemoteWrite(ctx context.Context, svc *app.Service, src source.ID, remoteID string, song store.Song) error {
-	if source.ID(song.Source) != src || remoteID == "daily" || strings.HasPrefix(song.ExternalID(), "program:") {
+	if source.ID(song.Source) != src || app.IsReadOnlyRemoteID(remoteID) || strings.HasPrefix(song.ExternalID(), "program:") {
 		return fmt.Errorf("只能向可写云端歌单添加同源歌曲")
 	}
 	return svc.AddToCloudPlaylist(ctx, song, remoteID)

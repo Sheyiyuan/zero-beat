@@ -402,8 +402,8 @@ func TestLyricsUsesWeapiAndHandlesNonJSON(t *testing.T) {
 
 	t.Run("weapi success", func(t *testing.T) {
 		mockBrowseHTTP(t, func(r *http.Request) string {
-			if r.Method != http.MethodPost || r.URL.Path != "/weapi/song/lyric" {
-				t.Fatalf("应走 POST /weapi/song/lyric，实际 %s %s", r.Method, r.URL.Path)
+			if r.Method != http.MethodPost || r.URL.Path != "/weapi/song/lyric/v1" {
+				t.Fatalf("应走 POST /weapi/song/lyric/v1，实际 %s %s", r.Method, r.URL.Path)
 			}
 			if err := r.ParseForm(); err != nil {
 				t.Fatalf("解析表单失败: %v", err)
@@ -443,6 +443,73 @@ func TestLyricsUsesWeapiAndHandlesNonJSON(t *testing.T) {
 		_, err := parseLyrics([]byte("  <!DOCTYPE html><html><body>blocked</body></html>"))
 		if err == nil || !strings.Contains(err.Error(), "非 JSON 页面") {
 			t.Fatalf("HTML 响应应给出明确提示，实际: %v", err)
+		}
+	})
+}
+
+func TestParseLyricsYRCWithYTLyricAndTLyricFuzzyMerge(t *testing.T) {
+	t.Run("prefers yrc and ytlrc over lrc and tlyric", func(t *testing.T) {
+		body := []byte(`{"code":200,
+			"lrc":{"lyric":"[00:12.00]旧行"},
+			"tlyric":{"lyric":"[00:12.00]旧译文"},
+			"yrc":{"lyric":"{\"t\":0,\"c\":[{\"tx\":\"作词: \"},{\"tx\":\"唐恬\"}]}\n[12340,2100](12340,500,0)你(12840,600,0)好"},
+			"ytlrc":{"lyric":"[00:12.340]Hello"}}`)
+		lines, err := parseLyrics(body)
+		if err != nil {
+			t.Fatalf("解析 YRC 失败: %v", err)
+		}
+		if len(lines) != 2 {
+			t.Fatalf("期望 2 行，实际 %d: %+v", len(lines), lines)
+		}
+		if lines[0].Text != "作词: 唐恬" || len(lines[0].Words) != 0 {
+			t.Fatalf("制作信息行错误: %+v", lines[0])
+		}
+		if lines[1].StartMS != 12340 || lines[1].EndMS != 14440 || lines[1].Text != "你好" || lines[1].Translation != "Hello" {
+			t.Fatalf("YRC 正文或 ytlrc 译文错误: %+v", lines[1])
+		}
+		if len(lines[1].Words) != 2 || lines[1].Words[0].Text != "你" || lines[1].Words[1].DurationMS != 600 {
+			t.Fatalf("YRC 逐字切分错误: %+v", lines[1].Words)
+		}
+	})
+
+	t.Run("falls back to tlyric with 300ms fuzzy tolerance", func(t *testing.T) {
+		body := []byte(`{"code":200,
+			"yrc":{"lyric":"[10000,1500](10000,500,0)Exact\n[15000,1500](15000,500,0)Within\n[20000,1500](20000,500,0)TooFar\n[25000,1000](25000,400,0)First\n[25250,1000](25250,400,0)Closer"},
+			"tlyric":{"lyric":"[00:10.000]精确\n[00:14.750]误差250ms\n[00:20.301]误差301ms\n[00:25.200]更近的译文"}}`)
+		lines, err := parseLyrics(body)
+		if err != nil {
+			t.Fatalf("解析失败: %v", err)
+		}
+		if len(lines) != 5 {
+			t.Fatalf("期望 5 行，实际 %d: %+v", len(lines), lines)
+		}
+		if lines[0].Translation != "精确" {
+			t.Fatalf("精确匹配失败: %+v", lines[0])
+		}
+		if lines[1].Translation != "误差250ms" {
+			t.Fatalf("±300ms 内译文应匹配成功: %+v", lines[1])
+		}
+		if lines[2].Translation != "" {
+			t.Fatalf("超过 300ms 的译文不应匹配: %+v", lines[2])
+		}
+		if lines[3].Translation != "" || lines[4].Translation != "更近的译文" {
+			t.Fatalf("竞争译文应归属时间差更近的行: line3=%+v line4=%+v", lines[3], lines[4])
+		}
+	})
+
+	t.Run("falls back to lrc when yrc is empty or has no words", func(t *testing.T) {
+		cases := map[string][]byte{
+			"empty yrc":       []byte(`{"code":200,"yrc":{"lyric":""},"lrc":{"lyric":"[00:01.00]普通歌词"},"tlyric":{"lyric":"[00:01.00]Plain"}}`),
+			"credit only yrc": []byte(`{"code":200,"yrc":{"lyric":"{\"t\":0,\"c\":[{\"tx\":\"作词: 某人\"}]}"},"lrc":{"lyric":"[00:01.00]普通歌词"},"tlyric":{"lyric":"[00:01.00]Plain"}}`),
+		}
+		for name, body := range cases {
+			lines, err := parseLyrics(body)
+			if err != nil {
+				t.Fatalf("%s: 解析失败: %v", name, err)
+			}
+			if len(lines) != 1 || lines[0].Text != "普通歌词" || lines[0].Translation != "Plain" || lines[0].EndMS != 0 || len(lines[0].Words) != 0 {
+				t.Fatalf("%s: 应回退到 LRC: %+v", name, lines)
+			}
 		}
 	})
 }

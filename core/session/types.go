@@ -12,11 +12,12 @@ import (
 const (
 	// APIVersion 是本批 RPC 协商使用的协议版本。
 	APIVersion = 1
-	// CoreVersion 与尚未发布的 core 0.8.0 对齐，不代表已经打标签。
-	CoreVersion = "0.8.0"
 	// RepoVersion 是新同步仓库的 meta.v，握手只作兼容性提示。
 	RepoVersion = 3
 )
+
+// CoreVersion 默认与当前仓库版本对齐，构建脚本可通过 -ldflags 注入。
+var CoreVersion = "1.0.1"
 
 var (
 	// ErrAlreadyRunning 表示同一数据目录的实例锁已被占用。

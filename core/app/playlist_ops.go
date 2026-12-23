@@ -1,7 +1,9 @@
 package app
 
 import (
+	"context"
 	"fmt"
+	"strings"
 
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
@@ -73,7 +75,7 @@ func (s *Service) DeletePlaylist(id string) error {
 }
 
 // DeletePlaylistCompletely 删除歌单及其本地条目；同步歌单会先解除同步再删除本地副本，
-// 平台上的远端歌单不受影响。每日推荐入口由系统维护，不允许删除。
+// 平台上的远端歌单不受影响。
 func (s *Service) DeletePlaylistCompletely(id string) error {
 	if s.store == nil {
 		return fmt.Errorf("没有可用的存储")
@@ -84,9 +86,6 @@ func (s *Service) DeletePlaylistCompletely(id string) error {
 		return err
 	}
 	if p.Kind == "remote" {
-		if IsDailyPlaylist(p) {
-			return fmt.Errorf("每日推荐入口不能删除")
-		}
 		// 先确认没有被混合歌单引用，避免解锁成功但删除失败留下半套状态。
 		referenced, err := s.store.IsReferenced(id)
 		if err != nil {
@@ -154,6 +153,43 @@ func (s *Service) ImportRemotePlaylist(p source.Playlist) (store.Playlist, error
 		Title:    p.Title,
 		Kind:     "remote",
 		RemoteID: p.RemoteID,
+	})
+}
+
+// ImportBrowsePlaylist 把可导入的发现/浏览页面作为远端或动态歌单加入本地库。
+func (s *Service) ImportBrowsePlaylist(ctx context.Context, ref source.BrowseRef, title string) (store.Playlist, error) {
+	if s.store == nil {
+		return store.Playlist{}, fmt.Errorf("没有可用的存储")
+	}
+	ref.ID = strings.TrimSpace(ref.ID)
+	if err := source.ValidateBrowseRef(ref); err != nil {
+		return store.Playlist{}, err
+	}
+	if !source.CanImportBrowseRef(ref) {
+		return store.Playlist{}, fmt.Errorf("页面 %s 不能作为歌单加入曲库", ref.String())
+	}
+	src := s.sources.Get(ref.Source)
+	if src == nil {
+		return store.Playlist{}, fmt.Errorf("音源 %q 不可用", ref.Source)
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		if ref.Kind == source.BrowseDaily {
+			title = "每日推荐"
+		} else if browser, ok := src.(source.Browser); ok {
+			if page, err := browser.Browse(ctx, ref, 1); err == nil {
+				title = strings.TrimSpace(page.Title)
+			}
+		}
+	}
+	if title == "" {
+		title = ref.String()
+	}
+	return s.ImportRemotePlaylist(source.Playlist{
+		ID:       BrowsePlaylistID(ref),
+		Source:   ref.Source,
+		RemoteID: BrowseRemoteID(ref),
+		Title:    title,
 	})
 }
 

@@ -42,7 +42,7 @@ const (
 	sessionAppVer = "8.10.35"
 
 	refreshAPI = musicHost + "/weapi/login/token/refresh"
-	lyricAPI   = musicHost + "/weapi/song/lyric"
+	lyricAPI   = musicHost + "/weapi/song/lyric/v1"
 )
 
 var (
@@ -167,14 +167,15 @@ func (c *Client) ParseTarget(input string, _ int) (source.Ref, bool, error) {
 			}
 		}
 		kind := strings.Trim(u.Path, "/")
-		if kind != "song" && kind != "program" {
+		isProgram := kind == "program" || kind == "dj" || kind == "voice"
+		if kind != "song" && !isProgram {
 			return source.Ref{}, false, nil
 		}
 		id := strings.TrimSpace(u.Query().Get("id"))
 		if err := validateContentID(id); err != nil {
 			return source.Ref{}, true, err
 		}
-		if kind == "program" {
+		if isProgram {
 			id = programPrefix + id
 		}
 		return source.Ref{Source: source.NetEase, ExternalID: id, Page: 1}, true, nil
@@ -882,7 +883,7 @@ func qualityLabel(level string, br int) string {
 //
 // 协议库的 LyricService 走的是旧 linuxapi（/api/linux/forward），容易触发风控
 // 返回 HTML，且底层 CreateRequest 在 JSON 提取 code 失败时会把状态伪装成 200。
-// 这里直接走 weapi/song/lyric，并校验 HTTP 状态码。
+// 这里直接走 weapi/song/lyric/v1（同时获取逐字 yrc/ytlrc 与标准 lrc/tlyric），并校验 HTTP 状态码。
 func (c *Client) Lyrics(ctx context.Context, ref source.Ref) ([]lyrics.Line, string, error) {
 	if strings.HasPrefix(ref.ExternalID, programPrefix) {
 		return nil, "", ctx.Err()
@@ -907,9 +908,14 @@ func (c *Client) fetchLyrics(ctx context.Context, id string) ([]byte, error) {
 	jar := neautil.GetGlobalCookieJar()
 	params, err := neautil.ApiParamsEncode(map[string]interface{}{
 		"id":         id,
-		"lv":         -1,
-		"kv":         -1,
-		"tv":         -1,
+		"cp":         false,
+		"tv":         0,
+		"lv":         0,
+		"rv":         0,
+		"kv":         0,
+		"yv":         0,
+		"ytv":        0,
+		"yrv":        0,
 		"os":         sessionOS,
 		"csrf_token": neautil.GetCsrfToken(jar),
 	})
@@ -949,6 +955,8 @@ func (c *Client) fetchLyrics(ctx context.Context, id string) ([]byte, error) {
 	return body, nil
 }
 
+const yrcTranslationToleranceMS = 300
+
 func parseLyrics(body []byte) ([]lyrics.Line, error) {
 	var data struct {
 		Code        int  `json:"code"`
@@ -961,6 +969,12 @@ func parseLyrics(body []byte) ([]lyrics.Line, error) {
 		TLyric struct {
 			Lyric string `json:"lyric"`
 		} `json:"tlyric"`
+		YRC struct {
+			Lyric string `json:"lyric"`
+		} `json:"yrc"`
+		YTLyric struct {
+			Lyric string `json:"lyric"`
+		} `json:"ytlrc"`
 	}
 	if err := json.Unmarshal(body, &data); err != nil {
 		if bytes.HasPrefix(bytes.TrimSpace(body), []byte("<")) {
@@ -976,30 +990,121 @@ func parseLyrics(body []byte) ([]lyrics.Line, error) {
 	if data.Uncollected || data.NoLyric {
 		return nil, nil
 	}
+	if yrcLines := lyrics.ParseYRC(data.YRC.Lyric); len(yrcLines) > 0 && hasYRCWords(yrcLines) {
+		if !data.PureMusic && len(yrcLines) == 1 && isPlaceholderLyric(yrcLines[0].Text) {
+			return nil, nil
+		}
+		translated := lyrics.ParseLRC(data.YTLyric.Lyric)
+		if len(translated) == 0 {
+			translated = lyrics.ParseLRC(data.TLyric.Lyric)
+		}
+		mergeLyricTranslation(yrcLines, translated, yrcTranslationToleranceMS)
+		return yrcLines, nil
+	}
 	lines := lyrics.ParseLRC(data.LRC.Lyric)
 	if !data.PureMusic && len(lines) == 1 && isPlaceholderLyric(lines[0].Text) {
 		return nil, nil
 	}
-	mergeLyricTranslation(lines, lyrics.ParseLRC(data.TLyric.Lyric))
+	mergeLyricTranslation(lines, lyrics.ParseLRC(data.TLyric.Lyric), 0)
 	return lines, nil
 }
 
-// mergeLyricTranslation 按起始时间把 tlyric 挂到原文行上。
-// 时间戳对不上（或该行没有译文）时留空，不强行错位匹配。
-func mergeLyricTranslation(lines, translated []lyrics.Line) {
+func hasYRCWords(lines []lyrics.Line) bool {
+	for _, line := range lines {
+		if len(line.Words) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// mergeLyricTranslation 按起始时间把译文挂到原文行上。
+// toleranceMS == 0 时仅做精确时间戳匹配（普通 LRC）；toleranceMS > 0 时先精确匹配，
+// 再对剩余未匹配行在 ±toleranceMS 窗口内按最近距离配对（用于 YRC 与 tlyric/ytlrc 对齐）。
+func mergeLyricTranslation(lines, translated []lyrics.Line, toleranceMS int) {
 	if len(lines) == 0 || len(translated) == 0 {
 		return
 	}
-	byStart := make(map[int]string, len(translated))
+	if toleranceMS <= 0 {
+		byStart := make(map[int]string, len(translated))
+		for _, line := range translated {
+			if text := strings.TrimSpace(line.Text); text != "" {
+				byStart[line.StartMS] = text
+			}
+		}
+		for i := range lines {
+			if text, ok := byStart[lines[i].StartMS]; ok {
+				lines[i].Translation = text
+			}
+		}
+		return
+	}
+
+	type transEntry struct {
+		startMS int
+		text    string
+	}
+	entries := make([]transEntry, 0, len(translated))
 	for _, line := range translated {
 		if text := strings.TrimSpace(line.Text); text != "" {
-			byStart[line.StartMS] = text
+			entries = append(entries, transEntry{startMS: line.StartMS, text: text})
 		}
 	}
+	if len(entries) == 0 {
+		return
+	}
+	used := make([]bool, len(entries))
+
+	// 第一轮：精确时间戳匹配。
 	for i := range lines {
-		if text, ok := byStart[lines[i].StartMS]; ok {
-			lines[i].Translation = text
+		for j, entry := range entries {
+			if !used[j] && entry.startMS == lines[i].StartMS {
+				lines[i].Translation = entry.text
+				used[j] = true
+				break
+			}
 		}
+	}
+
+	// 第二轮：在 ±toleranceMS 内按时间差从小到大贪心匹配剩余行，避免邻近行错抢。
+	type candidate struct {
+		lineIdx  int
+		transIdx int
+		diff     int
+	}
+	var candidates []candidate
+	for i := range lines {
+		if lines[i].Translation != "" {
+			continue
+		}
+		for j, entry := range entries {
+			if used[j] {
+				continue
+			}
+			diff := lines[i].StartMS - entry.startMS
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff <= toleranceMS {
+				candidates = append(candidates, candidate{lineIdx: i, transIdx: j, diff: diff})
+			}
+		}
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].diff != candidates[j].diff {
+			return candidates[i].diff < candidates[j].diff
+		}
+		if candidates[i].lineIdx != candidates[j].lineIdx {
+			return candidates[i].lineIdx < candidates[j].lineIdx
+		}
+		return candidates[i].transIdx < candidates[j].transIdx
+	})
+	for _, c := range candidates {
+		if lines[c.lineIdx].Translation != "" || used[c.transIdx] {
+			continue
+		}
+		lines[c.lineIdx].Translation = entries[c.transIdx].text
+		used[c.transIdx] = true
 	}
 }
 
@@ -1019,11 +1124,18 @@ func (c *Client) DailyRecommendations(ctx context.Context) ([]source.Track, erro
 	if !c.LoggedIn() {
 		return nil, fmt.Errorf("netease: 登录后才能获取每日推荐")
 	}
+	return c.dailyRecommendationsLocked(ctx)
+}
+
+func (c *Client) dailyRecommendationsLocked(ctx context.Context) ([]source.Track, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	svc := &neaservice.RecommendSongsService{}
 	code, body := svc.RecommendSongs()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if code != 200 {
 		return nil, apiError(int(code), "每日推荐不可用", "discovery/recommend/songs")
 	}

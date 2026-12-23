@@ -11,7 +11,7 @@ PYTHON ?= python3
 PNPM ?= pnpm
 GIT ?= git
 DART ?= dart
-LDFLAGS ?= -s -w -X main.version=$(VERSION)
+LDFLAGS ?= -s -w -X main.version=$(VERSION) -X github.com/sheyiyuan/zero-beat/core/session.CoreVersion=$(VERSION)
 
 CORE := core
 TUI := tui

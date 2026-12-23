@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -105,7 +106,7 @@ func TestParseLocalLRCTimestamps(t *testing.T) {
 		t.Fatalf("期望 %d 行，实际 %d：%+v", len(want), len(lines), lines)
 	}
 	for i := range want {
-		if lines[i] != want[i] {
+		if !reflect.DeepEqual(lines[i], want[i]) {
 			t.Fatalf("第 %d 行不对:\n got=%+v\nwant=%+v", i, lines[i], want[i])
 		}
 	}
@@ -284,7 +285,7 @@ func TestMergeSameTimestamp(t *testing.T) {
 				t.Fatalf("期望 %d 行，实际 %d：%+v", len(c.want), len(got), got)
 			}
 			for i := range c.want {
-				if got[i] != c.want[i] {
+				if !reflect.DeepEqual(got[i], c.want[i]) {
 					t.Fatalf("第 %d 行不对:\n got=%+v\nwant=%+v", i, got[i], c.want[i])
 				}
 			}
@@ -316,7 +317,7 @@ func TestMergeSidecar(t *testing.T) {
 		{StartMS: 3000, Text: "c", Translation: "保留"},
 	}
 	for i := range want {
-		if got[i] != want[i] {
+		if !reflect.DeepEqual(got[i], want[i]) {
 			t.Fatalf("第 %d 行不对:\n got=%+v\nwant=%+v", i, got[i], want[i])
 		}
 	}

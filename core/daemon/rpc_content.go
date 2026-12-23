@@ -44,6 +44,7 @@ func publicBrowseRef(ref source.BrowseRef) *contentBrowseRef {
 type contentBrowseEntry struct {
 	Title     string            `json:"title"`
 	Subtitle  string            `json:"subtitle,omitempty"`
+	Cover     string            `json:"cover,omitempty"`
 	BrowseRef *contentBrowseRef `json:"browse_ref,omitempty"`
 	Track     *rpcLibraryTrack  `json:"track,omitempty"`
 }
@@ -51,7 +52,7 @@ type contentBrowseEntry struct {
 func publicBrowseEntries(entries []source.BrowseEntry) []contentBrowseEntry {
 	result := make([]contentBrowseEntry, 0, len(entries))
 	for _, entry := range entries {
-		item := contentBrowseEntry{Title: entry.Title, Subtitle: entry.Subtitle}
+		item := contentBrowseEntry{Title: entry.Title, Subtitle: entry.Subtitle, Cover: entry.Cover}
 		if entry.Track != nil {
 			track := libraryTrack(app.SongFromTrack(*entry.Track))
 			item.Track = &track
@@ -216,22 +217,12 @@ func checkedBrowseRef(input *contentBrowseRef) (source.BrowseRef, *control.RPCEr
 	if input == nil {
 		return invalid()
 	}
-	ref := source.BrowseRef{Source: input.Source, Kind: input.Kind, ID: input.ID}
-	if ref.Kind == source.BrowseRadios {
-		if ref.Source == source.NetEase && ref.ID == "" {
-			return ref, nil
-		}
-		return invalid()
+	ref := source.BrowseRef{
+		Source: input.Source,
+		Kind:   input.Kind,
+		ID:     strings.TrimSpace(input.ID),
 	}
-	if ref.Kind == source.BrowseUserPrograms {
-		id, err := strconv.ParseInt(ref.ID, 10, 64)
-		if ref.Source == source.NetEase && err == nil && id > 0 {
-			return ref, nil
-		}
-		return invalid()
-	}
-	checked, err := source.ParseBrowseTarget(string(ref.Source) + ":" + string(ref.Kind) + ":" + ref.ID)
-	if err != nil || checked != ref {
+	if err := source.ValidateBrowseRef(ref); err != nil {
 		return invalid()
 	}
 	return ref, nil
@@ -317,7 +308,7 @@ func (d *Daemon) handleContentRPC(req control.Invocation) {
 			req.Respond(nil, contentRPCError(browseErr))
 			return
 		}
-		req.Respond(map[string]any{
+		pageRes := map[string]any{
 			"browse_ref":  publicBrowseRef(ref),
 			"title":       result.Title,
 			"description": result.Description,
@@ -325,7 +316,12 @@ func (d *Daemon) handleContentRPC(req control.Invocation) {
 			"entries":     publicBrowseEntries(result.Entries),
 			"page":        result.Page,
 			"has_more":    result.HasMore,
-		}, nil)
+			"importable":  source.CanImportBrowseRef(ref),
+		}
+		if result.Cover != "" {
+			pageRes["cover"] = result.Cover
+		}
+		req.Respond(pageRes, nil)
 	case "content.comments", "content.related", "browse.profiles":
 		d.handleTrackContentRPC(callCtx, req, params, page)
 	default:

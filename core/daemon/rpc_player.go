@@ -167,6 +167,9 @@ func (d *Daemon) handlePlayerRPC(req control.Invocation) {
 	case "player.play":
 		res, err := d.handlePlayerPlay(ctx, req.Params)
 		req.Respond(res, err)
+	case "player.fm":
+		res, err := d.handlePlayerFM(ctx, req.Params)
+		req.Respond(res, err)
 	case "player.enqueue", "player.insert_next":
 		res, err := d.handlePlayerQueueInsert(ctx, req.Method, req.Params)
 		req.Respond(res, err)
@@ -702,6 +705,31 @@ func (d *Daemon) handlePlayerPlay(ctx context.Context, raw json.RawMessage) (any
 	}
 	if res.Track == nil && input.Song != nil {
 		res.Track = rpcSongInfo(*input.Song)
+	}
+	if acc.Started {
+		res.RequestID = acc.RequestID
+	}
+	return res, nil
+}
+
+func (d *Daemon) handlePlayerFM(ctx context.Context, raw json.RawMessage) (any, *control.RPCError) {
+	var params struct {
+		Source string `json:"source"`
+	}
+	if err := control.DecodeParams(raw, &params); err != nil {
+		return nil, err
+	}
+	acc, err := d.session.StartFM(ctx, source.ID(strings.TrimSpace(params.Source)))
+	if err != nil {
+		return nil, control.Failed(err)
+	}
+	d.setPlayingPlaylist("")
+	after := d.session.Snapshot()
+	d.syncSnapshot(after)
+	res := playerAccepted{
+		Started: acc.Started,
+		State:   publicPlaybackState(after.Player.PlaybackState),
+		Track:   rpcSongInfoPtr(after.Player.Current),
 	}
 	if acc.Started {
 		res.RequestID = acc.RequestID

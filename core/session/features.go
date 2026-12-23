@@ -418,6 +418,36 @@ func (f *Features) ImportPlaylist(ctx context.Context, p source.Playlist) (store
 		return p2, err
 	})
 }
+
+// ImportBrowse 把可导入的发现/浏览页面作为远端或动态歌单加入曲库并同步曲目。
+func (f *Features) ImportBrowse(ctx context.Context, ref source.BrowseRef, title string) (store.Playlist, error) {
+	return feature(f, ctx, func(ctx context.Context) (store.Playlist, error) {
+		p, err := f.s.svc.ImportBrowsePlaylist(ctx, ref, title)
+		if err != nil {
+			return store.Playlist{}, err
+		}
+		_, syncErr := f.s.svc.PreparePlaylist(ctx, p, true)
+		if refreshed, rerr := f.s.store.Playlist(p.ID); rerr == nil {
+			p = refreshed
+		}
+		f.changed("library.changed")
+		return p, syncErr
+	})
+}
+
+// SearchTyped 按类型搜索支持 TypedSearcher 的音源（如播客电台、声音单集）。
+func (f *Features) SearchTyped(ctx context.Context, keyword string, kind source.SearchKind, page int, sourceID string) (app.TypedSearchResult, error) {
+	return feature(f, ctx, func(ctx context.Context) (app.TypedSearchResult, error) {
+		return f.s.svc.SearchTyped(ctx, keyword, kind, max(1, page), source.ID(strings.TrimSpace(sourceID)))
+	})
+}
+
+// StartFM 启动指定音源（或默认音源）的私人漫游播放。
+func (f *Features) StartFM(ctx context.Context, sourceID string) (Accepted, error) {
+	return feature(f, ctx, func(ctx context.Context) (Accepted, error) {
+		return f.s.StartFM(ctx, source.ID(strings.TrimSpace(sourceID)))
+	})
+}
 func (f *Features) Folder(ctx context.Context, action, id, path string) (app.LibraryScan, error) {
 	return feature(f, ctx, func(ctx context.Context) (app.LibraryScan, error) {
 		var out app.LibraryScan
@@ -502,7 +532,7 @@ func (f *Features) selection(ctx context.Context, in Selection) ([]store.Song, e
 // mirrorCloudSong 把刚写入云端的歌补进已导入的本地镜像。
 // 平台歌单详情有缓存，只等下次刷新会让新歌迟迟不出现。
 func (f *Features) mirrorCloudSong(song store.Song, remoteID string) {
-	if f.s.store == nil || remoteID == "" || remoteID == "daily" {
+	if f.s.store == nil || remoteID == "" || app.IsReadOnlyRemoteID(remoteID) {
 		return
 	}
 	lists, err := f.s.store.ListPlaylists()
@@ -574,6 +604,8 @@ func (f *Features) Batch(ctx context.Context, action, target string, in Selectio
 					parts := strings.SplitN(strings.TrimPrefix(target, "cloud:"), ":", 2)
 					if len(parts) != 2 || parts[0] != song.Source {
 						e = fmt.Errorf("只能添加同来源曲目")
+					} else if app.IsReadOnlyRemoteID(parts[1]) {
+						e = fmt.Errorf("该歌单为动态只读列表，不能写入曲目")
 					} else if strings.HasPrefix(song.ExternalID(), "program:") {
 						e = fmt.Errorf("节目不能加入云端歌曲歌单")
 					} else if e = f.s.svc.AddToCloudPlaylist(ctx, song, parts[1]); e == nil {
@@ -585,7 +617,9 @@ func (f *Features) Batch(ctx context.Context, action, target string, in Selectio
 				if pe != nil {
 					e = pe
 				} else if p.Kind == "remote" {
-					if p.Source != song.Source {
+					if app.IsReadOnlyRemoteID(p.RemoteID) {
+						e = fmt.Errorf("该歌单为动态只读列表，不能写入曲目")
+					} else if p.Source != song.Source {
 						e = fmt.Errorf("只能添加同来源曲目")
 					} else if e = f.s.svc.AddToCloudPlaylist(ctx, song, p.RemoteID); e == nil {
 						f.mirrorCloudSong(song, p.RemoteID)
