@@ -432,7 +432,10 @@ class SearchState {
   const SearchState({
     this.keyword = '',
     this.source = '',
+    this.kind = SearchKind.valueTrack,
     this.results = const <Candidate>[],
+    this.typedEntries = const <BrowseEntry>[],
+    this.typedHasMore = false,
     this.warning = '',
     this.error = '',
     this.linkMessage = '',
@@ -445,7 +448,10 @@ class SearchState {
 
   final String keyword;
   final String source;
+  final SearchKind kind;
   final List<Candidate> results;
+  final List<BrowseEntry> typedEntries;
+  final bool typedHasMore;
   final String warning;
   final String error;
   final String linkMessage;
@@ -454,6 +460,10 @@ class SearchState {
   final int selectedIndex;
   final int page;
   final int pages;
+
+  bool get isTyped => kind != SearchKind.valueTrack;
+
+  bool get hasMore => isTyped ? typedHasMore : page < pages;
 
   bool get showingResults => submitted && error.isEmpty;
 
@@ -466,7 +476,10 @@ class SearchState {
   SearchState copy({
     String? keyword,
     String? source,
+    SearchKind? kind,
     List<Candidate>? results,
+    List<BrowseEntry>? typedEntries,
+    bool? typedHasMore,
     String? warning,
     String? error,
     String? linkMessage,
@@ -479,7 +492,10 @@ class SearchState {
     return SearchState(
       keyword: keyword ?? this.keyword,
       source: source ?? this.source,
+      kind: kind ?? this.kind,
       results: results ?? this.results,
+      typedEntries: typedEntries ?? this.typedEntries,
+      typedHasMore: typedHasMore ?? this.typedHasMore,
       warning: warning ?? this.warning,
       error: error ?? this.error,
       linkMessage: linkMessage ?? this.linkMessage,
@@ -509,25 +525,53 @@ class SearchController extends Notifier<SearchState> {
       keyword: value,
       page: 1,
       pages: 0,
-      results: [],
+      results: const [],
+      typedEntries: const [],
+      typedHasMore: false,
       submitted: false,
       loading: false,
       error: '',
+      warning: '',
     );
   }
 
   void setSource(String value) {
     if (value == state.source) return;
     _generation++;
+    final nextKind = (value == '' || value == 'netease')
+        ? state.kind
+        : SearchKind.valueTrack;
     state = state.copy(
       source: value,
+      kind: nextKind,
       page: 1,
       pages: 0,
-      results: [],
+      results: const [],
+      typedEntries: const [],
+      typedHasMore: false,
       loading: false,
       error: '',
+      warning: '',
     );
     if (state.submitted) _run(state.keyword);
+  }
+
+  void setKind(SearchKind kind) {
+    if (kind == state.kind) return;
+    _generation++;
+    final shouldRun = state.keyword.trim().isNotEmpty && state.submitted;
+    state = state.copy(
+      kind: kind,
+      page: 1,
+      pages: 0,
+      results: const [],
+      typedEntries: const [],
+      typedHasMore: false,
+      loading: false,
+      error: '',
+      warning: '',
+    );
+    if (shouldRun) _run(state.keyword);
   }
 
   void select(int index) => state = state.copy(selectedIndex: index);
@@ -535,6 +579,11 @@ class SearchController extends Notifier<SearchState> {
   void clearResults() {
     _generation++;
     state = state.copy(
+      results: const [],
+      typedEntries: const [],
+      typedHasMore: false,
+      page: 1,
+      pages: 0,
       submitted: false,
       loading: false,
       error: '',
@@ -546,8 +595,18 @@ class SearchController extends Notifier<SearchState> {
 
   Future<void> retry() => _run(state.keyword, page: state.page);
 
+  Future<void> loadMore() async {
+    if (state.loading || !state.submitted || !state.hasMore) return;
+    await _run(state.keyword, page: state.page + 1);
+  }
+
   Future<void> goToPage(int page) async {
-    if (state.loading || page < 1 || page > state.pages) return;
+    if (state.loading || page < 1) return;
+    if (state.isTyped) {
+      if (page > state.page && !state.typedHasMore) return;
+    } else if (page > state.pages) {
+      return;
+    }
     await _run(state.keyword, page: page);
   }
 
@@ -590,6 +649,7 @@ class SearchController extends Notifier<SearchState> {
     }
     final generation = ++_generation;
     final source = state.source;
+    final kind = state.kind;
     state = state.copy(
       loading: true,
       submitted: true,
@@ -598,9 +658,38 @@ class SearchController extends Notifier<SearchState> {
       page: page,
     );
     try {
-      final view = await ref
-          .read(coreApiProvider)
-          .search(keyword: trimmed, page: page, source: source);
+      final api = ref.read(coreApiProvider);
+      if (kind != SearchKind.valueTrack) {
+        if (api is! CoreFeatureTransport) {
+          throw UnsupportedError('当前核心未提供分类搜索');
+        }
+        final typedSource = source.isEmpty ? 'netease' : source;
+        final result = await api.searchTyped(
+          trimmed,
+          kind: kind,
+          page: page,
+          source: typedSource,
+        );
+        if (generation != _generation) return;
+        final merged = page <= 1
+            ? result.entries
+            : <BrowseEntry>[...state.typedEntries, ...result.entries];
+        state = state.copy(
+          typedEntries: merged,
+          typedHasMore: result.hasMore,
+          warning: result.warning,
+          error: '',
+          loading: false,
+          submitted: true,
+          selectedIndex: 0,
+        );
+        return;
+      }
+      final view = await api.search(
+        keyword: trimmed,
+        page: page,
+        source: source,
+      );
       if (generation != _generation) return;
       state = state.copy(
         results: view.candidates,
@@ -700,6 +789,9 @@ class Transport {
   Transport(this.ref);
 
   final Ref ref;
+  Future<void>? _seekLoop;
+  int? _queuedSeekMs;
+  int _queuedSeekSeq = 0;
 
   CoreApi get _api => ref.read(coreApiProvider);
 
@@ -732,7 +824,35 @@ class Transport {
 
   Future<void> seek(int positionMs) {
     _touch();
-    return _api.seek(positionMs);
+    final target = positionMs < 0 ? 0 : positionMs;
+    final seq = ref.read(playbackClockProvider.notifier).beginSeek(target);
+    _queuedSeekMs = target;
+    _queuedSeekSeq = seq;
+    _seekLoop ??= _drainSeeks();
+    return _seekLoop!;
+  }
+
+  Future<void> _drainSeeks() async {
+    try {
+      while (_queuedSeekMs != null) {
+        final target = _queuedSeekMs!;
+        final seq = _queuedSeekSeq;
+        _queuedSeekMs = null;
+        var ok = false;
+        try {
+          await _api.seek(target);
+          ok = true;
+        } catch (_) {
+          if (_queuedSeekMs == null) rethrow;
+        } finally {
+          ref
+              .read(playbackClockProvider.notifier)
+              .completeSeek(seq, succeeded: ok);
+        }
+      }
+    } finally {
+      _seekLoop = null;
+    }
   }
 
   Future<void> setVolume(double volume) async {
@@ -821,10 +941,31 @@ final playerProvider = NotifierProvider<PlayerController, PlayerView>(
 );
 
 class PlaybackClockController extends Notifier<PlaybackClock> {
+  static const _seekSettleGrace = Duration(milliseconds: 450);
+  static const _seekSettleToleranceMs = 1500;
+
+  int _seekSeq = 0;
+  int? _pendingSeekMs;
+  bool _seekInFlight = false;
+  Timer? _seekGraceTimer;
+
   @override
   PlaybackClock build() {
+    ref.onDispose(() {
+      _seekGraceTimer?.cancel();
+      _seekGraceTimer = null;
+    });
     final api = ref.watch(coreApiProvider);
     final positions = api.positions.listen((clock) {
+      if (_shouldHoldExternalPosition(clock.positionMs)) {
+        if (clock.durationMs != state.durationMs) {
+          state = PlaybackClock(
+            positionMs: state.positionMs,
+            durationMs: clock.durationMs,
+          );
+        }
+        return;
+      }
       if (clock == state) return;
       state = clock;
     });
@@ -832,14 +973,29 @@ class PlaybackClockController extends Notifier<PlaybackClock> {
     ref.listen(playerProvider, (previous, next) {
       final before = previous?.snapshot;
       final snap = next.snapshot;
+      final trackChanged =
+          before != null &&
+          (before.current?.id != snap.current?.id ||
+              previous?.playbackId != next.playbackId);
+      if (trackChanged) {
+        _clearPendingSeek();
+      }
       final moved =
           before == null ||
-          before.current?.id != snap.current?.id ||
+          trackChanged ||
           before.state != snap.state ||
           before.positionMs != snap.positionMs ||
-          before.durationMs != snap.durationMs ||
-          previous?.playbackId != next.playbackId;
+          before.durationMs != snap.durationMs;
       if (!moved) return;
+      if (_shouldHoldExternalPosition(snap.positionMs)) {
+        if (snap.durationMs != state.durationMs) {
+          state = PlaybackClock(
+            positionMs: state.positionMs,
+            durationMs: snap.durationMs,
+          );
+        }
+        return;
+      }
       final clock = PlaybackClock(
         positionMs: snap.positionMs,
         durationMs: snap.durationMs,
@@ -852,6 +1008,58 @@ class PlaybackClockController extends Notifier<PlaybackClock> {
       positionMs: snap.positionMs,
       durationMs: snap.durationMs,
     );
+  }
+
+  /// Optimistically updates the clock on seek and holds stale incoming ticks
+  /// until the latest seek settles so rapid paused/idle seeks never roll back.
+  int beginSeek(int positionMs) {
+    final seq = ++_seekSeq;
+    _seekGraceTimer?.cancel();
+    _seekGraceTimer = null;
+    _pendingSeekMs = positionMs;
+    _seekInFlight = true;
+    final next = PlaybackClock(
+      positionMs: positionMs,
+      durationMs: state.durationMs,
+    );
+    if (next != state) {
+      state = next;
+    }
+    return seq;
+  }
+
+  void completeSeek(int seq, {required bool succeeded}) {
+    if (seq != _seekSeq) return;
+    _seekInFlight = false;
+    _seekGraceTimer?.cancel();
+    if (!succeeded) {
+      _clearPendingSeek();
+      final snap = ref.read(playerProvider).snapshot;
+      state = PlaybackClock(
+        positionMs: snap.positionMs,
+        durationMs: snap.durationMs,
+      );
+      return;
+    }
+    _seekGraceTimer = Timer(_seekSettleGrace, _clearPendingSeek);
+  }
+
+  bool _shouldHoldExternalPosition(int incomingMs) {
+    final pending = _pendingSeekMs;
+    if (pending == null) return false;
+    if (_seekInFlight) return true;
+    if ((incomingMs - pending).abs() <= _seekSettleToleranceMs) {
+      _clearPendingSeek();
+      return false;
+    }
+    return true;
+  }
+
+  void _clearPendingSeek() {
+    _seekGraceTimer?.cancel();
+    _seekGraceTimer = null;
+    _pendingSeekMs = null;
+    _seekInFlight = false;
   }
 }
 

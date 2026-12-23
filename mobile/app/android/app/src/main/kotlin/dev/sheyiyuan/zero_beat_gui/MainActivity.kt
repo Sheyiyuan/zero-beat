@@ -1,8 +1,11 @@
 package dev.sheyiyuan.zero_beat_gui
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.CancellationSignal
@@ -36,6 +39,7 @@ class MainActivity : AudioServiceActivity() {
         super.configureFlutterEngine(engine)
         WebLoginCookies.register(engine.dartExecutor.binaryMessenger)
         Haptics.register(engine, applicationContext)
+        FloatingLyricsOverlay.register(engine.dartExecutor.binaryMessenger, applicationContext, this)
         // The activity can be recreated with a cached engine; replace the old
         // bridge instead of layering handlers on the same messenger.
         systemVolume?.dispose()
@@ -47,6 +51,66 @@ class MainActivity : AudioServiceActivity() {
                 "moveToBack" -> {
                     moveTaskToBack(true)
                     result.success(null)
+                }
+                "setDataDirProviderEnabled" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    setDataDirProviderEnabled(enabled)
+                    result.success(null)
+                }
+                "openDataDir" -> {
+                    openDataDir(result)
+                }
+                "openExternalUrl" -> {
+                    val raw = call.argument<String>("url")?.trim().orEmpty()
+                    val webUri = Uri.parse(raw)
+                    if (webUri.scheme != "http" && webUri.scheme != "https") {
+                        result.error("invalid_url", "不支持的链接格式", null)
+                        return@setMethodCallHandler
+                    }
+                    val appRaw = call.argument<String>("appUrl")?.trim().orEmpty()
+                    val appUri = if (appRaw.isNotEmpty()) Uri.parse(appRaw) else null
+                    val preferredPackages = call.argument<List<String>>("preferredPackages").orEmpty()
+
+                    fun tryLaunch(intent: Intent): Boolean {
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        if (intent.resolveActivity(packageManager) == null) return false
+                        return try {
+                            startActivity(intent)
+                            true
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            false
+                        }
+                    }
+
+                    // 1. Prefer an installed official Bilibili client directly (no browser detour).
+                    for (pkg in preferredPackages) {
+                        if (tryLaunch(Intent(Intent.ACTION_VIEW, webUri).setPackage(pkg))) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        if (appUri != null && appUri.scheme == "bilibili" &&
+                            tryLaunch(Intent(Intent.ACTION_VIEW, appUri).setPackage(pkg))
+                        ) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                    }
+                    // 2. Fallback to any client handling the bilibili:// scheme (e.g. third-party apps).
+                    if (appUri != null && appUri.scheme == "bilibili" &&
+                        tryLaunch(Intent(Intent.ACTION_VIEW, appUri))
+                    ) {
+                        result.success(null)
+                        return@setMethodCallHandler
+                    }
+                    // 3. No client installed; open the web URL in the browser.
+                    try {
+                        startActivity(
+                            Intent(Intent.ACTION_VIEW, webUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                        result.success(null)
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        result.error("no_handler", "未找到可打开该链接的应用", null)
+                    }
                 }
                 else -> result.notImplemented()
             }
@@ -128,6 +192,58 @@ class MainActivity : AudioServiceActivity() {
             }
         }
     }
+    private fun setDataDirProviderEnabled(enabled: Boolean) {
+        val state = if (enabled) {
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        } else {
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        }
+        packageManager.setComponentEnabledSetting(
+            ComponentName(this, ZeroDataDocumentsProvider::class.java),
+            state,
+            PackageManager.DONT_KILL_APP,
+        )
+    }
+
+    private fun openDataDir(result: MethodChannel.Result) {
+        setDataDirProviderEnabled(true)
+        val authority = "${packageName}.documents"
+        val docUri = DocumentsContract.buildDocumentUri(
+            authority,
+            ZeroDataDocumentsProvider.ROOT_DOC_ID,
+        )
+        val rootUri = DocumentsContract.buildRootUri(
+            authority,
+            ZeroDataDocumentsProvider.ROOT_ID,
+        )
+        val grantFlags = Intent.FLAG_ACTIVITY_NEW_TASK or permissions
+        val candidates = listOf(
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)
+                addFlags(grantFlags)
+            },
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(rootUri, "vnd.android.document/root")
+                addFlags(grantFlags)
+            },
+            Intent(Intent.ACTION_VIEW, rootUri).apply {
+                addFlags(grantFlags)
+            },
+        )
+        for (intent in candidates) {
+            try {
+                startActivity(intent)
+                result.success(null)
+                return
+            } catch (_: ActivityNotFoundException) {
+                // Try the next DocumentsUI intent shape.
+            } catch (_: SecurityException) {
+                // Try the next DocumentsUI intent shape.
+            }
+        }
+        result.error("no_handler", "未找到可打开数据目录的文件管理器", null)
+    }
+
     private fun background(result: MethodChannel.Result, work: () -> Any?) {
         executor.execute {
             try { val value=work(); runOnUiThread { result.success(value) } }

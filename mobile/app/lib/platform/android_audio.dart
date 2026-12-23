@@ -2,16 +2,37 @@ import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
+import 'package:flutter/foundation.dart';
 import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
 import '../core/interruption_policy.dart';
 import '../core/audio_focus.dart';
 import '../shared/cover_art.dart';
+import 'floating_lyrics.dart';
+import 'mobile_prefs.dart';
 
 /// Notification and headset controls. Every transport call goes to [CoreApi].
 class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
-  ZeroAudioHandler(this.api, this.policy, this.focus);
+  ZeroAudioHandler(
+    this.api,
+    this.policy,
+    this.focus, {
+    ValueListenable<bool>? lockscreenLyrics,
+    ValueListenable<bool>? desktopLyrics,
+    FloatingLyricsBridge? floatingLyrics,
+  }) : _lockscreenLyricsListenable = lockscreenLyrics,
+       _desktopLyricsListenable = desktopLyrics,
+       _floatingLyrics = floatingLyrics {
+    if (lockscreenLyrics != null) {
+      _lockscreenLyricsEnabled = lockscreenLyrics.value;
+      lockscreenLyrics.addListener(_onLockscreenLyricsPreferenceChanged);
+    }
+    if (desktopLyrics != null) {
+      _desktopLyricsEnabled = desktopLyrics.value;
+      desktopLyrics.addListener(_onDesktopLyricsPreferenceChanged);
+    }
+  }
 
   /// 自定义媒体动作名，和 [customAction] 的分支一一对应。
   static const restartAction = 'restart';
@@ -21,30 +42,56 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
   // 位置由系统决定）；Android 12 及更早的 MediaStyle 通知不会把自定义动作
   // 渲染成按钮，只能显示标准传输动作。把两个自定义动作放在上一首/播放/
   // 下一首之后，并显式固定 compact 索引，旧系统的锁屏和通知不会因此丢掉
-  // 最常用的三个按钮。旧系统无法把自定义动作画成通知按钮时：从头播放可
-  // 退化为把通知进度条（MediaAction.seek）拖到 0，播放模式可退化为系统的
-  // repeat/shuffle 控件；MediaSession 自定义动作也仍可被车机、蓝牙扩展和
-  // 媒体控制器调用。
+  // 最常用的三个按钮。自定义矢量图标由 res/raw/keep.xml 保护不被 R8 裁剪。
   static final _restartControl = MediaControl.custom(
     name: restartAction,
     label: '从头播放',
-    // Use audio_service's built-in drawable so resource shrinking cannot
-    // remove the name before getIdentifier() resolves it.
-    androidIcon: 'drawable/audio_service_fast_rewind',
+    androidIcon: 'drawable/ic_media_restart',
   );
-  static final _cycleModeControl = MediaControl.custom(
+  static final _modeListLoopControl = MediaControl.custom(
     name: cycleModeAction,
-    label: '切换播放模式',
-    androidIcon: 'drawable/audio_service_fast_forward',
+    label: '列表循环',
+    androidIcon: 'drawable/ic_media_mode_list_loop',
   );
+  static final _modeLoopOneControl = MediaControl.custom(
+    name: cycleModeAction,
+    label: '单曲循环',
+    androidIcon: 'drawable/ic_media_mode_loop_one',
+  );
+  static final _modeShuffleControl = MediaControl.custom(
+    name: cycleModeAction,
+    label: '随机播放',
+    androidIcon: 'drawable/ic_media_mode_shuffle',
+  );
+  static final _modeOrderedControl = MediaControl.custom(
+    name: cycleModeAction,
+    label: '顺序播放',
+    androidIcon: 'drawable/ic_media_mode_ordered',
+  );
+
+  static MediaControl _cycleModeControlFor(String mode) => switch (mode) {
+    'loop_one' => _modeLoopOneControl,
+    'shuffle' => _modeShuffleControl,
+    'ordered' => _modeOrderedControl,
+    _ => _modeListLoopControl,
+  };
 
   CoreApi api;
   AudioFocusCoordinator focus;
   InterruptionPolicy policy;
+  final ValueListenable<bool>? _lockscreenLyricsListenable;
+  final ValueListenable<bool>? _desktopLyricsListenable;
+  final FloatingLyricsBridge? _floatingLyrics;
+  bool _lockscreenLyricsEnabled = true;
+  bool _desktopLyricsEnabled = false;
+
+  bool get _needsLyrics => _lockscreenLyricsEnabled || _desktopLyricsEnabled;
+
   PlayerView? _view;
   String? _modeBeforeShuffle;
   StreamSubscription<PlayerView>? _states;
   StreamSubscription<PlaybackClock>? _positions;
+  StreamSubscription<String>? _changes;
   int _anchorMs = 0;
   DateTime _anchorAt = DateTime.fromMillisecondsSinceEpoch(0);
   bool _anchorPlaying = false;
@@ -52,17 +99,84 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
   StreamSubscription<void>? _noisy;
   StreamSubscription<AudioInterruptionEvent>? _interruptions;
 
+  // Synced lyrics state for MediaSession lockscreen/notification subtitle.
+  String _lyricsSongId = '';
+  int _lyricsGen = 0;
+  int _lyricsOffsetMs = 0;
+  List<LyricLine> _lyricsLines = const <LyricLine>[];
+  String _publishedArtist = '';
+  String _publishedSongId = '';
+  int _publishedDurationMs = -1;
+
+  void _onLockscreenLyricsPreferenceChanged() {
+    final enabled = _lockscreenLyricsListenable?.value ?? true;
+    setLockscreenLyricsEnabled(enabled);
+  }
+
+  void _onDesktopLyricsPreferenceChanged() {
+    final enabled = _desktopLyricsListenable?.value ?? false;
+    setDesktopLyricsEnabled(enabled);
+  }
+
+  /// Toggles live lyrics display on the MediaSession card (falls back to artist
+  /// name when disabled, paused, or when no synced lyrics exist).
+  void setLockscreenLyricsEnabled(bool enabled) {
+    if (_lockscreenLyricsEnabled == enabled) return;
+    _lockscreenLyricsEnabled = enabled;
+    final view = _view;
+    if (view == null) return;
+    final song = view.snapshot.current;
+    if (song == null) return;
+    if (enabled && _lyricsSongId != song.id) {
+      _requestLyrics(song);
+    }
+    _emitMediaItem(song, view, _livePositionMs());
+  }
+
+  /// Toggles live lyrics forwarding to the native floating desktop overlay.
+  void setDesktopLyricsEnabled(bool enabled) {
+    if (_desktopLyricsEnabled == enabled) return;
+    _desktopLyricsEnabled = enabled;
+    final view = _view;
+    final song = view?.snapshot.current;
+    if (!enabled || view == null || song == null) {
+      _emitFloatingLyric(song, view, 0);
+      return;
+    }
+    if (_lyricsSongId != song.id) {
+      _requestLyrics(song);
+    }
+    _emitFloatingLyric(song, view, _livePositionMs());
+  }
+
   void bindPlayback() {
     _states ??= api.states.listen(publish);
     _positions ??= api.positions.listen(_notePosition);
+    final currentApi = api;
+    if (_changes == null && currentApi is CoreFeatureTransport) {
+      _changes = currentApi.changes.listen((kind) {
+        if (kind == 'lyrics.changed' || kind == 'all.changed') {
+          final song = _view?.snapshot.current;
+          if (song != null && _needsLyrics) {
+            _lyricsSongId = '';
+            _requestLyrics(song);
+          }
+        }
+      });
+    }
     unawaited(api.playerState().then(publish, onError: (_) {}));
   }
 
   Future<void> rebind(CoreApi next) async {
     await _states?.cancel();
     await _positions?.cancel();
+    await _changes?.cancel();
     _states = null;
     _positions = null;
+    _changes = null;
+    _lyricsSongId = '';
+    _lyricsLines = const <LyricLine>[];
+    _lyricsGen++;
     api = next;
     bindPlayback();
   }
@@ -107,9 +221,128 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
         view.snapshot.state == PlaybackStatus.valuePlaying;
   }
 
+  int _livePositionMs() {
+    if (!_anchorPlaying) return _anchorMs;
+    final elapsed = DateTime.now().difference(_anchorAt).inMilliseconds;
+    return _anchorMs + (elapsed > 0 ? elapsed : 0);
+  }
+
+  void _requestLyrics(Song song) {
+    final currentApi = api;
+    _lyricsSongId = song.id;
+    _lyricsLines = const <LyricLine>[];
+    _lyricsOffsetMs = 0;
+    final gen = ++_lyricsGen;
+    if (currentApi is! CoreFeatureTransport) return;
+    unawaited(
+      currentApi
+          .lyrics(song)
+          .then((result) {
+            if (gen != _lyricsGen) return;
+            final current = _view?.snapshot.current;
+            if (current == null || current.id != song.id) return;
+            _lyricsLines = result.lines;
+            _lyricsOffsetMs = result.offsetMs;
+            final pos = _livePositionMs();
+            if (_lockscreenLyricsEnabled) {
+              _emitMediaItem(current, _view!, pos);
+            }
+            if (_desktopLyricsEnabled) {
+              _emitFloatingLyric(current, _view!, pos);
+            }
+          })
+          .catchError((Object _) {}),
+    );
+  }
+
+  LyricLine? _lyricEntryAt(int positionMs) {
+    if (_lyricsLines.isEmpty) return null;
+    var idx = -1;
+    for (var i = 0; i < _lyricsLines.length; i++) {
+      if (_lyricsLines[i].startMs + _lyricsOffsetMs <= positionMs) {
+        idx = i;
+      }
+    }
+    if (idx < 0) return null;
+    return _lyricsLines[idx];
+  }
+
+  String _lyricLineAt(int positionMs) =>
+      _lyricEntryAt(positionMs)?.text.trim() ?? '';
+
+  void _emitFloatingLyric(Song? song, PlayerView? view, int positionMs) {
+    final bridge = _floatingLyrics;
+    if (bridge == null) return;
+    final playing =
+        view != null &&
+        view.snapshot.state == PlaybackStatus.valuePlaying &&
+        song != null;
+    final active = _desktopLyricsEnabled && playing;
+    if (!active) {
+      unawaited(
+        bridge.updateLine(
+          text: '',
+          translation: '',
+          active: false,
+          playing: playing,
+        ),
+      );
+      return;
+    }
+    final line = _lyricsSongId == song.id ? _lyricEntryAt(positionMs) : null;
+    unawaited(
+      bridge.updateLine(
+        text: line?.text.trim() ?? '',
+        translation: line?.translation.trim() ?? '',
+        active: true,
+        playing: true,
+      ),
+    );
+  }
+
+  void _emitMediaItem(Song song, PlayerView view, int positionMs) {
+    final playing = view.snapshot.state == PlaybackStatus.valuePlaying;
+    final lyric = (_lockscreenLyricsEnabled && playing && _lyricsSongId == song.id)
+        ? _lyricLineAt(positionMs)
+        : '';
+    final artist = lyric.isNotEmpty ? lyric : song.artist;
+    final durationMs = view.snapshot.durationMs;
+    if (_publishedSongId == song.id &&
+        _publishedArtist == artist &&
+        _publishedDurationMs == durationMs) {
+      return;
+    }
+    _publishedSongId = song.id;
+    _publishedArtist = artist;
+    _publishedDurationMs = durationMs;
+    final coverUrl = coverImageUrl(song.cover, edge: 512);
+    final cover = Uri.tryParse(coverUrl);
+    final hasCover = cover != null && cover.hasScheme;
+    mediaItem.add(
+      MediaItem(
+        id: song.id,
+        title: song.title.isEmpty ? '未命名' : song.title,
+        artist: artist,
+        album: song.album,
+        duration: Duration(milliseconds: durationMs),
+        artUri: hasCover ? cover : null,
+        artHeaders: hasCover ? coverImageHeaders(coverUrl) : null,
+      ),
+    );
+  }
+
   void _notePosition(PlaybackClock clock) {
     final view = _view;
     if (view == null) return;
+    final song = view.snapshot.current;
+    if (song != null) {
+      if (_lockscreenLyricsEnabled) {
+        _emitMediaItem(song, view, clock.positionMs);
+      }
+      if (_desktopLyricsEnabled) {
+        _emitFloatingLyric(song, view, clock.positionMs);
+      }
+    }
     final elapsed = DateTime.now().difference(_anchorAt).inMilliseconds;
     final expected = _anchorPlaying ? _anchorMs + elapsed : _anchorMs;
     final durationChanged = clock.durationMs != _notifiedDurationMs;
@@ -134,19 +367,20 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
     _view = view;
     final song = view.snapshot.current;
     if (song != null) {
-      final cover = Uri.tryParse(coverImageUrl(song.cover));
-      mediaItem.add(
-        MediaItem(
-          id: song.id,
-          title: song.title.isEmpty ? '未命名' : song.title,
-          artist: song.artist,
-          album: song.album,
-          duration: Duration(milliseconds: view.snapshot.durationMs),
-          artUri: cover != null && cover.hasScheme ? cover : null,
-        ),
-      );
+      if (_needsLyrics && _lyricsSongId != song.id) {
+        _requestLyrics(song);
+      }
+      _emitMediaItem(song, view, view.snapshot.positionMs);
+      _emitFloatingLyric(song, view, view.snapshot.positionMs);
     } else {
+      _lyricsSongId = '';
+      _lyricsLines = const <LyricLine>[];
+      _lyricsGen++;
+      _publishedSongId = '';
+      _publishedArtist = '';
+      _publishedDurationMs = -1;
       mediaItem.add(null);
+      _emitFloatingLyric(null, view, 0);
     }
     final playing = view.snapshot.state == PlaybackStatus.valuePlaying;
     final buffering = view.snapshot.state == PlaybackStatus.valueBuffering;
@@ -160,7 +394,7 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
           playing ? MediaControl.pause : MediaControl.play,
           MediaControl.skipToNext,
           _restartControl,
-          _cycleModeControl,
+          _cycleModeControlFor(mode),
         ],
         // 旧版 Android 只认前三个 compact 按钮；固定成上一首/播放/下一首，
         // 防止新增的自定义动作在通知栏把播放键挤出去。
@@ -328,10 +562,20 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
       : AudioServiceShuffleMode.none;
 
   Future<void> shutdown() async {
+    _lockscreenLyricsListenable?.removeListener(
+      _onLockscreenLyricsPreferenceChanged,
+    );
+    _desktopLyricsListenable?.removeListener(
+      _onDesktopLyricsPreferenceChanged,
+    );
+    _emitFloatingLyric(null, null, 0);
     await _states?.cancel();
     await _positions?.cancel();
+    await _changes?.cancel();
     _states = null;
     _positions = null;
+    _changes = null;
+    _lyricsGen++;
     await _noisy?.cancel();
     await _interruptions?.cancel();
     await focus.close();
@@ -349,10 +593,20 @@ Future<ZeroAudioHandler> startAndroidAudio({
   required InterruptionPolicy policy,
   required AudioFocusCoordinator focus,
 }) async {
+  final prefs = await MobilePrefs.load();
+  syncMobilePrefNotifiers(prefs);
+  FloatingLyricsBridge.instance.attach();
   final session = await AudioSession.instance;
   await session.configure(const AudioSessionConfiguration.music());
   final handler = await AudioService.init(
-    builder: () => ZeroAudioHandler(api, policy, focus),
+    builder: () => ZeroAudioHandler(
+      api,
+      policy,
+      focus,
+      lockscreenLyrics: lockscreenLyricsEnabled,
+      desktopLyrics: desktopLyricsEnabledNotifier,
+      floatingLyrics: FloatingLyricsBridge.instance,
+    ),
     config: const AudioServiceConfig(
       androidNotificationChannelId: 'dev.sheyiyuan.zero_beat_gui.playback',
       androidNotificationChannelName: '零拍播放',

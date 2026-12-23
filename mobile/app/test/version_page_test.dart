@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zero_beat_gui/app/providers.dart';
@@ -84,7 +85,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('unreported values do not offer an empty directory copy', (
+  testWidgets('unreported values keep normal page clean and disable copy', (
     tester,
   ) async {
     await _pumpVersion(
@@ -101,15 +102,20 @@ void main() {
           player: sampleHello().player,
         ),
       ),
+      store: MemoryDeveloperModeStore(true),
     );
     expect(find.text('暂未获取版本号'), findsNWidgets(2));
-    expect(find.text('暂未获取数据目录'), findsOneWidget);
-    expect(find.byTooltip('复制数据目录'), findsNothing);
-    expect(find.text('核心未报告能力'), findsNothing);
+    expect(find.byKey(const Key('version-data-dir')), findsOneWidget);
+    final copyButton = tester.widget<TextButton>(
+      find.byKey(const Key('version-data-dir-copy')),
+    );
+    expect(copyButton.onPressed, isNull);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('long version and directory fit a narrow screen', (tester) async {
+  testWidgets('long version fits a narrow screen without exposing raw path', (
+    tester,
+  ) async {
     final directory =
         '/home/user/${List.filled(16, 'long-directory').join('/')}/';
     await _pumpVersion(
@@ -131,19 +137,35 @@ void main() {
     );
     expect(find.text('private-account'), findsNothing);
     expect(find.text('internal-feature'), findsNothing);
-    expect(find.text(directory), findsOneWidget);
+    expect(find.text(directory), findsNothing);
+    expect(find.byKey(const Key('version-data-dir')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('normal mode hides developer diagnostics and entries', (
+  testWidgets('normal mode hides developer diagnostics, data dir, and entries', (
     tester,
   ) async {
-    await _pumpVersion(tester, HelloState(result: sampleHello()));
+    const dataDir = '/data/user/0/dev.sheyiyuan.zero_beat_gui/files';
+    final base = sampleHello();
+    final hello = HelloResult(
+      api: base.api,
+      repo: base.repo,
+      coreVersion: base.coreVersion,
+      guiVersion: base.guiVersion,
+      dataDir: dataDir,
+      capabilities: base.capabilities,
+      accounts: base.accounts,
+      player: base.player,
+    );
+    await _pumpVersion(tester, HelloState(result: hello));
     expect(find.text('API 版本'), findsNothing);
     expect(find.text('仓库版本'), findsNothing);
     expect(find.text('能力列表'), findsNothing);
     expect(find.text('平台 / 目标'), findsNothing);
     expect(find.text('连接状态'), findsNothing);
+    expect(find.text('数据目录'), findsNothing);
+    expect(find.text(dataDir), findsNothing);
+    expect(find.byKey(const Key('version-data-dir')), findsNothing);
     expect(find.byKey(const Key('version-runtime-log')), findsNothing);
     expect(find.byKey(const Key('version-exit-developer')), findsNothing);
   });
@@ -151,17 +173,30 @@ void main() {
   testWidgets('five quick taps on the core version enable developer mode', (
     tester,
   ) async {
+    const dataDir = '/data/user/0/dev.sheyiyuan.zero_beat_gui/files';
     final store = MemoryDeveloperModeStore();
     final log = DeveloperLog(capacity: 100);
+    final base = sampleHello();
+    final hello = HelloResult(
+      api: base.api,
+      repo: base.repo,
+      coreVersion: base.coreVersion,
+      guiVersion: base.guiVersion,
+      dataDir: dataDir,
+      capabilities: base.capabilities,
+      accounts: base.accounts,
+      player: base.player,
+    );
     await _pumpVersion(
       tester,
-      HelloState(result: sampleHello()),
+      HelloState(result: hello),
       store: store,
       log: log,
     );
 
     await _tapCore(tester, times: 4);
     expect(find.text('API 版本'), findsNothing);
+    expect(find.byKey(const Key('version-data-dir')), findsNothing);
     await _tapCore(tester);
     await tester.pumpAndSettle();
 
@@ -170,10 +205,106 @@ void main() {
     expect(find.text('能力列表'), findsOneWidget);
     expect(find.text('平台 / 目标'), findsOneWidget);
     expect(find.text('连接状态'), findsOneWidget);
+    expect(find.byKey(const Key('version-data-dir')), findsOneWidget);
+    expect(find.text(dataDir), findsNothing);
     expect(find.byKey(const Key('version-runtime-log')), findsOneWidget);
     expect(store.value, isTrue);
     expect(log.snapshot().any((entry) => entry.source == '版本'), isTrue);
     expect(find.text('已进入开发者模式'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('developer mode data dir row supports copy and open actions', (
+    tester,
+  ) async {
+    const dataDir = '/data/user/0/dev.sheyiyuan.zero_beat_gui/files';
+    const channel = MethodChannel('zero_beat/app');
+    final channelCalls = <MethodCall>[];
+    var failOpen = false;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async {
+        channelCalls.add(call);
+        if (call.method == 'openDataDir' && failOpen) {
+          throw PlatformException(
+            code: 'no_handler',
+            message: '未找到可打开数据目录的文件管理器',
+          );
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+
+    final base = sampleHello();
+    final hello = HelloResult(
+      api: base.api,
+      repo: base.repo,
+      coreVersion: base.coreVersion,
+      guiVersion: base.guiVersion,
+      dataDir: dataDir,
+      capabilities: base.capabilities,
+      accounts: base.accounts,
+      player: base.player,
+    );
+    await _pumpVersion(
+      tester,
+      HelloState(result: hello),
+      store: MemoryDeveloperModeStore(true),
+    );
+
+    expect(find.byKey(const Key('version-data-dir')), findsOneWidget);
+    expect(find.text(dataDir), findsNothing);
+
+    final copyBtn = find.byKey(const Key('version-data-dir-copy'));
+    await tester.ensureVisible(copyBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(copyBtn);
+    await tester.pumpAndSettle();
+    expect(copied, dataDir);
+    expect(find.text('数据目录已复制'), findsOneWidget);
+
+    final openBtn = find.byKey(const Key('version-data-dir-open'));
+    await tester.ensureVisible(openBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(openBtn);
+    await tester.pumpAndSettle();
+    expect(channelCalls.any((call) => call.method == 'openDataDir'), isTrue);
+    expect(
+      channelCalls.any(
+        (call) =>
+            call.method == 'setDataDirProviderEnabled' &&
+            (call.arguments as Map)['enabled'] == true,
+      ),
+      isTrue,
+    );
+
+    failOpen = true;
+    await tester.tap(openBtn);
+    await tester.pumpAndSettle();
+    expect(find.text('未找到可打开数据目录的文件管理器'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -296,6 +427,24 @@ void main() {
   testWidgets('exit developer mode hides diagnostics and persists the choice', (
     tester,
   ) async {
+    const channel = MethodChannel('zero_beat/app');
+    final providerToggles = <bool>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async {
+        if (call.method == 'setDataDirProviderEnabled') {
+          providerToggles.add((call.arguments as Map)['enabled'] as bool);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+
     final store = MemoryDeveloperModeStore(true);
     await _pumpVersion(tester, HelloState(result: sampleHello()), store: store);
     final exit = find.byKey(const Key('version-exit-developer'));
@@ -305,8 +454,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('version-dev-api')), findsNothing);
+    expect(find.byKey(const Key('version-data-dir')), findsNothing);
     expect(find.text('运行日志'), findsNothing);
     expect(store.value, isFalse);
+    expect(providerToggles, contains(false));
     expect(find.text('已退出开发者模式'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../app/chrome.dart';
 import '../core/developer_log.dart';
 import '../shared/player_bar.dart';
 import '../shared/playback.dart';
 import '../shared/queue_panel.dart';
 import '../mobile/full_player_page.dart';
+import 'session.dart';
 
 class FeatureNavigation extends InheritedWidget {
   const FeatureNavigation({
@@ -16,6 +19,48 @@ class FeatureNavigation extends InheritedWidget {
   @override
   bool updateShouldNotify(FeatureNavigation oldWidget) =>
       navigatorKey != oldWidget.navigatorKey;
+}
+
+class _StandaloneFloatingPlayerBody extends ConsumerWidget {
+  const _StandaloneFloatingPlayerBody({
+    required this.child,
+    required this.onQueue,
+    required this.onOpen,
+  });
+
+  final Widget child;
+  final VoidCallback onQueue;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final hasTrack = ref.watch(
+      playerProvider.select(
+        (view) =>
+            view.snapshot.current != null || view.snapshot.queue.isNotEmpty,
+      ),
+    );
+    final bottomPadding = MediaQuery.paddingOf(context).bottom;
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: FloatingBottomInset(
+            bottom: hasTrack ? PlayerBar.floatingHeight + bottomPadding : 0,
+            child: SafeArea(bottom: !hasTrack, child: child),
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: SafeArea(
+            top: false,
+            child: PlayerBar(onQueue: onQueue, onOpen: onOpen),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 Future<T?> openFeature<T>(
@@ -33,20 +78,18 @@ Future<T?> openFeature<T>(
     if (scaffold?.isDrawerOpen == true) scaffold!.closeDrawer();
     if (scaffold?.isEndDrawerOpen == true) scaffold!.closeEndDrawer();
   }
+  final floatStandaloneMiniPlayer = host == null && showMiniPlayer;
   return navigator.push<T>(
     MaterialPageRoute(
       builder: (context) => Scaffold(
         appBar: AppBar(title: Text(title), actions: actions),
-        body: SafeArea(child: body),
-        bottomNavigationBar: host != null || !showMiniPlayer
-            ? null
-            : SafeArea(
-                top: false,
-                child: PlayerBar(
-                  onQueue: () => showQueueSheet(context),
-                  onOpen: () => _returnToPlayer(context),
-                ),
-              ),
+        body: floatStandaloneMiniPlayer
+            ? _StandaloneFloatingPlayerBody(
+                onQueue: () => showQueueSheet(context),
+                onOpen: () => _returnToPlayer(context),
+                child: body,
+              )
+            : SafeArea(bottom: host == null, child: body),
       ),
     ),
   );

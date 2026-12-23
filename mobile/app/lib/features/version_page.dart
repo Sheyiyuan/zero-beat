@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../app/icons.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +12,8 @@ import '../app/theme.dart';
 import 'developer_log_window.dart';
 import 'developer_mode.dart';
 import 'session.dart';
+
+const _appChannel = MethodChannel('zero_beat/app');
 
 /// Version and local diagnostics only; never displays session credentials.
 class VersionBody extends ConsumerStatefulWidget {
@@ -46,14 +49,20 @@ class _VersionBodyState extends ConsumerState<VersionBody> {
     _tapReset = Timer(_tapWindow, () => _taps = 0);
   }
 
+  void _showSnackBar(String message) {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   Future<void> _enterDeveloperMode() async {
     final log = ref.read(developerLogProvider);
     await ref.read(developerModeProvider.notifier).setEnabled(true);
     if (!mounted) return;
     log.info('版本', '已进入开发者模式');
-    ScaffoldMessenger.maybeOf(
-      context,
-    )?.showSnackBar(const SnackBar(content: Text('已进入开发者模式')));
+    _showSnackBar('已进入开发者模式');
   }
 
   Future<void> _exitDeveloperMode() async {
@@ -62,9 +71,31 @@ class _VersionBodyState extends ConsumerState<VersionBody> {
     await ref.read(developerModeProvider.notifier).setEnabled(false);
     if (!mounted) return;
     log.info('版本', '已退出开发者模式');
-    ScaffoldMessenger.maybeOf(
-      context,
-    )?.showSnackBar(const SnackBar(content: Text('已退出开发者模式')));
+    _showSnackBar('已退出开发者模式');
+  }
+
+  Future<void> _copyDataDir(String dataDir) async {
+    await Clipboard.setData(ClipboardData(text: dataDir));
+    if (!mounted) return;
+    _showSnackBar('数据目录已复制');
+  }
+
+  Future<void> _openDataDir() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      if (!mounted) return;
+      _showSnackBar('当前平台暂不支持直接打开数据目录');
+      return;
+    }
+    try {
+      await _appChannel.invokeMethod<void>('openDataDir');
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      final message = (error.message ?? '').trim();
+      _showSnackBar(message.isEmpty ? '无法打开数据目录' : message);
+    } on MissingPluginException {
+      if (!mounted) return;
+      _showSnackBar('当前环境暂不支持打开数据目录');
+    }
   }
 
   @override
@@ -82,7 +113,12 @@ class _VersionBodyState extends ConsumerState<VersionBody> {
         ? '核心未报告能力'
         : result.capabilities.join('、');
     return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
+      padding: EdgeInsets.fromLTRB(
+        24,
+        24,
+        24,
+        32 + FloatingBottomInset.of(context),
+      ),
       children: [
         Align(
           alignment: Alignment.topCenter,
@@ -152,47 +188,6 @@ class _VersionBodyState extends ConsumerState<VersionBody> {
                         value: result.coreVersion,
                         onTap: _handleCoreTap,
                       ),
-                      Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Row(
-                              children: [
-                                const Expanded(child: Text('数据目录')),
-                                if (dataDir.isNotEmpty)
-                                  IconButton(
-                                    tooltip: '复制数据目录',
-                                    onPressed: () async {
-                                      await Clipboard.setData(
-                                        ClipboardData(text: dataDir),
-                                      );
-                                      if (context.mounted) {
-                                        ScaffoldMessenger.of(
-                                          context,
-                                        ).showSnackBar(
-                                          const SnackBar(
-                                            content: Text('数据目录已复制'),
-                                          ),
-                                        );
-                                      }
-                                    },
-                                    icon: const Icon(AppIcons.copy),
-                                  ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            SelectableText(
-                              dataDir.isEmpty ? '暂未获取数据目录' : dataDir,
-                              key: const Key('version-data-dir'),
-                              style: TextStyle(
-                                color: context.zero.muted,
-                                height: 1.5,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
                     ],
                   ),
                 ],
@@ -255,6 +250,13 @@ class _VersionBodyState extends ConsumerState<VersionBody> {
                         value: connected ? '已连接' : '已断开',
                         emptyText: '暂不可用',
                       ),
+                      _DataDirTile(
+                        key: const Key('version-data-dir'),
+                        onCopy: dataDir.isEmpty
+                            ? null
+                            : () => unawaited(_copyDataDir(dataDir)),
+                        onOpen: () => unawaited(_openDataDir()),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 16),
@@ -296,6 +298,55 @@ class _VersionBodyState extends ConsumerState<VersionBody> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _DataDirTile extends StatelessWidget {
+  const _DataDirTile({
+    required this.onCopy,
+    required this.onOpen,
+    super.key,
+  });
+
+  final VoidCallback? onCopy;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final buttonStyle = TextButton.styleFrom(
+      visualDensity: VisualDensity.compact,
+      minimumSize: Size.zero,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+    return ListTile(
+      leading: Icon(AppIcons.folder, color: context.zero.muted),
+      title: const Text('数据目录'),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Tooltip(
+            message: '复制数据目录',
+            child: TextButton(
+              key: const Key('version-data-dir-copy'),
+              style: buttonStyle,
+              onPressed: onCopy,
+              child: const Text('复制'),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Tooltip(
+            message: '打开数据目录',
+            child: TextButton(
+              key: const Key('version-data-dir-open'),
+              style: buttonStyle,
+              onPressed: onOpen,
+              child: const Text('打开'),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

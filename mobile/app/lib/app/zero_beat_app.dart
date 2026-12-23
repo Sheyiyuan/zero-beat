@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/startup_appearance.dart';
 import '../features/session.dart';
 import '../features/settings_page.dart';
 import '../mobile/mobile_shell.dart';
+import '../platform/floating_lyrics.dart';
 import '../platform/haptics.dart';
+import '../platform/mobile_prefs.dart';
 import '../shared/player_bar.dart';
 import 'developer_log_collectors.dart';
 import 'providers.dart';
@@ -75,16 +79,40 @@ class _LibraryRefreshOnResumeState
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final bridge = FloatingLyricsBridge.instance;
+    bridge.attach();
+    bridge.setPrefsCallbacks(
+      onEnabledChanged: (enabled) => ref
+          .read(mobilePrefsProvider.notifier)
+          .setDesktopLyricsEnabled(enabled),
+      onTranslationChanged: (show) => ref
+          .read(mobilePrefsProvider.notifier)
+          .setDesktopLyricsShowTranslation(show),
+      onLockedChanged: (locked) =>
+          ref.read(mobilePrefsProvider.notifier).setDesktopLyricsLocked(locked),
+    );
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    unawaited(
+      bridge.setAppInForeground(
+        lifecycle == null || lifecycle == AppLifecycleState.resumed,
+      ),
+    );
   }
 
   @override
   void dispose() {
+    FloatingLyricsBridge.instance.clearPrefsCallbacks();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    unawaited(
+      FloatingLyricsBridge.instance.setAppInForeground(
+        state == AppLifecycleState.resumed,
+      ),
+    );
     if (state != AppLifecycleState.resumed) {
       _backgroundedAt ??= DateTime.now();
       return;

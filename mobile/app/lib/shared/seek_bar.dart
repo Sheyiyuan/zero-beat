@@ -9,10 +9,16 @@ import '../features/session.dart';
 import 'playback.dart';
 
 class LiveSeekBar extends ConsumerWidget {
-  const LiveSeekBar({required this.onSeek, this.stacked = false, super.key});
+  const LiveSeekBar({
+    required this.onSeek,
+    this.stacked = false,
+    this.status,
+    super.key,
+  });
 
   final ValueChanged<int> onSeek;
   final bool stacked;
+  final Widget? status;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -22,6 +28,7 @@ class LiveSeekBar extends ConsumerWidget {
       durationMs: clock.durationMs,
       onSeek: onSeek,
       stacked: stacked,
+      status: status,
     );
   }
 }
@@ -64,6 +71,7 @@ class SeekBar extends StatefulWidget {
     required this.durationMs,
     required this.onSeek,
     this.stacked = false,
+    this.status,
     super.key,
   });
 
@@ -74,6 +82,11 @@ class SeekBar extends StatefulWidget {
   /// Put the elapsed/total labels under a full-width track instead of beside
   /// it. Used by the now-playing page where the bar spans the column.
   final bool stacked;
+
+  /// Optional centered status widget (e.g. buffering/notice label) displayed
+  /// between the elapsed and total timestamps in [stacked] mode without
+  /// changing vertical layout height.
+  final Widget? status;
 
   @override
   State<SeekBar> createState() => _SeekBarState();
@@ -201,8 +214,18 @@ class _SeekBarState extends State<SeekBar> {
         children: [
           slider,
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [elapsed, total],
+            children: [
+              elapsed,
+              Expanded(
+                child: widget.status == null
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        child: Center(child: widget.status),
+                      ),
+              ),
+              total,
+            ],
           ),
         ],
       );

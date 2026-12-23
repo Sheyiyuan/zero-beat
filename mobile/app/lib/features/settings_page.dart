@@ -10,6 +10,8 @@ import '../app/icons.dart';
 import '../app/providers.dart';
 import '../app/semantics_ids.dart';
 import '../app/theme.dart';
+import '../platform/floating_lyrics.dart';
+import '../platform/mobile_prefs.dart';
 import '../shared/refreshable.dart';
 import 'lyrics_page.dart';
 import 'navigation.dart';
@@ -107,6 +109,18 @@ const _qualityOptions = [
   (value: 'lossless', label: '无损', code: 2.0),
 ];
 
+const _lyricStyleOptions = [
+  (value: LyricFallbackStyle.smoothFade, label: '整行渐变'),
+  (value: LyricFallbackStyle.lineSweep, label: '逐行扫色'),
+  (value: LyricFallbackStyle.plain, label: '简洁高亮'),
+];
+
+const _lyricStyleDescriptions = <LyricFallbackStyle, String>{
+  LyricFallbackStyle.smoothFade: '无逐字轴时默认，柔和整行变色',
+  LyricFallbackStyle.lineSweep: '无逐字轴时按句估算进度从左到右扫色',
+  LyricFallbackStyle.plain: '仅切行高亮，关闭逐字与扫色动效',
+};
+
 const _accentPresets = [
   (hex: '', label: '跟随配色', color: null),
   (hex: '#B02A52', label: '佐洛红', color: Color(0xFFB02A52)),
@@ -133,6 +147,7 @@ Future<T?> _showSelectSheet<T>(
   required String title,
   required T current,
   required List<({T value, String label})> options,
+  Map<T, String>? descriptions,
 }) {
   return showModalBottomSheet<T>(
     context: context,
@@ -153,6 +168,9 @@ Future<T?> _showSelectSheet<T>(
           for (final item in options)
             ListTile(
               title: Text(item.label),
+              subtitle: descriptions?[item.value] != null
+                  ? Text(descriptions![item.value]!)
+                  : null,
               trailing: item.value == current
                   ? Icon(
                       Icons.check_rounded,
@@ -415,6 +433,8 @@ class SettingsBody extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final gui = ref.watch(guiSettingsProvider);
     final controller = ref.read(guiSettingsProvider.notifier);
+    final mobilePrefs = ref.watch(mobilePrefsProvider);
+    final mobilePrefsController = ref.read(mobilePrefsProvider.notifier);
     final snapshot = ref.watch(playerProvider).snapshot;
     final loudnormSupported = ref
         .watch(engineCapabilitiesProvider)
@@ -595,22 +615,158 @@ class SettingsBody extends ConsumerWidget {
                 ),
                 MergeSemantics(
                   child: Semantics(
-                    identifier: SemanticsIds.settingsLoudness,
+                    identifier: SemanticsIds.settingsLockscreenLyrics,
                     child: SwitchListTile(
-                      title: const Text('自动响度均衡'),
-                      subtitle: loudnormSupported
-                          ? null
-                          : const Text('当前设备暂不支持自动响度均衡。'),
-                      value: p.autoGain,
-                      onChanged: loudnormSupported
-                          ? (v) => perform(context, () async {
-                              await api.playbackSetting('auto_gain', v ? 1 : 0);
-                              reload();
-                            })
-                          : null,
+                      key: const Key('lockscreen-lyrics-switch'),
+                      title: const Text('通知栏与锁屏显示歌词'),
+                      subtitle: const Text('播放时展示当前歌词，无歌词时回退显示歌手'),
+                      value: mobilePrefs.lockscreenLyrics,
+                      onChanged: (v) =>
+                          mobilePrefsController.setLockscreenLyrics(v),
                     ),
                   ),
                 ),
+                MergeSemantics(
+                  child: Semantics(
+                    identifier: SemanticsIds.settingsLyricStyle,
+                    child: ListTile(
+                      key: const Key('lyric-style-tile'),
+                      title: const Text('歌词高亮动效'),
+                      trailing: _TrailingValue(
+                        label: mobilePrefs.lyricFallbackStyle.label,
+                      ),
+                      onTap: () async {
+                        final selected =
+                            await _showSelectSheet<LyricFallbackStyle>(
+                              context,
+                              title: '选择歌词高亮动效',
+                              current: mobilePrefs.lyricFallbackStyle,
+                              options: _lyricStyleOptions,
+                              descriptions: _lyricStyleDescriptions,
+                            );
+                        if (selected != null && context.mounted) {
+                          await mobilePrefsController.setLyricFallbackStyle(
+                            selected,
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                ),
+                if (FloatingLyricsBridge.instance.isSupported) ...[
+                  MergeSemantics(
+                    child: Semantics(
+                      identifier: SemanticsIds.settingsDesktopLyrics,
+                      child: SwitchListTile(
+                        key: const Key('desktop-lyrics-switch'),
+                        title: const Text('桌面悬浮歌词'),
+                        subtitle: const Text('切到后台播放时显示，拖动调整位置，连击三次快速锁定'),
+                        value: mobilePrefs.desktopLyricsEnabled,
+                        onChanged: (v) async {
+                          if (!v) {
+                            await mobilePrefsController.setDesktopLyricsEnabled(
+                              false,
+                            );
+                            return;
+                          }
+                          final granted = await FloatingLyricsBridge.instance
+                              .canDrawOverlays();
+                          if (!context.mounted) return;
+                          if (!granted) {
+                            ScaffoldMessenger.of(context)
+                              ..hideCurrentSnackBar()
+                              ..showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    '请授予「显示在其他应用上层」权限后再次开启',
+                                  ),
+                                ),
+                              );
+                            await FloatingLyricsBridge.instance
+                                .requestOverlayPermission();
+                            return;
+                          }
+                          await mobilePrefsController.setDesktopLyricsEnabled(
+                            true,
+                          );
+                          unawaited(
+                            FloatingLyricsBridge.instance
+                                .ensureNotificationPermission(),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  if (mobilePrefs.desktopLyricsEnabled) ...[
+                    SwitchListTile(
+                      key: const Key('desktop-lyrics-translation-switch'),
+                      contentPadding: const EdgeInsets.only(
+                        left: 32,
+                        right: 16,
+                      ),
+                      dense: true,
+                      title: const Text('悬浮歌词显示译文'),
+                      value: mobilePrefs.desktopLyricsShowTranslation,
+                      onChanged: (v) => mobilePrefsController
+                          .setDesktopLyricsShowTranslation(v),
+                    ),
+                    SwitchListTile(
+                      key: const Key('desktop-lyrics-locked-switch'),
+                      contentPadding: const EdgeInsets.only(
+                        left: 32,
+                        right: 16,
+                      ),
+                      dense: true,
+                      title: const Text('锁定悬浮歌词位置'),
+                      subtitle: const Text('锁定后可穿透点击，可在通知栏或此处随时解锁'),
+                      value: mobilePrefs.desktopLyricsLocked,
+                      onChanged: (v) async {
+                        await mobilePrefsController.setDesktopLyricsLocked(v);
+                        if (v) {
+                          unawaited(
+                            FloatingLyricsBridge.instance
+                                .ensureNotificationPermission(),
+                          );
+                        }
+                      },
+                    ),
+                    ListTile(
+                      key: const Key('desktop-lyrics-reset-pos'),
+                      contentPadding: const EdgeInsets.only(
+                        left: 32,
+                        right: 16,
+                      ),
+                      dense: true,
+                      title: const Text('重置悬浮歌词位置'),
+                      subtitle: const Text('恢复到默认居中位置'),
+                      trailing: const Icon(AppIcons.restart, size: 18),
+                      onTap: () async {
+                        await FloatingLyricsBridge.instance.resetPosition();
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context)
+                            ..hideCurrentSnackBar()
+                            ..showSnackBar(
+                              const SnackBar(content: Text('已重置悬浮歌词位置')),
+                            );
+                        }
+                      },
+                    ),
+                  ],
+                ],
+                if (loudnormSupported)
+                  MergeSemantics(
+                    child: Semantics(
+                      identifier: SemanticsIds.settingsLoudness,
+                      child: SwitchListTile(
+                        title: const Text('自动响度均衡'),
+                        value: p.autoGain,
+                        onChanged: (v) => perform(context, () async {
+                          await api.playbackSetting('auto_gain', v ? 1 : 0);
+                          reload();
+                        }),
+                      ),
+                    ),
+                  ),
                 ListTile(
                   title: const Text('所有歌曲音量补偿'),
                   trailing: _TrailingValue(label: _formatDb(p.compDb)),

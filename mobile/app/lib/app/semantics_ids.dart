@@ -55,6 +55,14 @@ abstract final class SemanticsIds {
   // Discover
   static const discoverSearch = 'zb.discover.search';
   static const discoverRadio = 'zb.discover.radio';
+  static String discoverRoot(String key) => 'zb.discover.root.$key';
+  static String discoverSearchKind(String kind) =>
+      'zb.discover.search_kind.$kind';
+
+  // Browse
+  static const browsePlayAll = 'zb.browse.play_all';
+  static const browseImport = 'zb.browse.import';
+  static const browseStartFm = 'zb.browse.start_fm';
 
   // Lyrics
   static const lyricsSearch = 'zb.lyrics.search';
@@ -79,6 +87,9 @@ abstract final class SemanticsIds {
   static const settingsLoudness = 'zb.settings.loudness';
   static const settingsQuality = 'zb.settings.quality';
   static const settingsLocalOnly = 'zb.settings.local_only';
+  static const settingsLockscreenLyrics = 'zb.settings.lockscreen_lyrics';
+  static const settingsLyricStyle = 'zb.settings.lyric_style';
+  static const settingsDesktopLyrics = 'zb.settings.desktop_lyrics';
 
   // Sync / Accounts / Downloads
   static const syncNow = 'zb.sync.now';

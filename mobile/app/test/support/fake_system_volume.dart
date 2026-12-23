@@ -17,12 +17,17 @@ class FakeSystemVolume implements SystemVolume {
 
   late final StreamController<SystemVolumeState> _changes;
   SystemVolumeState _state;
+  SystemVolumeState? _cached;
 
   int listeners = 0;
   int readCalls = 0;
   final writes = <int>[];
+  Duration readDelay = Duration.zero;
 
   SystemVolumeState get state => _state;
+
+  @override
+  SystemVolumeState? get current => _cached;
 
   @override
   Stream<SystemVolumeState> get changes => _changes.stream;
@@ -30,6 +35,10 @@ class FakeSystemVolume implements SystemVolume {
   @override
   Future<SystemVolumeState> read() async {
     readCalls += 1;
+    if (readDelay > Duration.zero) {
+      await Future<void>.delayed(readDelay);
+    }
+    _cached = _state;
     return _state;
   }
 
@@ -45,6 +54,7 @@ class FakeSystemVolume implements SystemVolume {
     final max = _state.max;
     final clamped = max > 0 ? volume.clamp(0, max) : 0;
     _state = SystemVolumeState(volume: clamped, max: max);
+    _cached = _state;
     if (!_changes.isClosed) _changes.add(_state);
   }
 

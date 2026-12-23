@@ -2,6 +2,90 @@ import 'package:flutter/material.dart';
 
 import 'theme.dart';
 
+/// Soft vertical alpha gradient along the top status-bar edge so scrolling
+/// content fades smoothly into the canvas instead of clipping sharply.
+class TopEdgeFade extends StatelessWidget {
+  const TopEdgeFade({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final top = MediaQuery.paddingOf(context).top;
+    final canvas = context.zero.canvas;
+    const fadeTail = 28.0;
+    final totalHeight = top + fadeTail;
+
+    final stops = top > 0
+        ? [
+            0.0,
+            (top * 0.72) / totalHeight,
+            top / totalHeight,
+            (top + fadeTail * 0.36) / totalHeight,
+            (top + fadeTail * 0.72) / totalHeight,
+            1.0,
+          ]
+        : const [0.0, 0.25, 0.55, 0.82, 1.0];
+    final colors = top > 0
+        ? [
+            canvas,
+            canvas,
+            canvas.withValues(alpha: 0.92),
+            canvas.withValues(alpha: 0.56),
+            canvas.withValues(alpha: 0.18),
+            canvas.withValues(alpha: 0.0),
+          ]
+        : [
+            canvas.withValues(alpha: 0.92),
+            canvas.withValues(alpha: 0.62),
+            canvas.withValues(alpha: 0.28),
+            canvas.withValues(alpha: 0.08),
+            canvas.withValues(alpha: 0.0),
+          ];
+
+    return IgnorePointer(
+      child: ExcludeSemantics(
+        child: SizedBox(
+          height: totalHeight,
+          width: double.infinity,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: stops,
+                colors: colors,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Bottom clearance reserved for a floating overlay (such as the docked
+/// mini-player card) so scrollable pages can scroll their final item cleanly
+/// above the card while letting content remain visible around the card's edges.
+class FloatingBottomInset extends InheritedWidget {
+  const FloatingBottomInset({
+    required this.bottom,
+    required super.child,
+    super.key,
+  });
+
+  final double bottom;
+
+  static double of(BuildContext context) {
+    return context
+            .dependOnInheritedWidgetOfExactType<FloatingBottomInset>()
+            ?.bottom ??
+        0;
+  }
+
+  @override
+  bool updateShouldNotify(FloatingBottomInset oldWidget) =>
+      bottom != oldWidget.bottom;
+}
+
 class PageHeader extends StatelessWidget {
   const PageHeader({required this.title, this.subtitle, super.key});
 

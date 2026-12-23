@@ -102,7 +102,9 @@ flutter run --dart-define=ZERO_FORCE_SEMANTICS=true
 | 常量 / 方法 | 稳定 ID | 所在控件 / 说明 |
 | --- | --- | --- |
 | `SemanticsIds.discoverSearch` | `zb.discover.search` | 发现页搜索输入框容器 |
-| `SemanticsIds.discoverRadio` | `zb.discover.radio` | 「电台与公开主页」入口项 |
+| `SemanticsIds.discoverRadio` | `zb.discover.radio` | 发现页电台主入口（`netease:radios` 项，或核心未提供发现入口时的「发现与电台」兜底入口） |
+| `SemanticsIds.discoverRoot(key)` | `zb.discover.root.<key>` | 发现页各平台浏览入口项（例如 `zb.discover.root.netease.daily`、`zb.discover.root.bilibili.ranking`） |
+| `SemanticsIds.discoverSearchKind(kind)` | `zb.discover.search_kind.<kind>` | 发现页搜索类型筛选胶囊（`track` 歌曲 / `radio` 播客 / `program` 声音） |
 
 ### 3.7 歌词与来源绑定
 
@@ -145,6 +147,14 @@ flutter run --dart-define=ZERO_FORCE_SEMANTICS=true
 | `SemanticsIds.accountsRefresh` | `zb.accounts.refresh` | 账号页「刷新账号状态」按钮 |
 | `SemanticsIds.downloadsClear` | `zb.downloads.clear` | 下载管理页「全部取消」按钮 |
 
+### 3.11 浏览页（Browse）
+
+| 常量 / 方法 | 稳定 ID | 所在控件 / 说明 |
+| --- | --- | --- |
+| `SemanticsIds.browsePlayAll` | `zb.browse.play_all` | 浏览页「播放全部」主按钮 |
+| `SemanticsIds.browseImport` | `zb.browse.import` | 可导入浏览页「加入曲库」/「已在曲库」按钮 |
+| `SemanticsIds.browseStartFm` | `zb.browse.start_fm` | 私人漫游页「开启私人漫游」主按钮 |
+
 ---
 
 ## 4. 自定义语义动作与非手势兜底
@@ -175,7 +185,7 @@ Android TalkBack / UIAutomator 触发 `SemanticsAction.increase` / `SemanticsAct
 ## 5. 高频刷新抑制与断连冻结语义
 
 1. **高频视觉元素剥离语义**：
-   - 进度条两侧的已播/总时长文本（`SeekBar`）、音量条右侧百分比文本（`VolumeControl`）、迷你栏环形进度环（`PlayProgressRing`）、全屏模糊封面背景（`CoverBackdrop`）及非交互式角标（如 Beta 视觉胶囊）均通过 `ExcludeSemantics` 排除出语义树，状态统一由父控件 `Semantics.value` 播报。
+   - 进度条两侧的已播/总时长文本（`SeekBar`）、音量条右侧百分比文本（`VolumeControl`）、迷你栏环形进度环（`PlayProgressRing`）、全屏模糊封面背景（`CoverBackdrop`）及非交互式装饰角标均通过 `ExcludeSemantics` 排除出语义树，状态统一由父控件 `Semantics.value` 播报。
    - 这样可以避免播放期间每帧/每秒产生大量无意义节点刷新，降低 Android 无障碍树遍历噪声与 Agent 轮询抖动。
 2. **断连冻结屏蔽底层树**：
    - 当与 Go 核心的连接断开时（`connectionProvider == false`），`ZeroBeatApp` 的 `_ConnectionGate` 通过 `ExcludeSemantics(excluding: true)` + `ExcludeFocus` + `AbsorbPointer` 同时屏蔽底层整个主界面，并呈现 `zb.connection.gate` 遮罩及 `zb.connection.reconnect` 按钮。

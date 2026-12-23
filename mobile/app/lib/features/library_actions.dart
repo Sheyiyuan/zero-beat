@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
+import '../app/chrome.dart';
 import '../app/providers.dart';
 import '../app/theme.dart';
 import '../platform/storage.dart';
@@ -17,7 +18,14 @@ import 'content_pages.dart';
 import 'folder_scan.dart';
 import 'navigation.dart';
 import 'session.dart';
+import 'song_actions.dart';
 import 'song_selection.dart';
+
+/// Whether [p] is a read-only imported browse/daily remote playlist that cannot
+/// accept newly added tracks.
+bool isReadOnlyRemotePlaylist(Playlist p) =>
+    p.kind == PlaylistKind.valueRemote &&
+    (p.remoteId == 'daily' || p.remoteId.startsWith('browse:'));
 
 Future<BatchResult?> addSongs(
   BuildContext context,
@@ -27,6 +35,15 @@ Future<BatchResult?> addSongs(
 }) async {
   final list = await api.playlists();
   if (!context.mounted) return null;
+  final showBilibiliCloud = songs.any(
+    (s) => s.source == SourceID.valueBilibili,
+  );
+  final showNeteaseCloud = songs.any(
+    (s) => s.source == SourceID.valueNetease && !isNetEaseProgram(s),
+  );
+  final targetPlaylists = list.playlists.where(
+    (p) => p.kind.value != 'folder' && !isReadOnlyRemotePlaylist(p),
+  );
   final choice = await showModalBottomSheet<String>(
     context: context,
     showDragHandle: true,
@@ -35,13 +52,19 @@ Future<BatchResult?> addSongs(
         shrinkWrap: true,
         children: [
           const ListTile(title: Text('加入歌单')),
-          for (final source in ['bilibili', 'netease'])
+          if (showBilibiliCloud)
             ListTile(
-              title: Text(source == 'bilibili' ? '哔哩哔哩收藏夹' : '网易云歌单'),
+              title: const Text('哔哩哔哩收藏夹'),
               subtitle: const Text('只能添加同一平台的内容，电台节目不能加入歌曲歌单。'),
-              onTap: () => Navigator.pop(context, 'cloud-source:$source'),
+              onTap: () => Navigator.pop(context, 'cloud-source:bilibili'),
             ),
-          for (final p in list.playlists.where((p) => p.kind.value != 'folder'))
+          if (showNeteaseCloud)
+            ListTile(
+              title: const Text('网易云歌单'),
+              subtitle: const Text('只能添加同一平台的内容，电台节目不能加入歌曲歌单。'),
+              onTap: () => Navigator.pop(context, 'cloud-source:netease'),
+            ),
+          for (final p in targetPlaylists)
             ListTile(
               title: Text(p.title),
               subtitle: Text(
@@ -1019,6 +1042,9 @@ class _LocalSearchBodyState extends ConsumerState<LocalSearchBody> {
                     ),
                   )
                 : ListView(
+                    padding: EdgeInsets.only(
+                      bottom: 16 + FloatingBottomInset.of(context),
+                    ),
                     children: [
                       const SongSelectionBar(),
                       for (final song in data) FeatureSong(song: song),

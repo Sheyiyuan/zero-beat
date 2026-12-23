@@ -2,11 +2,33 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/developer_log.dart';
 import '../shared/playback.dart';
+
+const _appChannel = MethodChannel('zero_beat/app');
+
+Future<void> _syncDataDirProvider(bool enabled) async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+  try {
+    await _appChannel.invokeMethod<void>('setDataDirProviderEnabled', {
+      'enabled': enabled,
+    });
+  } on MissingPluginException {
+    // Non-Android embeds and tests do not register the native app channel.
+  } on PlatformException catch (error) {
+    DeveloperLog.instance.warning(
+      '开发者模式',
+      '同步数据目录访问状态失败：${error.message ?? error.code}',
+    );
+  } on FlutterError {
+    // Plain Dart unit tests run without initializing ServicesBinding.
+  }
+}
 
 /// Persistence seam for the developer flag. Tests inject an in-memory store so
 /// no platform channel or file system is required.
@@ -89,7 +111,9 @@ class DeveloperModeController extends Notifier<bool> {
     Future<void>(() async {
       try {
         final stored = await store.read();
-        if (_alive && !_touched && stored) state = true;
+        if (!_alive || _touched) return;
+        if (stored) state = true;
+        unawaited(_syncDataDirProvider(stored));
       } catch (error) {
         DeveloperLog.instance.warning('开发者模式', '读取本地开关失败：${errorText(error)}');
       }
@@ -101,6 +125,7 @@ class DeveloperModeController extends Notifier<bool> {
     if (_touched && state == enabled) return;
     _touched = true;
     state = enabled;
+    unawaited(_syncDataDirProvider(enabled));
     try {
       await ref.read(developerModeStoreProvider).write(enabled);
     } catch (error) {
