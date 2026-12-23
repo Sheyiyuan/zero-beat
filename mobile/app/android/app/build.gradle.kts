@@ -40,10 +40,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
-    }
-
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "dev.sheyiyuan.zero_beat_gui"
@@ -59,6 +55,7 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["appLabel"] = "零拍"
     }
 
     signingConfigs {
@@ -72,10 +69,20 @@ android {
         }
     }
 
+    lint {
+        // AGP 9.x 的 lintVitalAnalyzeRelease 在第三方 Flutter 插件上需要 JDK 21，且每次 release 构建都会全量扫描插件源码拖慢打包。
+        checkReleaseBuilds = false
+    }
+
     buildTypes {
         configureEach {
             ndk.abiFilters.clear()
             ndk.abiFilters.add("arm64-v8a")
+        }
+        debug {
+            // 与正式签名包共存，便于日常 ./zb debug run 热重载而不覆盖正式版数据。
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "零拍 Dev"
         }
         release {
             // 优先使用固定 release 签名（通过环境变量或未入库的 android/key.properties 注入）；
@@ -86,6 +93,12 @@ android {
                 signingConfigs.getByName("debug")
             }
         }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
 }
 

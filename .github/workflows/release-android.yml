@@ -56,16 +56,16 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
 
-      - name: Setup Java 17
+      - name: Setup Java 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: "3.41.2"
+          flutter-version: "3.50.3"
           channel: stable
           cache: true
 

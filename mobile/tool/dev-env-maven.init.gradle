@@ -1,5 +1,8 @@
 // Optional local workaround for Maven Central returning HTTP 403 on this host.
 // Only use Google's HTTPS Maven Central mirror; retain Google/Gradle repositories.
+if (System.getenv('ZERO_GRADLE_OFFLINE') == '1') {
+    gradle.startParameter.offline = true
+}
 def mirror = System.getenv('ZERO_BEAT_MAVEN_CENTRAL_MIRROR')
 if (mirror) {
     if (mirror != 'https://maven-central.storage-download.googleapis.com/maven2') {
