@@ -1745,6 +1745,43 @@ final class ProfileList {
   };
 }
 
+final class CommentQuote {
+  final String id;
+  final String author;
+  final BrowseRef? authorRef;
+  final String content;
+  final bool deleted;
+  CommentQuote({
+    required String id,
+    required String author,
+    BrowseRef? authorRef,
+    required String content,
+    required bool deleted,
+  }) : id = id,
+       author = author,
+       authorRef = authorRef,
+       content = content,
+       deleted = deleted;
+  factory CommentQuote.fromJson(Map<String, Object?> json) => CommentQuote(
+    id: readString(json['id'], 'CommentQuote.id'),
+    author: readString(json['author'], 'CommentQuote.author'),
+    authorRef: json['author_ref'] == null
+        ? null
+        : BrowseRef.fromJson(
+            readObject(json['author_ref'], 'CommentQuote.author_ref'),
+          ),
+    content: readString(json['content'], 'CommentQuote.content'),
+    deleted: readBool(json['deleted'], 'CommentQuote.deleted'),
+  );
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'author': author,
+    'author_ref': authorRef == null ? null : authorRef!.toJson(),
+    'content': content,
+    'deleted': deleted,
+  };
+}
+
 final class Comment {
   final String id;
   final String author;
@@ -1754,6 +1791,16 @@ final class Comment {
   final BigInt likes;
   final DateTime? createdAt;
   final int replyCount;
+  final String parentId;
+  final String rootId;
+  final CommentQuote? quoted;
+  final List<Comment> replies;
+  final int authorLevel;
+  final List<String> authorBadges;
+  final String location;
+  final bool hot;
+  final bool pinned;
+  final bool upLiked;
   Comment({
     required String id,
     required String author,
@@ -1763,6 +1810,16 @@ final class Comment {
     required BigInt likes,
     DateTime? createdAt,
     required int replyCount,
+    required String parentId,
+    required String rootId,
+    CommentQuote? quoted,
+    required List<Comment> replies,
+    required int authorLevel,
+    required List<String> authorBadges,
+    required String location,
+    required bool hot,
+    required bool pinned,
+    required bool upLiked,
   }) : id = id,
        author = author,
        authorRef = authorRef,
@@ -1770,7 +1827,17 @@ final class Comment {
        content = content,
        likes = likes,
        createdAt = createdAt,
-       replyCount = replyCount;
+       replyCount = replyCount,
+       parentId = parentId,
+       rootId = rootId,
+       quoted = quoted,
+       replies = List<Comment>.unmodifiable(replies),
+       authorLevel = authorLevel,
+       authorBadges = List<String>.unmodifiable(authorBadges),
+       location = location,
+       hot = hot,
+       pinned = pinned,
+       upLiked = upLiked;
   factory Comment.fromJson(Map<String, Object?> json) => Comment(
     id: readString(json['id'], 'Comment.id'),
     author: readString(json['author'], 'Comment.author'),
@@ -1786,6 +1853,23 @@ final class Comment {
         ? null
         : readTimestamp(json['created_at'], 'Comment.created_at'),
     replyCount: readInt(json['reply_count'], 'Comment.reply_count'),
+    parentId: readString(json['parent_id'], 'Comment.parent_id'),
+    rootId: readString(json['root_id'], 'Comment.root_id'),
+    quoted: json['quoted'] == null
+        ? null
+        : CommentQuote.fromJson(readObject(json['quoted'], 'Comment.quoted')),
+    replies: readList(json['replies'], 'Comment.replies')
+        .map((item) => Comment.fromJson(readObject(item, 'Comment.replies[]')))
+        .toList(),
+    authorLevel: readInt(json['author_level'], 'Comment.author_level'),
+    authorBadges: readList(
+      json['author_badges'],
+      'Comment.author_badges',
+    ).map((item) => readString(item, 'Comment.author_badges[]')).toList(),
+    location: readString(json['location'], 'Comment.location'),
+    hot: readBool(json['hot'], 'Comment.hot'),
+    pinned: readBool(json['pinned'], 'Comment.pinned'),
+    upLiked: readBool(json['up_liked'], 'Comment.up_liked'),
   );
   Map<String, Object?> toJson() => {
     'id': id,
@@ -1796,6 +1880,16 @@ final class Comment {
     'likes': writeDecimal(likes),
     'created_at': createdAt == null ? null : writeTimestamp(createdAt!),
     'reply_count': writeInt(replyCount),
+    'parent_id': parentId,
+    'root_id': rootId,
+    'quoted': quoted == null ? null : quoted!.toJson(),
+    'replies': replies.map((item) => item.toJson()).toList(),
+    'author_level': writeInt(authorLevel),
+    'author_badges': authorBadges.map((item) => item).toList(),
+    'location': location,
+    'hot': hot,
+    'pinned': pinned,
+    'up_liked': upLiked,
   };
 }
 
@@ -1804,15 +1898,18 @@ final class CommentPage {
   final int page;
   final bool hasMore;
   final String notice;
+  final Comment? root;
   CommentPage({
     required List<Comment> comments,
     required int page,
     required bool hasMore,
     required String notice,
+    Comment? root,
   }) : comments = List<Comment>.unmodifiable(comments),
        page = page,
        hasMore = hasMore,
-       notice = notice;
+       notice = notice,
+       root = root;
   factory CommentPage.fromJson(Map<String, Object?> json) => CommentPage(
     comments: readList(json['comments'], 'CommentPage.comments')
         .map(
@@ -1823,12 +1920,16 @@ final class CommentPage {
     page: readInt(json['page'], 'CommentPage.page'),
     hasMore: readBool(json['has_more'], 'CommentPage.has_more'),
     notice: readString(json['notice'], 'CommentPage.notice'),
+    root: json['root'] == null
+        ? null
+        : Comment.fromJson(readObject(json['root'], 'CommentPage.root')),
   );
   Map<String, Object?> toJson() => {
     'comments': comments.map((item) => item.toJson()).toList(),
     'page': writeInt(page),
     'has_more': hasMore,
     'notice': notice,
+    'root': root == null ? null : root!.toJson(),
   };
 }
 

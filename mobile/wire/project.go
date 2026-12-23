@@ -112,11 +112,37 @@ func FromBrowsePage(v source.BrowsePage) BrowsePage {
 	return BrowsePage{v.Title, v.Description, v.Cover, v.Notice, items(v.Entries, FromBrowseEntry), v.Page, v.HasMore}
 }
 func FromProfiles(v []source.BrowseEntry) ProfileList { return ProfileList{items(v, FromBrowseEntry)} }
+func FromCommentQuote(v source.CommentQuote) CommentQuote {
+	if v.Deleted {
+		v.Content = ""
+	}
+	return CommentQuote{v.ID, v.Author, FromBrowseRef(v.AuthorRef), v.Content, v.Deleted}
+}
 func FromComment(v source.Comment) Comment {
-	return Comment{v.ID, v.Author, FromBrowseRef(v.AuthorRef), v.Avatar, v.Content, decimal(v.Likes), timestamp(v.CreatedAt), v.ReplyCount}
+	out := Comment{
+		ID: v.ID, Author: v.Author, AuthorRef: FromBrowseRef(v.AuthorRef), Avatar: v.Avatar,
+		Content: v.Content, Likes: decimal(v.Likes), CreatedAt: timestamp(v.CreatedAt), ReplyCount: v.ReplyCount,
+		ParentID: v.ParentID, RootID: v.RootID, AuthorLevel: v.AuthorLevel,
+		AuthorBadges: append([]string{}, v.AuthorBadges...), Location: v.Location,
+		Hot: v.Hot, Pinned: v.Pinned, UpLiked: v.UpLiked,
+	}
+	if v.Quoted != nil {
+		quote := FromCommentQuote(*v.Quoted)
+		out.Quoted = &quote
+	}
+	out.Replies = items(v.Replies, func(reply source.Comment) Comment {
+		reply.Replies = nil // 只投影一层预览，完整回复由 content.comments 分页返回。
+		return FromComment(reply)
+	})
+	return out
 }
 func FromComments(v source.CommentPage) CommentPage {
-	return CommentPage{items(v.Comments, FromComment), v.Page, v.HasMore, v.Notice}
+	out := CommentPage{Comments: items(v.Comments, FromComment), Page: v.Page, HasMore: v.HasMore, Notice: v.Notice}
+	if v.Root != nil {
+		root := FromComment(*v.Root)
+		out.Root = &root
+	}
+	return out
 }
 func FromUser(v source.User) User { return User{v.ID, v.Name, v.Avatar, v.LoggedIn} }
 func FromSource(v source.Source) SourceInfo {

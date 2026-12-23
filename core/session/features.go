@@ -266,6 +266,19 @@ func (f *Features) Comments(ctx context.Context, ref source.Ref, page int) (sour
 		return r.Comments(ctx, ref, max(1, page))
 	})
 }
+
+// CommentReplies 分页读取指定根评论下的回复。
+func (f *Features) CommentReplies(ctx context.Context, ref source.Ref, rootID string, page int) (source.CommentPage, error) {
+	return feature(f, ctx, func(ctx context.Context) (source.CommentPage, error) {
+		src := f.s.svc.Sources().Get(ref.Source)
+		r, ok := src.(source.CommentReplyReader)
+		if !ok || !src.Caps().Has(source.CapComments) {
+			return source.CommentPage{}, ErrUnsupported
+		}
+		return r.CommentReplies(ctx, ref, rootID, max(1, page))
+	})
+}
+
 func (f *Features) Related(ctx context.Context, ref source.Ref) ([]source.Candidate, error) {
 	return feature(f, ctx, func(ctx context.Context) ([]source.Candidate, error) {
 		src := f.s.svc.Sources().Get(ref.Source)

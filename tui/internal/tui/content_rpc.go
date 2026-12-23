@@ -16,15 +16,18 @@ import (
 )
 
 type contentRPCParams struct {
-	SongID      string            `json:"song_id"`
-	TrackRef    *rpcTrackRef      `json:"track_ref"`
-	BrowseRef   *contentBrowseRef `json:"browse_ref"`
-	Source      source.ID         `json:"source"`
-	Text        string            `json:"text"`
-	Page        int               `json:"page"`
-	Size        int               `json:"size"`
-	Sort        string            `json:"sort"`
-	AuthorsOnly bool              `json:"authors_only"`
+	SongID         string            `json:"song_id"`
+	TrackRef       *rpcTrackRef      `json:"track_ref"`
+	BrowseRef      *contentBrowseRef `json:"browse_ref"`
+	Source         source.ID         `json:"source"`
+	Text           string            `json:"text"`
+	Page           int               `json:"page"`
+	Size           int               `json:"size"`
+	Sort           string            `json:"sort"`
+	AuthorsOnly    bool              `json:"authors_only"`
+	CommentID      string            `json:"comment_id"`
+	Compact        bool              `json:"compact"`
+	IncludeReplies *bool             `json:"include_replies"`
 }
 
 type contentBrowseRef struct {
@@ -62,36 +65,81 @@ func publicBrowseEntries(entries []source.BrowseEntry) []contentBrowseEntry {
 	return result
 }
 
+type contentRPCCommentQuote struct {
+	ID      string `json:"id,omitempty"`
+	Author  string `json:"author,omitempty"`
+	Content string `json:"content,omitempty"`
+	Deleted bool   `json:"deleted,omitempty"`
+}
+
 type contentRPCComment struct {
-	ID         string            `json:"id"`
-	Author     string            `json:"author"`
-	AuthorRef  *contentBrowseRef `json:"author_ref,omitempty"`
-	Content    string            `json:"content"`
-	Likes      string            `json:"likes"`
-	CreatedAt  string            `json:"created_at,omitempty"`
-	ReplyCount int               `json:"reply_count"`
+	ID           string                  `json:"id"`
+	Author       string                  `json:"author"`
+	AuthorRef    *contentBrowseRef       `json:"author_ref,omitempty"`
+	Content      string                  `json:"content"`
+	Likes        string                  `json:"likes"`
+	CreatedAt    string                  `json:"created_at,omitempty"`
+	ReplyCount   int                     `json:"reply_count"`
+	ParentID     string                  `json:"parent_id,omitempty"`
+	RootID       string                  `json:"root_id,omitempty"`
+	AuthorLevel  int                     `json:"author_level,omitempty"`
+	AuthorBadges []string                `json:"author_badges,omitempty"`
+	Location     string                  `json:"location,omitempty"`
+	Hot          bool                    `json:"hot,omitempty"`
+	Pinned       bool                    `json:"pinned,omitempty"`
+	UpLiked      bool                    `json:"up_liked,omitempty"`
+	Quoted       *contentRPCCommentQuote `json:"quoted,omitempty"`
+	Replies      []contentRPCComment     `json:"replies,omitempty"`
 }
 
 func publicContentTrackRef(ref source.Ref) rpcLibrarySong {
 	return rpcLibrarySong{Source: ref.Source, ExternalID: ref.ExternalID, Page: max(1, ref.Page), CID: rpcLibraryCID(ref.CID)}
 }
 
-func publicComments(ref source.Ref, page source.CommentPage) any {
+func publicComment(comment source.Comment, compact, includeReplies bool) contentRPCComment {
+	item := contentRPCComment{
+		ID: comment.ID, Author: comment.Author, Content: comment.Content,
+		Likes: strconv.FormatInt(comment.Likes, 10), ReplyCount: comment.ReplyCount,
+		ParentID: comment.ParentID, RootID: comment.RootID, AuthorLevel: comment.AuthorLevel,
+		AuthorBadges: comment.AuthorBadges, Location: comment.Location,
+		Hot: comment.Hot, Pinned: comment.Pinned, UpLiked: comment.UpLiked,
+	}
+	if !compact {
+		item.AuthorRef = publicBrowseRef(comment.AuthorRef)
+	}
+	if !comment.CreatedAt.IsZero() {
+		item.CreatedAt = comment.CreatedAt.UTC().Format(time.RFC3339Nano)
+	}
+	if q := comment.Quoted; q != nil {
+		item.Quoted = &contentRPCCommentQuote{ID: q.ID, Author: q.Author, Deleted: q.Deleted}
+		if !q.Deleted {
+			item.Quoted.Content = q.Content
+		}
+	}
+	if includeReplies {
+		for _, reply := range comment.Replies {
+			item.Replies = append(item.Replies, publicComment(reply, compact, false))
+		}
+	}
+	return item
+}
+
+func publicComments(ref source.Ref, page source.CommentPage, compact, includeReplies bool) any {
 	comments := make([]contentRPCComment, 0, len(page.Comments))
 	for _, comment := range page.Comments {
-		item := contentRPCComment{
-			ID: comment.ID, Author: comment.Author, AuthorRef: publicBrowseRef(comment.AuthorRef),
-			Content: comment.Content, Likes: strconv.FormatInt(comment.Likes, 10), ReplyCount: comment.ReplyCount,
-		}
-		if !comment.CreatedAt.IsZero() {
-			item.CreatedAt = comment.CreatedAt.UTC().Format(time.RFC3339Nano)
-		}
-		comments = append(comments, item)
+		comments = append(comments, publicComment(comment, compact, includeReplies))
 	}
-	return map[string]any{
-		"track_ref": publicContentTrackRef(ref), "comments": comments, "page": page.Page,
-		"has_more": page.HasMore, "notice": page.Notice,
+	result := map[string]any{
+		"track_ref": publicContentTrackRef(ref),
+		"comments":  comments,
+		"page":      page.Page,
+		"has_more":  page.HasMore,
+		"notice":    page.Notice,
 	}
+	if page.Root != nil {
+		result["root_comment"] = publicComment(*page.Root, compact, includeReplies)
+	}
+	return result
 }
 
 type contentRPCRecommendation struct {
@@ -298,17 +346,37 @@ func (m *Model) handleTrackContentRPC(req control.Invocation, params contentRPCP
 			req.Respond(nil, control.InvalidParams("评论使用平台默认排序和分页大小"))
 			return nil
 		}
-		reader, ok := src.(source.CommentReader)
-		if !ok || !src.Caps().Has(source.CapComments) {
+		if src == nil || !src.Caps().Has(source.CapComments) {
 			req.Respond(nil, contentRPCUnsupported("此曲目来源不支持评论"))
 			return nil
 		}
+		var read func(context.Context) (source.CommentPage, error)
+		if rootID := strings.TrimSpace(params.CommentID); rootID != "" {
+			reader, ok := src.(source.CommentReplyReader)
+			if !ok {
+				req.Respond(nil, contentRPCUnsupported("此曲目来源不支持楼中楼"))
+				return nil
+			}
+			read = func(ctx context.Context) (source.CommentPage, error) {
+				return reader.CommentReplies(ctx, ref, rootID, page)
+			}
+		} else {
+			reader, ok := src.(source.CommentReader)
+			if !ok {
+				req.Respond(nil, contentRPCUnsupported("此曲目来源不支持评论"))
+				return nil
+			}
+			read = func(ctx context.Context) (source.CommentPage, error) {
+				return reader.Comments(ctx, ref, page)
+			}
+		}
 		return runContentRPC(req, m.ctx, func(ctx context.Context) (any, error) {
-			result, err := reader.Comments(ctx, ref, page)
+			result, err := read(ctx)
 			if err != nil {
 				return nil, err
 			}
-			return publicComments(ref, result), nil
+			includeReplies := params.IncludeReplies == nil || *params.IncludeReplies
+			return publicComments(ref, result, params.Compact, includeReplies), nil
 		})
 	case "content.related":
 		if params.Size < 0 || params.Size > 100 || params.Page > 1 || (params.Sort != "" && params.Sort != "default") {

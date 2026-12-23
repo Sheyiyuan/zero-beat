@@ -50,16 +50,35 @@ type RelatedItem struct {
 	Play     int64
 }
 
+// CommentQuote 是楼中楼里被回复的评论摘要。
+type CommentQuote struct {
+	ID       string
+	Author   string
+	AuthorID string
+	Content  string
+	Deleted  bool
+}
+
 // Comment 是 B 站评论的统一字段。
 type Comment struct {
-	ID         string
-	Author     string
-	AuthorID   string
-	Avatar     string
-	Content    string
-	Likes      int64
-	CreatedAt  time.Time
-	ReplyCount int
+	ID           string
+	Author       string
+	AuthorID     string
+	Avatar       string
+	Content      string
+	Likes        int64
+	CreatedAt    time.Time
+	ReplyCount   int
+	ParentID     string
+	RootID       string
+	Quoted       *CommentQuote
+	Replies      []Comment
+	AuthorLevel  int
+	AuthorBadges []string
+	Location     string
+	Hot          bool
+	Pinned       bool
+	UpLiked      bool
 }
 
 // CommentPage 是 B 站评论分页结果。
@@ -68,6 +87,7 @@ type CommentPage struct {
 	Page     int
 	HasMore  bool
 	Notice   string
+	Root     *Comment
 }
 
 // AudioTrack 是一条 DASH 音频轨。

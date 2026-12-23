@@ -1,8 +1,8 @@
 # Zero 本机控制与事件协议
 
-运行中的 Zero TUI 持有唯一的播放会话。CLI、本机 WebSocket 和 MCP 工具通过这个会话读状态、发命令和读取事件。Unix socket 与 WebSocket 共用方法定义、权限判断、事件日志和游标。键盘、媒体键和自然播放引起的变化也写入这份日志。 [TUI 架构](../ARCHITECTURE.md)
+CLI、本机 WebSocket 和 MCP 工具通过本机播放会话读状态、发命令和读取事件。Unix socket 与 WebSocket 共用方法定义、权限判断、事件日志和游标。键盘、媒体键和自然播放引起的变化也写入这份日志。 [TUI 架构](../ARCHITECTURE.md)
 
-通过 `zero rpc <方法> [JSON 参数]` 调用 Unix socket 的结构化接口，通过 `zero events` 读取事件批次。`zero frame`、`zero +<按键>` 和 `zero +type` 继续走原有控制入口。结构化方法命名参考 GUI 本机 RPC，由 TUI 的播放会话执行。 [TUI CLI](../tui/docs/reference/cli.md#控制通道) [GUI RPC](../mobile/docs/02-rpc.md#已实现方法api-1)
+通过 `zero rpc <方法> [JSON 参数]` 调用 Unix socket 的结构化接口，通过 `zero events` 读取事件批次。除 `core.shutdown` 外，若服务未运行，CLI 会按需启动 `zero daemon`。`zero frame`、`zero +<按键>` 和 `zero +type` 继续走 TUI 控制入口。 [TUI CLI](../tui/docs/reference/cli.md#控制通道) [GUI RPC](../mobile/docs/02-rpc.md#已实现方法api-1)
 
 ## 请求类型
 
@@ -24,7 +24,7 @@ Query 可以重新读取。Command 超时或断线后，客户端先用状态、
 
 ## MCP 客户端
 
-`zero mcp` 使用官方 Go SDK 提供标准输入输出（stdio）服务，并经本机 Unix socket 调用正在运行的 TUI。先以同一用户和配置目录启动 TUI，再在支持 `mcpServers` 的客户端配置 Zero 的绝对路径。
+`zero mcp` 使用官方 Go SDK 提供标准输入输出（stdio）服务，经本机 Unix socket 调用 Zero Core Daemon，无需预先打开 TUI。在支持 `mcpServers` 的客户端配置 Zero 的绝对路径。
 
 ```json
 {
@@ -55,7 +55,7 @@ Query 可以重新读取。Command 超时或断线后，客户端先用状态、
 | `search.local` | 搜索本机已保存的曲目，可限定歌单。 |
 | `search.query` | 按关键词、页码和可选音源搜索在线曲目。结果提供可传给播放命令的曲目引用。 |
 | `source.open_link` | 解析支持的链接，返回曲目引用或匹配结果。 |
-| `content.comments` | 查询平台评论。参数为可选的 `song_id` 或 `track_ref`，以及从 1 开始的 `page`。使用平台默认排序和分页大小，返回 `comments`、`page` 和 `has_more`。 |
+| `content.comments` | 分页查询评论或楼中楼回复。可传 `song_id` 或 `track_ref`、`page`（默认 1）、`comment_id`、`compact` 和 `include_replies`。使用平台默认排序和分页大小，返回 `track_ref`、`comments`、`page`、`has_more` 和 `notice`。 |
 | `content.related` | 用可选的 `song_id` 或 `track_ref` 查询相关推荐，可用 `size` 限制为 1–100 条。从 `candidates[].track.track_ref` 取可播放的引用。 |
 | `browse.roots` | 用可选的 `source` 筛选浏览入口，返回带 `browse_ref` 的 `entries`。 |
 | `browse.page` | 传 `browse_ref`（`source`、`kind`、可选 `id`）和可选 `page`（默认 1）。页面结果含 `entries`、`page` 和 `has_more`。 |
@@ -66,6 +66,14 @@ Query 可以重新读取。Command 超时或断线后，客户端先用状态、
 公开的 `library.playlists`、`library.songs` 与限歌单的 `search.local` 使用本机已保存的视图。现有 Core 的相关方法可能补建默认或推荐歌单、刷新远端内容或重扫目录。宿主启动时完成歌单初始化，主动刷新和重扫分别通过 `library.refresh` 与 `library.folder.start` 执行。共用 Query 调用只读路径，会话凭据的保存由宿主单独处理。 [歌单初始化](../core/app/library.go) [曲目读取](../core/session/library.go) [限歌单搜索与会话保存](../core/session/features.go)
 
 `content.comments`、`content.related` 和 `browse.profiles` 省略曲目引用时使用当前曲目，显式指定时在 `song_id` 与 `track_ref` 中选一种。评论是只读的平台用户内容。网易云播客节目可以查询评论和所属电台，相关推荐按音源和曲目类型提供。 [内容查询实现](../tui/internal/tui/content_rpc.go)
+
+### 读取评论和回复
+
+将根评论的 `id` 字符串作为 `comment_id` 传回同一曲目，`comments` 即为该楼的回复，平台提供根评论时还会返回 `root_comment`。例如 `zero rpc content.comments '{"comment_id":"12345","page":2}'` 查询当前曲目该楼的第二页回复。
+
+评论的 `likes` 为十进制字符串。按平台提供的信息，评论还可包含 `parent_id`、`root_id`、`author_level`、`author_badges`、`location`、`hot`、`pinned`、`up_liked` 和引用摘要 `quoted`。引用可含 `id`、`author` 和 `content`，已删除时标记 `deleted: true` 并省略原文。
+
+默认保留可用的作者主页引用和一层 `replies` 预览。`compact: true` 省略 `author_ref`。`include_replies: false` 关闭预览，仍返回 `reply_count` 和所请求的回复页。两个选项也适用于 `root_comment`。 [后台内容查询实现](../core/daemon/rpc_content.go)
 
 ### 浏览网易云电台
 

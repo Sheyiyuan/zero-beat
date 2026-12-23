@@ -520,6 +520,46 @@
       {
         "name": "ReplyCount",
         "type": "int"
+      },
+      {
+        "name": "ParentID",
+        "type": "string"
+      },
+      {
+        "name": "RootID",
+        "type": "string"
+      },
+      {
+        "name": "Quoted",
+        "type": "*source.CommentQuote"
+      },
+      {
+        "name": "Replies",
+        "type": "[]source.Comment"
+      },
+      {
+        "name": "AuthorLevel",
+        "type": "int"
+      },
+      {
+        "name": "AuthorBadges",
+        "type": "[]string"
+      },
+      {
+        "name": "Location",
+        "type": "string"
+      },
+      {
+        "name": "Hot",
+        "type": "bool"
+      },
+      {
+        "name": "Pinned",
+        "type": "bool"
+      },
+      {
+        "name": "UpLiked",
+        "type": "bool"
       }
     ],
     "github.com/sheyiyuan/zero-beat/core/source.CommentPage": [
@@ -538,6 +578,32 @@
       {
         "name": "Notice",
         "type": "string"
+      },
+      {
+        "name": "Root",
+        "type": "*source.Comment"
+      }
+    ],
+    "github.com/sheyiyuan/zero-beat/core/source.CommentQuote": [
+      {
+        "name": "ID",
+        "type": "string"
+      },
+      {
+        "name": "Author",
+        "type": "string"
+      },
+      {
+        "name": "AuthorRef",
+        "type": "source.BrowseRef"
+      },
+      {
+        "name": "Content",
+        "type": "string"
+      },
+      {
+        "name": "Deleted",
+        "type": "bool"
       }
     ],
     "github.com/sheyiyuan/zero-beat/core/source.Playlist": [
@@ -1266,6 +1332,46 @@
       {
         "name": "reply_count",
         "type": "int"
+      },
+      {
+        "name": "parent_id",
+        "type": "string"
+      },
+      {
+        "name": "root_id",
+        "type": "string"
+      },
+      {
+        "name": "quoted",
+        "type": "*wire.CommentQuote"
+      },
+      {
+        "name": "replies",
+        "type": "[]wire.Comment"
+      },
+      {
+        "name": "author_level",
+        "type": "int"
+      },
+      {
+        "name": "author_badges",
+        "type": "[]string"
+      },
+      {
+        "name": "location",
+        "type": "string"
+      },
+      {
+        "name": "hot",
+        "type": "bool"
+      },
+      {
+        "name": "pinned",
+        "type": "bool"
+      },
+      {
+        "name": "up_liked",
+        "type": "bool"
       }
     ],
     "CommentPage": [
@@ -1284,6 +1390,32 @@
       {
         "name": "notice",
         "type": "string"
+      },
+      {
+        "name": "root",
+        "type": "*wire.Comment"
+      }
+    ],
+    "CommentQuote": [
+      {
+        "name": "id",
+        "type": "string"
+      },
+      {
+        "name": "author",
+        "type": "string"
+      },
+      {
+        "name": "author_ref",
+        "type": "*wire.BrowseRef"
+      },
+      {
+        "name": "content",
+        "type": "string"
+      },
+      {
+        "name": "deleted",
+        "type": "bool"
       }
     ],
     "Download": [

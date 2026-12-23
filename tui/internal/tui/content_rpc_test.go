@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -61,6 +62,80 @@ func TestContentRPCCommentsSnapshotAndProjection(t *testing.T) {
 	encoded, err := json.Marshal(result)
 	if err != nil || strings.Contains(string(encoded), "private") || m.content != nil {
 		t.Fatalf("projection changed UI or exposed avatar: %s, %v", encoded, err)
+	}
+}
+
+type replySource struct {
+	*contentSource
+	root source.Comment
+}
+
+func (s *replySource) CommentReplies(_ context.Context, ref source.Ref, id string, page int) (source.CommentPage, error) {
+	if ref.ExternalID != "BVfirst" || id != s.root.ID {
+		return source.CommentPage{}, errors.New("楼层引用错误")
+	}
+	return source.CommentPage{Page: page, Root: &s.root, Comments: s.root.Replies}, nil
+}
+
+func TestContentRPCCommentThreads(t *testing.T) {
+	m, src := contentFixture()
+	m.current = &store.Song{Source: string(source.Bilibili), RemoteID: "BVfirst"}
+	author := source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseUser, ID: "17"}
+	root := source.Comment{
+		ID: "7", Author: "甲", AuthorRef: author, ReplyCount: 8, CreatedAt: time.Unix(1700000000, 0),
+		AuthorLevel: 6, AuthorBadges: []string{"UP主"}, Location: "上海", Pinned: true, Hot: true, UpLiked: true,
+		Quoted: &source.CommentQuote{ID: "6", Deleted: true, Content: "private"},
+		Replies: []source.Comment{{
+			ID: "9", RootID: "7", ParentID: "8", AuthorRef: author, Avatar: "private",
+			Quoted:  &source.CommentQuote{ID: "8", Author: "乙", Content: "原文", AuthorRef: source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseUser, ID: "private"}},
+			Replies: []source.Comment{{Content: "nested"}},
+		}},
+	}
+	src.comments = func(context.Context, source.Ref, int) (source.CommentPage, error) {
+		return source.CommentPage{Comments: []source.Comment{root}, Page: 1}, nil
+	}
+	cmd, reply := beginContentRPCTest(t, m, nil, "content.comments", `{"comment_id":"7"}`)
+	if got := finishContentRPCTest(t, cmd, reply); cmd != nil || got.Error == nil || got.Error.Code != -32010 {
+		t.Fatalf("missing reply capability: %+v", got)
+	}
+	m.sources = source.NewRegistry(&replySource{contentSource: src, root: root})
+	call := func(params string) map[string]any {
+		t.Helper()
+		cmd, reply := beginContentRPCTest(t, m, nil, "content.comments", params)
+		got := finishContentRPCTest(t, cmd, reply)
+		if cmd == nil || got.Error != nil {
+			t.Fatalf("params=%s: %+v", params, got.Error)
+		}
+		raw, err := json.Marshal(got.Result)
+		if err != nil || strings.Contains(string(raw), "private") || strings.Contains(string(raw), "nested") {
+			t.Fatalf("projection: %s %v", raw, err)
+		}
+		return got.Result.(map[string]any)
+	}
+	page := call(`{"comment_id":" "}`)
+	item := page["comments"].([]contentRPCComment)[0]
+	if page["root_comment"] != nil || item.AuthorRef == nil || !item.Pinned || !item.Hot || !item.UpLiked || item.AuthorLevel != 6 ||
+		item.Location != "上海" || strings.Join(item.AuthorBadges, ",") != "UP主" || item.CreatedAt != "2023-11-14T22:13:20Z" || len(item.Replies) != 1 {
+		t.Fatalf("metadata: %+v", item)
+	}
+	if item.Quoted == nil || !item.Quoted.Deleted || item.Quoted.Content != "" {
+		t.Fatalf("deleted quote: %+v", item.Quoted)
+	}
+	preview := item.Replies[0]
+	if preview.ParentID != "8" || preview.RootID != "7" || preview.AuthorRef == nil || preview.Quoted == nil ||
+		*preview.Quoted != (contentRPCCommentQuote{ID: "8", Author: "乙", Content: "原文"}) {
+		t.Fatalf("preview: %+v", preview)
+	}
+	item = call(`{"compact":true,"include_replies":true}`)["comments"].([]contentRPCComment)[0]
+	if item.AuthorRef != nil || len(item.Replies) != 1 || item.Replies[0].AuthorRef != nil {
+		t.Fatalf("compact preview: %+v", item)
+	}
+	page = call(`{"comment_id":" 7 ","page":2,"compact":true,"include_replies":false}`)
+	item = page["root_comment"].(contentRPCComment)
+	thread := page["comments"].([]contentRPCComment)
+	if page["page"] != 2 || item.ID != "7" || item.ReplyCount != 8 || item.AuthorRef != nil || len(item.Replies) != 0 ||
+		len(thread) != 1 || thread[0].ID != "9" || thread[0].AuthorRef != nil || len(thread[0].Replies) != 0 {
+		t.Fatalf("compact thread: %+v", page)
 	}
 }
 

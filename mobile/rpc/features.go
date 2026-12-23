@@ -48,6 +48,7 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 		Key         string              `json:"key"`
 		Cookies     map[string]string   `json:"cookies"`
 		Page        int                 `json:"page"`
+		CommentID   string              `json:"comment_id"`
 		Ref         wire.TrackRef       `json:"ref"`
 		BrowseRef   wire.BrowseRef      `json:"browse_ref"`
 		AuthorsOnly bool                `json:"authors_only"`
@@ -200,7 +201,12 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 				return nil, errParams
 			}
 			if method == "content.comments" {
-				v, err := f.Comments(ctx, ref, p.Page)
+				var v source.CommentPage
+				if p.CommentID != "" {
+					v, err = f.CommentReplies(ctx, ref, p.CommentID, p.Page)
+				} else {
+					v, err = f.Comments(ctx, ref, p.Page)
+				}
 				return wire.FromComments(v), err
 			}
 			if method == "content.related" {

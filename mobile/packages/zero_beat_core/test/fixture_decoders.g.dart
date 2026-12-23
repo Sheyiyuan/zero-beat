@@ -49,6 +49,7 @@ Map<String, Object?> roundTripFixture(String type, Map<String, Object?> value) {
     'BrowseEntry' => BrowseEntry.fromJson(value).toJson(),
     'BrowsePage' => BrowsePage.fromJson(value).toJson(),
     'ProfileList' => ProfileList.fromJson(value).toJson(),
+    'CommentQuote' => CommentQuote.fromJson(value).toJson(),
     'Comment' => Comment.fromJson(value).toJson(),
     'CommentPage' => CommentPage.fromJson(value).toJson(),
     'SyncConfig' => SyncConfig.fromJson(value).toJson(),

@@ -32,7 +32,16 @@ func Fixtures() []Fixture {
 	ref := source.BrowseRef{Source: source.NetEase, Kind: source.BrowseRadio, ID: "9223372036854775807"}
 	entry := source.BrowseEntry{Title: "四只烤翅", Subtitle: "播客电台", Ref: ref}
 	playable := source.BrowseEntry{Title: track.Title, Subtitle: track.Artist, Track: &track}
-	comment := source.Comment{ID: "9223372036854775807", Author: "听众", AuthorRef: source.BrowseRef{Source: source.NetEase, Kind: source.BrowseUser, ID: "32953014"}, Content: "好听\n第二行", Likes: 9223372036854775807, CreatedAt: now, ReplyCount: 2}
+	comment := source.Comment{
+		ID: "9223372036854775807", Author: "听众", AuthorRef: source.BrowseRef{Source: source.NetEase, Kind: source.BrowseUser, ID: "32953014"},
+		Content: "好听\n第二行", Likes: 9223372036854775807, CreatedAt: now, ReplyCount: 2,
+		AuthorLevel: 6, AuthorBadges: []string{"网易音乐人"}, Location: "上海", Hot: true, Pinned: true, UpLiked: true,
+	}
+	quote := source.CommentQuote{ID: comment.ID, Author: comment.Author, AuthorRef: comment.AuthorRef, Content: comment.Content}
+	comment.Replies = []source.Comment{
+		{ID: "42", Author: "乐迷", Content: "同感", ParentID: comment.ID, RootID: comment.ID, Quoted: &quote},
+		{ID: "43", ParentID: "41", RootID: comment.ID, Content: "回复", Quoted: &source.CommentQuote{ID: "41", Deleted: true}},
+	}
 	stream := media.Stream{URL: "https://example.invalid/audio", Headers: map[string]string{"Referer": "https://www.bilibili.com/"}, Codec: "aac", DurationMS: 245123, ExpiresAt: now, Quality: "192k", ClipStartMS: 1234, ClipEndMS: 4321}
 	binding := store.LyricBinding{Kind: store.BindingKindLRCLIB, LRCLIBID: 9223372036854775807, Title: "歌词", Duration: 123, OffsetMS: -456, BoundAt: now.Unix()}
 	return []Fixture{
@@ -75,7 +84,10 @@ func Fixtures() []Fixture {
 		fixture("radio-ref", *FromBrowseRef(ref)), fixture("radio-entry", FromBrowseEntry(entry)), fixture("program-entry", FromBrowseEntry(playable)),
 		fixture("radio-page", FromBrowsePage(source.BrowsePage{Title: "四只烤翅", Description: "电台详情", Entries: []source.BrowseEntry{playable}, Page: 1, HasMore: true})),
 		fixture("profiles", FromProfiles([]source.BrowseEntry{{Title: "主播", Ref: source.BrowseRef{Source: source.NetEase, Kind: source.BrowseUser, ID: "32953014"}}})),
-		fixture("comment", FromComment(comment)), fixture("comments", FromComments(source.CommentPage{Comments: []source.Comment{comment}, Page: 1, Notice: "未登录预览"})), fixture("anonymous-comment", FromComment(source.Comment{ID: "0", Content: "未知作者"})),
+		fixture("comment-quote", FromCommentQuote(quote)), fixture("comment", FromComment(comment)),
+		fixture("comments", FromComments(source.CommentPage{Comments: []source.Comment{comment}, Page: 1, Notice: "未登录预览"})),
+		fixture("comment-replies", FromComments(source.CommentPage{Root: &comment, Comments: comment.Replies, Page: 1})),
+		fixture("anonymous-comment", FromComment(source.Comment{ID: "0", Content: "未知作者"})),
 		fixture("sync-config", FromSyncConfig(coresync.Config{Remote: "https://username:secret@example.invalid/owner/repo.git?access_token=secret#secret", Branch: "main", Auto: true})),
 		fixture("sync-status", FromSyncStatus(coresync.Status{RequestedBackend: coresync.BackendAuto, ActualBackend: coresync.BackendGoGit, Configured: true, Remote: "https://username:secret@example.invalid/owner/repo.git", Branch: "main", Auto: true, LastSyncAt: now, LastError: "Bearer secret", Warnings: []string{"token=secret"}, Conflicts: 2, ConflictTx: "tx-42"})),
 	}
@@ -85,5 +97,5 @@ func Fixtures() []Fixture {
 // invalidate generator -check, forcing a deliberate projection decision.
 var CoreTypes = []reflect.Type{
 	reflect.TypeFor[store.Clip](), reflect.TypeFor[app.Preferences](), reflect.TypeFor[store.Download](), reflect.TypeFor[store.DownloadEntry](), reflect.TypeFor[download.Progress](), reflect.TypeFor[app.DownloadResult](), reflect.TypeFor[store.LyricBinding](), reflect.TypeFor[store.SongAnnotation](), reflect.TypeFor[app.LyricsResult](), reflect.TypeFor[app.LyricCandidate](), reflect.TypeFor[app.LyricPreview](), reflect.TypeFor[app.SearchResult](), reflect.TypeFor[app.LibraryScan](),
-	reflect.TypeFor[source.Ref](), reflect.TypeFor[source.Track](), reflect.TypeFor[source.Candidate](), reflect.TypeFor[source.Comment](), reflect.TypeFor[source.CommentPage](), reflect.TypeFor[source.SearchPage](), reflect.TypeFor[source.Playlist](), reflect.TypeFor[source.User](), reflect.TypeFor[source.Stream](), reflect.TypeFor[source.BrowseRef](), reflect.TypeFor[source.BrowseEntry](), reflect.TypeFor[source.BrowsePage](), reflect.TypeFor[store.Song](), reflect.TypeFor[store.Playlist](), reflect.TypeFor[store.QueueState](), reflect.TypeFor[player.State](), reflect.TypeFor[media.Stream](), reflect.TypeFor[lyrics.Line](), reflect.TypeFor[coresync.Config](), reflect.TypeFor[coresync.Status](),
+	reflect.TypeFor[source.Ref](), reflect.TypeFor[source.Track](), reflect.TypeFor[source.Candidate](), reflect.TypeFor[source.CommentQuote](), reflect.TypeFor[source.Comment](), reflect.TypeFor[source.CommentPage](), reflect.TypeFor[source.SearchPage](), reflect.TypeFor[source.Playlist](), reflect.TypeFor[source.User](), reflect.TypeFor[source.Stream](), reflect.TypeFor[source.BrowseRef](), reflect.TypeFor[source.BrowseEntry](), reflect.TypeFor[source.BrowsePage](), reflect.TypeFor[store.Song](), reflect.TypeFor[store.Playlist](), reflect.TypeFor[store.QueueState](), reflect.TypeFor[player.State](), reflect.TypeFor[media.Stream](), reflect.TypeFor[lyrics.Line](), reflect.TypeFor[coresync.Config](), reflect.TypeFor[coresync.Status](),
 }

@@ -33,6 +33,39 @@ func TestCoreFixturesCoverAllDTOs(t *testing.T) {
 		}
 	}
 }
+func TestCommentThreadProjection(t *testing.T) {
+	author := source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseUser, ID: "17"}
+	root := source.Comment{
+		ID: "10", AuthorRef: author, Avatar: "avatar", Likes: math.MaxInt64,
+		AuthorLevel: 6, AuthorBadges: []string{"UP主"}, Location: "北京", Hot: true, Pinned: true, UpLiked: true,
+		Replies: []source.Comment{{
+			ID: "12", ParentID: "11", RootID: "10",
+			Quoted:  &source.CommentQuote{ID: "11", Author: "听众", AuthorRef: author, Content: "原文"},
+			Replies: []source.Comment{{Content: "nested"}},
+		}},
+	}
+	page := FromComments(source.CommentPage{Page: 2, Root: &root, Comments: []source.Comment{{
+		ID: "13", Quoted: &source.CommentQuote{ID: "9", Deleted: true, Content: "private"},
+	}}})
+	root.AuthorBadges[0] = "changed"
+	got := page.Root
+	if got == nil || got.ID != "10" || got.Avatar != "avatar" || got.Likes != "9223372036854775807" || got.AuthorLevel != 6 ||
+		strings.Join(got.AuthorBadges, ",") != "UP主" || got.Location != "北京" || !got.Hot || !got.Pinned || !got.UpLiked || len(got.Replies) != 1 {
+		t.Fatalf("root: %+v", got)
+	}
+	reply := got.Replies[0]
+	q := reply.Quoted
+	if reply.ParentID != "11" || reply.RootID != "10" || q == nil || q.ID != "11" || q.Author != "听众" || q.AuthorRef == nil || q.AuthorRef.ID != "17" || q.Content != "原文" || q.Deleted {
+		t.Fatalf("reply: %+v, quote: %+v", reply, q)
+	}
+	if q := page.Comments[0].Quoted; q == nil || !q.Deleted || q.Content != "" {
+		t.Fatalf("deleted quote: %+v", q)
+	}
+	if b, err := Marshal(page); err != nil || strings.Contains(string(b), "nested") || strings.Contains(string(b), "private") {
+		t.Fatalf("wire response: %s, %v", b, err)
+	}
+}
+
 func TestProgramAndLegacySongIdentity(t *testing.T) {
 	program := FromTrack(source.Track{Source: source.NetEase, ExternalID: "program:2066770638", Duration: 245})
 	if program.ID != "netease:program:2066770638:1" || program.ExternalID != "program:2066770638" || program.DurationMS != 245000 {

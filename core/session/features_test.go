@@ -2,13 +2,43 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"github.com/sheyiyuan/zero-beat/core/media"
-	"github.com/sheyiyuan/zero-beat/core/player"
-	"github.com/sheyiyuan/zero-beat/core/store"
 	"testing"
 	"time"
+
+	"github.com/sheyiyuan/zero-beat/core/media"
+	"github.com/sheyiyuan/zero-beat/core/player"
+	"github.com/sheyiyuan/zero-beat/core/source"
+	"github.com/sheyiyuan/zero-beat/core/store"
 )
+
+type floorSource struct {
+	*fakeSource
+	caps source.Capability
+}
+
+func (s *floorSource) Caps() source.Capability { return s.caps }
+
+func (s *floorSource) CommentReplies(_ context.Context, ref source.Ref, rootID string, page int) (source.CommentPage, error) {
+	return source.CommentPage{Root: &source.Comment{ID: rootID, Content: ref.ExternalID}, Page: page}, nil
+}
+
+func TestFeaturesCommentReplies(t *testing.T) {
+	src := &floorSource{fakeSource: newFakeSource(), caps: source.CapComments}
+	ref := source.Ref{Source: src.ID(), ExternalID: "123"}
+	f := openTestSession(t, newFakeEngine(), src).Features()
+	page, err := f.CommentReplies(t.Context(), ref, "42", 0)
+	if err != nil || page.Page != 1 || page.Root == nil || page.Root.ID != "42" || page.Root.Content != "123" {
+		t.Fatalf("floor: %+v %v", page, err)
+	}
+	for _, unsupported := range []source.Source{newFakeSource(), &floorSource{fakeSource: newFakeSource()}} {
+		f := openTestSession(t, newFakeEngine(), unsupported).Features()
+		if _, err := f.CommentReplies(t.Context(), ref, "42", 1); !errors.Is(err, ErrUnsupported) {
+			t.Fatalf("unsupported %T: %v", unsupported, err)
+		}
+	}
+}
 
 func TestBatchPlaylistIncludesBeyondVisiblePage(t *testing.T) {
 	s := openTestSession(t, newFakeEngine(), newFakeSource())

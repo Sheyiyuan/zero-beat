@@ -104,3 +104,109 @@ func TestContentAPIErrors(t *testing.T) {
 		t.Fatalf("canceled: %v", err)
 	}
 }
+
+func TestCommentsPinnedAndPreview(t *testing.T) {
+	body := `{"code":0,"data":{
+		"upper":{"mid":42,"top":{"rpid":10,"content":{"message":"置顶"},"rcount":9,
+			"member":{"mid":"42","uname":"作者","level_info":{"current_level":6},"official_verify":{"type":0,"desc":" 音乐创作者 "}},
+			"reply_control":{"location":" IP属地： 上海 "},"up_action":{"like":true},
+			"replies":[{"rpid":11,"root":10,"parent":10,"content":{"message":"预览 &amp; 回复"},
+				"member":{"mid":7,"uname":"甲","level_info":{"current_level":3},"official_verify":{"type":1}},
+				"reply_control":{"location":"IP属地:北京"},"up_action":{"like":true},
+				"replies":[{"rpid":999,"content":{"message":"不应展开"}}]},
+				{"rpid":12,"root":10,"parent":11,"member":{"mid":"42"},"content":{"message":"谢谢"}}]}},
+		"page":{"size":2,"count":3},
+		"replies":[{"rpid":10},{"rpid":20,"member":{"official_verify":{"type":-1,"desc":"未认证"}}}]
+	}}`
+	c := contentClient(body, nil)
+	p, err := c.Comments(context.Background(), 123, 0)
+	if err != nil || p.Page != 1 || !p.HasMore || len(p.Comments) != 2 {
+		t.Fatalf("pinned page: %+v %v", p, err)
+	}
+	top, regular := p.Comments[0], p.Comments[1]
+	if top.ID != "10" || !top.Pinned || top.AuthorID != "42" || top.AuthorLevel != 6 || strings.Join(top.AuthorBadges, ",") != "UP主,音乐创作者" || !top.UpLiked || top.Location != "上海" || top.ReplyCount != 9 || len(top.Replies) != 2 {
+		t.Fatalf("pinned: %+v", top)
+	}
+	if regular.ID != "20" || regular.Pinned || len(regular.AuthorBadges) != 0 {
+		t.Fatalf("regular: %+v", regular)
+	}
+	preview := top.Replies[0]
+	if preview.ID != "11" || preview.ParentID != "10" || preview.RootID != "10" || preview.AuthorLevel != 3 || strings.Join(preview.AuthorBadges, ",") != "认证用户" || preview.Location != "北京" || !preview.UpLiked || len(preview.Replies) != 0 {
+		t.Fatalf("preview: %+v", preview)
+	}
+	reply := top.Replies[1]
+	if reply.Quoted == nil || reply.Quoted.ID != "11" || reply.Quoted.Author != "甲" || reply.Quoted.AuthorID != "7" || reply.Quoted.Content != "预览 & 回复" || strings.Join(reply.AuthorBadges, ",") != "UP主" {
+		t.Fatalf("reply: %+v", reply)
+	}
+	p, err = c.Comments(context.Background(), 123, 2)
+	if err != nil || len(p.Comments) != 2 || p.Comments[0].Pinned || p.HasMore {
+		t.Fatalf("second page: %+v %v", p, err)
+	}
+}
+
+func TestCommentReplies(t *testing.T) {
+	body := `{"code":0,"data":{"page":{"num":2,"size":20,"count":41},
+		"upper":{"mid":"42","top":{"rpid":80}},
+		"root":{"rpid":90,"member":{"mid":"42"},"content":{"message":"楼主"},"rcount":41},
+		"replies":[
+			{"rpid":93,"parent":92,"root":90,"content":{"message":"子回复"}},
+			{"rpid":92,"parent":90,"member":{"mid":"6","uname":"甲"},"content":{"message":" 原文 &amp; 原文 "}},
+			{"rpid":94,"parent":91,"root":90,"content":{"message":"跨页回复"}}
+		]}}`
+	c := contentClient(body, func(r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/x/v2/reply/reply" || q.Get("oid") != "123" || q.Get("root") != "90" || q.Get("pn") != "2" || q.Get("ps") != "20" || q.Get("type") != "1" || q.Has("sort") {
+			t.Fatalf("wrong floor request: %s", r.URL)
+		}
+	})
+	c.SetCookies(map[string]string{"SESSDATA": "test"})
+	p, err := c.CommentReplies(context.Background(), 123, "90", 2)
+	if err != nil || p.Page != 2 || !p.HasMore || p.Notice != "" || p.Root == nil || p.Root.ID != "90" || p.Root.ReplyCount != 41 || strings.Join(p.Root.AuthorBadges, ",") != "UP主" || len(p.Comments) != 3 {
+		t.Fatalf("floor: %+v %v", p, err)
+	}
+	reply := p.Comments[0]
+	if reply.ParentID != "92" || reply.RootID != "90" || reply.Quoted == nil || reply.Quoted.AuthorID != "6" || reply.Quoted.Content != "原文 & 原文" {
+		t.Fatalf("quote: %+v", reply)
+	}
+	if p.Comments[1].RootID != "90" || p.Comments[1].ParentID != "90" || p.Comments[2].ParentID != "91" || p.Comments[2].Quoted != nil {
+		t.Fatalf("parents: %+v", p.Comments)
+	}
+	preview, err := contentClient(body, func(r *http.Request) {
+		if r.URL.Query().Get("pn") != "1" {
+			t.Fatal("expected first page")
+		}
+	}).CommentReplies(context.Background(), 123, "90", 0)
+	if err != nil || preview.Page != 2 || preview.HasMore || preview.Notice == "" {
+		t.Fatalf("anonymous preview: %+v %v", preview, err)
+	}
+}
+
+func TestCommentRepliesMissingMetadata(t *testing.T) {
+	body := `{"code":0,"data":{
+		"root":{"content":{"message":"楼主"},"member":{"mid":" 0 "},"replies":[{"rpid":11}]},
+		"replies":[{"rpid":11,"member":{"mid":"bad"},"replies":[{"rpid":12}]}]}}`
+	p, err := contentClient(body, nil).CommentReplies(t.Context(), 123, "10", 1)
+	if err != nil || p.Root == nil || p.Root.ID != "10" || len(p.Comments) != 1 {
+		t.Fatalf("floor: %+v %v", p, err)
+	}
+	for _, item := range []Comment{*p.Root, p.Comments[0]} {
+		if item.AuthorID != "" || !item.CreatedAt.IsZero() || len(item.Replies) != 1 || item.Replies[0].RootID != "10" {
+			t.Fatalf("missing metadata: %+v", item)
+		}
+	}
+}
+
+func TestCommentRepliesErrors(t *testing.T) {
+	c := contentClient("", func(*http.Request) { t.Fatal("invalid input sent to API") })
+	for _, id := range []string{"", "invalid", "-1", "0", "1.5", "9223372036854775808"} {
+		if _, err := c.CommentReplies(context.Background(), 1, id, 1); err == nil {
+			t.Fatalf("accepted root %q", id)
+		}
+	}
+	if _, err := c.CommentReplies(context.Background(), 0, "1", 1); err == nil {
+		t.Fatal("accepted invalid aid")
+	}
+	if _, err := contentClient(`{"code":12002}`, nil).CommentReplies(context.Background(), 1, "1", 1); err == nil {
+		t.Fatal("missing API error")
+	}
+}

@@ -82,7 +82,7 @@ func newMCPServer(call mcpRPC) *mcp.Server {
 	addMCPTool[mcpEventInput](server, call, "events.read", "按游标补读播放、队列和歌单事件。", true)
 
 	// 内容、电台与浏览（只读）
-	addMCPTool[mcpCommentsInput](server, call, "content.comments", "分页查看当前曲目或指定曲目（含电台节目）的平台评论。", true)
+	addMCPTool[mcpCommentsInput](server, call, "content.comments", "分页查看当前曲目或指定曲目（含电台节目）的评论，传入根评论 ID 可查看楼中楼回复。", true)
 	addMCPTool[mcpRelatedInput](server, call, "content.related", "查看当前或指定曲目的相关推荐，结果含可播放的曲目引用。", true)
 	addMCPTool[mcpBrowseRootsInput](server, call, "browse.roots", "列出音源的浏览入口，例如网易云热门电台。", true)
 	addMCPTool[mcpBrowsePageInput](server, call, "browse.page", "分页查看电台、节目列表或主页。条目可打开下一页目标或交给播放工具。", true)
@@ -260,7 +260,10 @@ type mcpQueueInsertInput struct {
 
 type mcpCommentsInput struct {
 	mcpSongInput
-	Page int `json:"page,omitempty" jsonschema:"页码，从 1 开始"`
+	Page           int    `json:"page,omitempty" jsonschema:"评论或回复页码，从 1 开始"`
+	CommentID      string `json:"comment_id,omitempty" jsonschema:"根评论的 id 字符串，传入后分页读取该评论下的回复"`
+	Compact        bool   `json:"compact,omitempty" jsonschema:"设为 true 时省略评论作者的主页引用 author_ref，默认保留"`
+	IncludeReplies *bool  `json:"include_replies,omitempty" jsonschema:"是否包含一层回复预览，默认开启，关闭后仍返回回复数"`
 }
 
 type mcpRelatedInput struct {

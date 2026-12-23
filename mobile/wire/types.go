@@ -203,15 +203,33 @@ type ProfileList struct {
 	Entries []BrowseEntry `json:"entries"`
 }
 
+type CommentQuote struct {
+	ID        string     `json:"id"`
+	Author    string     `json:"author"`
+	AuthorRef *BrowseRef `json:"author_ref"`
+	Content   string     `json:"content"`
+	Deleted   bool       `json:"deleted"`
+}
+
 type Comment struct {
-	ID         string     `json:"id"`
-	Author     string     `json:"author"`
-	AuthorRef  *BrowseRef `json:"author_ref"`
-	Avatar     string     `json:"avatar"`
-	Content    string     `json:"content"`
-	Likes      Decimal    `json:"likes"`
-	CreatedAt  *Timestamp `json:"created_at"`
-	ReplyCount int        `json:"reply_count"`
+	ID           string        `json:"id"`
+	Author       string        `json:"author"`
+	AuthorRef    *BrowseRef    `json:"author_ref"`
+	Avatar       string        `json:"avatar"`
+	Content      string        `json:"content"`
+	Likes        Decimal       `json:"likes"`
+	CreatedAt    *Timestamp    `json:"created_at"`
+	ReplyCount   int           `json:"reply_count"`
+	ParentID     string        `json:"parent_id"`
+	RootID       string        `json:"root_id"`
+	Quoted       *CommentQuote `json:"quoted"`
+	Replies      []Comment     `json:"replies"`
+	AuthorLevel  int           `json:"author_level"`
+	AuthorBadges []string      `json:"author_badges"`
+	Location     string        `json:"location"`
+	Hot          bool          `json:"hot"`
+	Pinned       bool          `json:"pinned"`
+	UpLiked      bool          `json:"up_liked"`
 }
 
 type CommentPage struct {
@@ -219,6 +237,7 @@ type CommentPage struct {
 	Page     int       `json:"page"`
 	HasMore  bool      `json:"has_more"`
 	Notice   string    `json:"notice"`
+	Root     *Comment  `json:"root"`
 }
 
 // SyncConfig only exposes connection choices. Remote userinfo, URL query and

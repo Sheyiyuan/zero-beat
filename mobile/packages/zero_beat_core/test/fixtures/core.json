@@ -854,6 +854,21 @@
       }
     },
     {
+      "name": "comment-quote",
+      "type": "CommentQuote",
+      "value": {
+        "id": "9223372036854775807",
+        "author": "听众",
+        "author_ref": {
+          "source": "netease",
+          "kind": "user",
+          "id": "32953014"
+        },
+        "content": "好听\n第二行",
+        "deleted": false
+      }
+    },
+    {
       "name": "comment",
       "type": "Comment",
       "value": {
@@ -868,7 +883,76 @@
         "content": "好听\n第二行",
         "likes": "9223372036854775807",
         "created_at": "2026-11-17T00:09:10.123Z",
-        "reply_count": 2
+        "reply_count": 2,
+        "parent_id": "",
+        "root_id": "",
+        "quoted": null,
+        "replies": [
+          {
+            "id": "42",
+            "author": "乐迷",
+            "author_ref": null,
+            "avatar": "",
+            "content": "同感",
+            "likes": "0",
+            "created_at": null,
+            "reply_count": 0,
+            "parent_id": "9223372036854775807",
+            "root_id": "9223372036854775807",
+            "quoted": {
+              "id": "9223372036854775807",
+              "author": "听众",
+              "author_ref": {
+                "source": "netease",
+                "kind": "user",
+                "id": "32953014"
+              },
+              "content": "好听\n第二行",
+              "deleted": false
+            },
+            "replies": [],
+            "author_level": 0,
+            "author_badges": [],
+            "location": "",
+            "hot": false,
+            "pinned": false,
+            "up_liked": false
+          },
+          {
+            "id": "43",
+            "author": "",
+            "author_ref": null,
+            "avatar": "",
+            "content": "回复",
+            "likes": "0",
+            "created_at": null,
+            "reply_count": 0,
+            "parent_id": "41",
+            "root_id": "9223372036854775807",
+            "quoted": {
+              "id": "41",
+              "author": "",
+              "author_ref": null,
+              "content": "",
+              "deleted": true
+            },
+            "replies": [],
+            "author_level": 0,
+            "author_badges": [],
+            "location": "",
+            "hot": false,
+            "pinned": false,
+            "up_liked": false
+          }
+        ],
+        "author_level": 6,
+        "author_badges": [
+          "网易音乐人"
+        ],
+        "location": "上海",
+        "hot": true,
+        "pinned": true,
+        "up_liked": true
       }
     },
     {
@@ -888,12 +972,232 @@
             "content": "好听\n第二行",
             "likes": "9223372036854775807",
             "created_at": "2026-11-17T00:09:10.123Z",
-            "reply_count": 2
+            "reply_count": 2,
+            "parent_id": "",
+            "root_id": "",
+            "quoted": null,
+            "replies": [
+              {
+                "id": "42",
+                "author": "乐迷",
+                "author_ref": null,
+                "avatar": "",
+                "content": "同感",
+                "likes": "0",
+                "created_at": null,
+                "reply_count": 0,
+                "parent_id": "9223372036854775807",
+                "root_id": "9223372036854775807",
+                "quoted": {
+                  "id": "9223372036854775807",
+                  "author": "听众",
+                  "author_ref": {
+                    "source": "netease",
+                    "kind": "user",
+                    "id": "32953014"
+                  },
+                  "content": "好听\n第二行",
+                  "deleted": false
+                },
+                "replies": [],
+                "author_level": 0,
+                "author_badges": [],
+                "location": "",
+                "hot": false,
+                "pinned": false,
+                "up_liked": false
+              },
+              {
+                "id": "43",
+                "author": "",
+                "author_ref": null,
+                "avatar": "",
+                "content": "回复",
+                "likes": "0",
+                "created_at": null,
+                "reply_count": 0,
+                "parent_id": "41",
+                "root_id": "9223372036854775807",
+                "quoted": {
+                  "id": "41",
+                  "author": "",
+                  "author_ref": null,
+                  "content": "",
+                  "deleted": true
+                },
+                "replies": [],
+                "author_level": 0,
+                "author_badges": [],
+                "location": "",
+                "hot": false,
+                "pinned": false,
+                "up_liked": false
+              }
+            ],
+            "author_level": 6,
+            "author_badges": [
+              "网易音乐人"
+            ],
+            "location": "上海",
+            "hot": true,
+            "pinned": true,
+            "up_liked": true
           }
         ],
         "page": 1,
         "has_more": false,
-        "notice": "未登录预览"
+        "notice": "未登录预览",
+        "root": null
+      }
+    },
+    {
+      "name": "comment-replies",
+      "type": "CommentPage",
+      "value": {
+        "comments": [
+          {
+            "id": "42",
+            "author": "乐迷",
+            "author_ref": null,
+            "avatar": "",
+            "content": "同感",
+            "likes": "0",
+            "created_at": null,
+            "reply_count": 0,
+            "parent_id": "9223372036854775807",
+            "root_id": "9223372036854775807",
+            "quoted": {
+              "id": "9223372036854775807",
+              "author": "听众",
+              "author_ref": {
+                "source": "netease",
+                "kind": "user",
+                "id": "32953014"
+              },
+              "content": "好听\n第二行",
+              "deleted": false
+            },
+            "replies": [],
+            "author_level": 0,
+            "author_badges": [],
+            "location": "",
+            "hot": false,
+            "pinned": false,
+            "up_liked": false
+          },
+          {
+            "id": "43",
+            "author": "",
+            "author_ref": null,
+            "avatar": "",
+            "content": "回复",
+            "likes": "0",
+            "created_at": null,
+            "reply_count": 0,
+            "parent_id": "41",
+            "root_id": "9223372036854775807",
+            "quoted": {
+              "id": "41",
+              "author": "",
+              "author_ref": null,
+              "content": "",
+              "deleted": true
+            },
+            "replies": [],
+            "author_level": 0,
+            "author_badges": [],
+            "location": "",
+            "hot": false,
+            "pinned": false,
+            "up_liked": false
+          }
+        ],
+        "page": 1,
+        "has_more": false,
+        "notice": "",
+        "root": {
+          "id": "9223372036854775807",
+          "author": "听众",
+          "author_ref": {
+            "source": "netease",
+            "kind": "user",
+            "id": "32953014"
+          },
+          "avatar": "",
+          "content": "好听\n第二行",
+          "likes": "9223372036854775807",
+          "created_at": "2026-11-17T00:09:10.123Z",
+          "reply_count": 2,
+          "parent_id": "",
+          "root_id": "",
+          "quoted": null,
+          "replies": [
+            {
+              "id": "42",
+              "author": "乐迷",
+              "author_ref": null,
+              "avatar": "",
+              "content": "同感",
+              "likes": "0",
+              "created_at": null,
+              "reply_count": 0,
+              "parent_id": "9223372036854775807",
+              "root_id": "9223372036854775807",
+              "quoted": {
+                "id": "9223372036854775807",
+                "author": "听众",
+                "author_ref": {
+                  "source": "netease",
+                  "kind": "user",
+                  "id": "32953014"
+                },
+                "content": "好听\n第二行",
+                "deleted": false
+              },
+              "replies": [],
+              "author_level": 0,
+              "author_badges": [],
+              "location": "",
+              "hot": false,
+              "pinned": false,
+              "up_liked": false
+            },
+            {
+              "id": "43",
+              "author": "",
+              "author_ref": null,
+              "avatar": "",
+              "content": "回复",
+              "likes": "0",
+              "created_at": null,
+              "reply_count": 0,
+              "parent_id": "41",
+              "root_id": "9223372036854775807",
+              "quoted": {
+                "id": "41",
+                "author": "",
+                "author_ref": null,
+                "content": "",
+                "deleted": true
+              },
+              "replies": [],
+              "author_level": 0,
+              "author_badges": [],
+              "location": "",
+              "hot": false,
+              "pinned": false,
+              "up_liked": false
+            }
+          ],
+          "author_level": 6,
+          "author_badges": [
+            "网易音乐人"
+          ],
+          "location": "上海",
+          "hot": true,
+          "pinned": true,
+          "up_liked": true
+        }
       }
     },
     {
@@ -907,7 +1211,17 @@
         "content": "未知作者",
         "likes": "0",
         "created_at": null,
-        "reply_count": 0
+        "reply_count": 0,
+        "parent_id": "",
+        "root_id": "",
+        "quoted": null,
+        "replies": [],
+        "author_level": 0,
+        "author_badges": [],
+        "location": "",
+        "hot": false,
+        "pinned": false,
+        "up_liked": false
       }
     },
     {

@@ -224,6 +224,61 @@ func TestContentCancelEmptyAndError(t *testing.T) {
 	}
 }
 
+func TestCommentMetadataAndReplyPreview(t *testing.T) {
+	m, s := browseFixture()
+	m.Update(m.openComments(m.songs[0])())
+	author := source.BrowseRef{Source: s.ID(), Kind: source.BrowseUser, ID: "42"}
+	reader := source.BrowseRef{Source: s.ID(), Kind: source.BrowseUser, ID: "43"}
+	m.content.comments = []source.Comment{
+		{
+			Author: "作者", AuthorRef: author, Content: "正文", Likes: 12, ReplyCount: 3,
+			Pinned: true, Hot: true, UpLiked: true, AuthorLevel: 6,
+			AuthorBadges: []string{"UP主", " ", "\x1b]0;bad title\a认证用户"}, Location: " 上海\n",
+			Quoted: &source.CommentQuote{Author: "甲", Content: "原文\n第二行"},
+			Replies: []source.Comment{
+				{Author: "乙", AuthorRef: reader, Content: "赞同\n\x1b]0;bad title\a" + strings.Repeat("好", 90)},
+				{Author: "丙", Content: "喜欢"}, {Content: "第三条预览"},
+			},
+		},
+		{Author: "丁", Quoted: &source.CommentQuote{Deleted: true, Content: "private"}, Content: "末尾\n一\n二\n三\n四"},
+	}
+	m.width, m.height = 100, 24
+	frame := m.View().Content
+	assertFrame(t, frame, m.width, m.height)
+	plain := ansi.Strip(frame)
+	for _, want := range []string{"置顶", "热评", "作者", "LV6", "UP主", "认证用户", "12 赞", "UP主赞过", "上海", "3 回复", "甲：原文 第二行", "正文", "乙：赞同", "丙：喜欢", "原评论已删除"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("missing %q in frame:\n%s", want, plain)
+		}
+	}
+	if strings.Contains(frame, "bad title") || strings.Contains(plain, "private") || strings.Contains(plain, "第三条预览") {
+		t.Fatalf("unsafe or excessive preview:\n%s", plain)
+	}
+	m.width, m.height = 40, 12
+	lines, refs := m.commentLinesAndAuthors()
+	if len(lines) != len(refs) {
+		t.Fatalf("%d lines, %d author refs", len(lines), len(refs))
+	}
+	for i, line := range lines {
+		if strings.Contains(ansi.Strip(line), "乙：赞同") {
+			if refs[i] != reader || !strings.HasSuffix(ansi.Strip(line), "…") {
+				t.Fatalf("reply line %q, ref %+v", line, refs[i])
+			}
+			m.scrollContent(i)
+			assertFrame(t, m.View().Content, m.width, m.height)
+			m.Update(contentText(m, "O")())
+			if m.content != nil || m.browse == nil || m.browse.ref != reader {
+				t.Fatal("author shortcut did not open the visible reply author's profile")
+			}
+			return
+		}
+		if refs[i] != author {
+			t.Fatalf("lost comment author on %q", line)
+		}
+	}
+	t.Fatal("missing narrow reply preview")
+}
+
 func TestContentRenderScrollAndMouse(t *testing.T) {
 	m, _ := contentFixture()
 	m.openComments(m.songs[0])

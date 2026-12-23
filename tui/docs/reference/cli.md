@@ -105,7 +105,7 @@ zero events --follow --after "$cursor" --json
 
 ## 结构化控制
 
-`zero rpc` 通过现有 Unix socket 向运行中的 TUI 发送 JSON-RPC 请求，并输出 JSON-RPC 响应。`events.subscribe` 会在响应之后继续逐行输出事件通知。
+`zero rpc` 通过本机 Unix socket 发送 JSON-RPC 请求，并输出 JSON-RPC 响应。除 `core.shutdown` 外，若服务未运行，会按需启动 `zero daemon`。`events.subscribe` 会在响应之后继续逐行输出事件通知。
 
 ```bash
 zero rpc core.hello
@@ -122,9 +122,9 @@ WebSocket 默认关闭。运行 `zero tui --ws` 后，TUI 在本机回环地址�
 
 ## MCP 接入
 
-`zero mcp` 由 MCP 客户端以子进程方式启动，通过本机 Unix socket 连接正在运行的 Zero TUI。将客户端的 `command` 配置为 `zero` 的绝对路径，`args` 配置为 `["mcp"]`。Linux 和 macOS 上可使用这一入口。 [MCP stdio 规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#stdio)
+`zero mcp` 由 MCP 客户端以子进程方式启动，通过本机 Unix socket 连接 Zero Core Daemon，无需预先打开 TUI。将客户端的 `command` 配置为 `zero` 的绝对路径，`args` 配置为 `["mcp"]`。Linux 和 macOS 上可使用这一入口。 [MCP stdio 规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#stdio)
 
-- 用 `zero_content_comments` 分页读评论，用 `zero_content_related` 获取相关推荐。省略曲目引用时使用当前播放曲目。
+- 用 `zero_content_comments` 分页读评论，传根评论的 `id` 字符串作为 `comment_id` 可分页读楼中楼回复。`include_replies: false` 关闭回复预览，`compact: true` 省略作者主页引用。用 `zero_content_related` 获取相关推荐。省略曲目引用时使用当前播放曲目。
 - 用 `zero_browse_roots` 查找网易云电台入口，将返回的 `browse_ref` 交给 `zero_browse_page` 浏览电台和节目。节目或推荐的 `track_ref` 可交给 `zero_player_play`、`zero_player_enqueue` 或 `zero_player_insert_next`。
 - 用 `zero_player_state` 读取当前状态和游标，用 `zero_events_read` 按游标补读播放事件。
 

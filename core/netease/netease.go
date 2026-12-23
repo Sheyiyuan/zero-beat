@@ -86,12 +86,14 @@ var _ source.DailyRecommender = (*Client)(nil)
 var _ source.PlaylistWriter = (*Client)(nil)
 var _ source.SessionRefresher = (*Client)(nil)
 var _ source.CommentReader = (*Client)(nil)
+var _ source.CommentReplyReader = (*Client)(nil)
 var _ source.RelatedRecommender = (*Client)(nil)
 
 type Client struct {
 	// opMu 串行化协议层调用：go-musicfox/netease-music 使用全局 cookie jar，
 	// 并发请求与 SetSession/Logout 同时发生会读写同一份全局状态。
-	opMu sync.Mutex
+	opMu        sync.Mutex
+	floorCursor commentFloorCursor // 由 opMu 保护，只保存最近一次翻页位置
 
 	mu      sync.RWMutex
 	jar     http.CookieJar
@@ -245,6 +247,7 @@ func (c *Client) syncCookiesLocked() {
 func (c *Client) SetSession(cookies map[string]string) {
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
+	c.floorCursor = commentFloorCursor{}
 	session := map[string]string{}
 	if len(cookies) > 0 {
 		session = withSessionIdentity(cookies)

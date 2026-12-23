@@ -297,22 +297,69 @@ func plainContent(s string) string {
 }
 func contentOneLine(s string) string { return strings.Join(strings.Fields(plainContent(s)), " ") }
 
+func commentMeta(comment source.Comment) string {
+	var parts []string
+	if comment.Pinned {
+		parts = append(parts, "置顶")
+	}
+	if comment.Hot {
+		parts = append(parts, "热评")
+	}
+	if author := contentOneLine(comment.Author); author != "" {
+		parts = append(parts, author)
+	}
+	if comment.AuthorLevel > 0 {
+		parts = append(parts, fmt.Sprintf("LV%d", comment.AuthorLevel))
+	}
+	for _, badge := range comment.AuthorBadges {
+		if text := contentOneLine(badge); text != "" {
+			parts = append(parts, truncate(text, 24))
+		}
+	}
+	parts = append(parts, fmt.Sprintf("%d 赞", comment.Likes))
+	if comment.UpLiked {
+		parts = append(parts, "UP主赞过")
+	}
+	if !comment.CreatedAt.IsZero() {
+		parts = append(parts, comment.CreatedAt.Local().Format("2006-01-02"))
+	}
+	if location := contentOneLine(comment.Location); location != "" {
+		parts = append(parts, location)
+	}
+	if comment.ReplyCount > 0 {
+		parts = append(parts, fmt.Sprintf("%d 回复", comment.ReplyCount))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func commentPreview(author, content string) string {
+	text := contentOneLine(content)
+	if name := contentOneLine(author); name != "" {
+		return name + "：" + text
+	}
+	return text
+}
+
 func (m *Model) commentLines() []string { lines, _ := m.commentLinesAndAuthors(); return lines }
 func (m *Model) commentLinesAndAuthors() ([]string, []source.BrowseRef) {
 	c := m.content
 	var out []string
 	var authors []source.BrowseRef
 	width := max(1, m.contentWidth()-3)
+	add := func(line string, ref source.BrowseRef) {
+		out = append(out, line)
+		authors = append(authors, ref)
+	}
 	for _, comment := range c.comments {
-		meta := fmt.Sprintf("%s · %d 赞", contentOneLine(comment.Author), comment.Likes)
-		if !comment.CreatedAt.IsZero() {
-			meta += " · " + comment.CreatedAt.Local().Format("2006-01-02")
+		for _, line := range wrapText(commentMeta(comment), width) {
+			add(st.accent.Render(line), comment.AuthorRef)
 		}
-		if comment.ReplyCount > 0 {
-			meta += fmt.Sprintf(" · %d 回复", comment.ReplyCount)
-		}
-		for _, line := range wrapText(meta, width) {
-			out = append(out, st.accent.Render(line))
+		if q := comment.Quoted; q != nil {
+			text := q.Content
+			if q.Deleted {
+				text = "原评论已删除"
+			}
+			add(st.dim.Render(truncate("│ "+commentPreview(q.Author, text), width)), comment.AuthorRef)
 		}
 		for _, paragraph := range strings.Split(plainContent(comment.Content), "\n") {
 			lines := wrapText(paragraph, width)
@@ -320,13 +367,14 @@ func (m *Model) commentLinesAndAuthors() ([]string, []source.BrowseRef) {
 				lines = []string{""}
 			}
 			for _, line := range lines {
-				out = append(out, st.text.Render(line))
+				add(st.text.Render(line), comment.AuthorRef)
 			}
 		}
-		out = append(out, "")
-		for len(authors) < len(out) {
-			authors = append(authors, comment.AuthorRef)
+		for _, reply := range comment.Replies[:min(2, len(comment.Replies))] {
+			line := "  ↳ " + commentPreview(reply.Author, reply.Content)
+			add(st.muted.Render(truncate(line, width)), reply.AuthorRef)
 		}
+		add("", comment.AuthorRef)
 	}
 	return out, authors
 }

@@ -18,6 +18,7 @@ var (
 	_ source.PlaylistWriter       = (*Source)(nil)
 	_ source.CoverHeadersProvider = (*Source)(nil)
 	_ source.CommentReader        = (*Source)(nil)
+	_ source.CommentReplyReader   = (*Source)(nil)
 	_ source.RelatedRecommender   = (*Source)(nil)
 )
 
@@ -256,11 +257,31 @@ func (s *Source) Comments(ctx context.Context, ref source.Ref, page int) (source
 	if err != nil {
 		return source.CommentPage{}, err
 	}
-	comments, err := s.client.Comments(ctx, info.Aid, page)
+	return convertCommentPage(s.client.Comments(ctx, info.Aid, page))
+}
+
+// CommentReplies 实现 source.CommentReplyReader，按视频 aid 和根评论 ID 读取楼中楼。
+func (s *Source) CommentReplies(ctx context.Context, ref source.Ref, rootID string, page int) (source.CommentPage, error) {
+	if ref.Source != source.Bilibili {
+		return source.CommentPage{}, fmt.Errorf("bilibili: 评论引用来源不是 B 站")
+	}
+	info, err := s.client.VideoInfo(ctx, ref.ExternalID)
 	if err != nil {
 		return source.CommentPage{}, err
 	}
-	return source.CommentPage{Page: comments.Page, HasMore: comments.HasMore, Notice: comments.Notice, Comments: convertComments(comments.Comments)}, nil
+	return convertCommentPage(s.client.CommentReplies(ctx, info.Aid, rootID, page))
+}
+
+func convertCommentPage(page bili.CommentPage, err error) (source.CommentPage, error) {
+	if err != nil {
+		return source.CommentPage{}, err
+	}
+	out := source.CommentPage{Page: page.Page, HasMore: page.HasMore, Notice: page.Notice, Comments: convertComments(page.Comments)}
+	if page.Root != nil {
+		root := convertComment(*page.Root)
+		out.Root = &root
+	}
+	return out, nil
 }
 
 // Related 实现 source.RelatedRecommender。
@@ -285,14 +306,33 @@ func (s *Source) Related(ctx context.Context, ref source.Ref) ([]source.Candidat
 func convertComments(items []bili.Comment) []source.Comment {
 	out := make([]source.Comment, 0, len(items))
 	for _, item := range items {
-		var authorRef source.BrowseRef
-		if item.AuthorID != "" {
-			authorRef = source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseUser, ID: item.AuthorID}
-		}
-		out = append(out, source.Comment{ID: item.ID, Author: item.Author, AuthorRef: authorRef, Avatar: item.Avatar,
-			Content: item.Content, Likes: item.Likes, CreatedAt: item.CreatedAt, ReplyCount: item.ReplyCount})
+		out = append(out, convertComment(item))
 	}
 	return out
+}
+
+func convertComment(item bili.Comment) source.Comment {
+	out := source.Comment{
+		ID: item.ID, Author: item.Author, AuthorRef: commentAuthorRef(item.AuthorID), Avatar: item.Avatar,
+		Content: item.Content, Likes: item.Likes, CreatedAt: item.CreatedAt, ReplyCount: item.ReplyCount,
+		ParentID: item.ParentID, RootID: item.RootID, AuthorLevel: item.AuthorLevel, AuthorBadges: item.AuthorBadges,
+		Location: item.Location, Hot: item.Hot, Pinned: item.Pinned, UpLiked: item.UpLiked,
+	}
+	if q := item.Quoted; q != nil {
+		out.Quoted = &source.CommentQuote{ID: q.ID, Author: q.Author, AuthorRef: commentAuthorRef(q.AuthorID), Content: q.Content, Deleted: q.Deleted}
+	}
+	for _, reply := range item.Replies {
+		reply.Replies = nil
+		out.Replies = append(out.Replies, convertComment(reply))
+	}
+	return out
+}
+
+func commentAuthorRef(id string) source.BrowseRef {
+	if id == "" {
+		return source.BrowseRef{}
+	}
+	return source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseUser, ID: id}
 }
 
 // RemotePlaylists 实现 source.Source。

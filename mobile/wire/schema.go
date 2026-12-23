@@ -15,7 +15,8 @@ var Types = []reflect.Type{
 	reflect.TypeFor[SourceCapabilities](), reflect.TypeFor[SourceInfo](), reflect.TypeFor[User](),
 	reflect.TypeFor[TrackRef](), reflect.TypeFor[Track](), reflect.TypeFor[Song](), reflect.TypeFor[Candidate](), reflect.TypeFor[SearchPage](), reflect.TypeFor[RelatedPage](),
 	reflect.TypeFor[Playlist](), reflect.TypeFor[RemotePlaylist](), reflect.TypeFor[QueueSnapshot](), reflect.TypeFor[PlaybackSnapshot](), reflect.TypeFor[StreamInfo](), reflect.TypeFor[EngineStream](), reflect.TypeFor[LyricLine](),
-	reflect.TypeFor[BrowseRef](), reflect.TypeFor[BrowseEntry](), reflect.TypeFor[BrowsePage](), reflect.TypeFor[ProfileList](), reflect.TypeFor[Comment](), reflect.TypeFor[CommentPage](), reflect.TypeFor[SyncConfig](), reflect.TypeFor[SyncStatus](),
+	reflect.TypeFor[BrowseRef](), reflect.TypeFor[BrowseEntry](), reflect.TypeFor[BrowsePage](), reflect.TypeFor[ProfileList](),
+	reflect.TypeFor[CommentQuote](), reflect.TypeFor[Comment](), reflect.TypeFor[CommentPage](), reflect.TypeFor[SyncConfig](), reflect.TypeFor[SyncStatus](),
 }
 
 type Enum struct {

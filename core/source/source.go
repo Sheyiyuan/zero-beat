@@ -130,16 +130,35 @@ type Candidate struct {
 	VIP  bool  // 平台标记为会员/付费才能完整播放
 }
 
+// CommentQuote 是被回复评论的摘要。原文已删除时仍可保留作者和 ID。
+type CommentQuote struct {
+	ID        string
+	Author    string
+	AuthorRef BrowseRef
+	Content   string
+	Deleted   bool
+}
+
 // Comment 是音源返回的一条只读评论。评论内容保持纯文本，UI 不需要了解平台 JSON。
 type Comment struct {
-	ID         string
-	Author     string
-	AuthorRef  BrowseRef // 评论作者主页，未知时为空
-	Avatar     string
-	Content    string
-	Likes      int64
-	CreatedAt  time.Time
-	ReplyCount int
+	ID           string
+	Author       string
+	AuthorRef    BrowseRef // 评论作者主页，未知时为空
+	Avatar       string
+	Content      string
+	Likes        int64
+	CreatedAt    time.Time
+	ReplyCount   int
+	ParentID     string // 直接回复的评论
+	RootID       string // 所属楼层的根评论
+	Quoted       *CommentQuote
+	Replies      []Comment // 仅预览一层，完整回复通过 CommentReplyReader 分页读取
+	AuthorLevel  int
+	AuthorBadges []string
+	Location     string
+	Hot          bool
+	Pinned       bool
+	UpLiked      bool
 }
 
 // CommentPage 是一页评论；Page 从 1 开始，HasMore 表示仍可继续请求。
@@ -147,12 +166,18 @@ type CommentPage struct {
 	Comments []Comment
 	Page     int
 	HasMore  bool
-	Notice   string // 如平台仅提供未登录预览；不影响本页展示
+	Notice   string   // 如平台仅提供未登录预览；不影响本页展示
+	Root     *Comment // 读取楼中楼时的根评论
 }
 
 // CommentReader 是可选能力：读取一页评论，不要求所有音源实现。
 type CommentReader interface {
 	Comments(ctx context.Context, ref Ref, page int) (CommentPage, error)
+}
+
+// CommentReplyReader 是可选能力，按根评论 ID 分页读取楼中楼。
+type CommentReplyReader interface {
+	CommentReplies(ctx context.Context, ref Ref, rootID string, page int) (CommentPage, error)
 }
 
 // RelatedRecommender 是可选能力：读取当前曲目的相关推荐。

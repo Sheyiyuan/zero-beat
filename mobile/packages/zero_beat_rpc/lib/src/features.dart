@@ -57,10 +57,17 @@ extension CoreFeatures on CoreApi {
     );
   }
 
-  Future<CommentPage> comments(TrackRef ref, int page) async =>
-      CommentPage.fromJson(
-        await _request('content.comments', {'ref': ref.toJson(), 'page': page}),
-      );
+  Future<CommentPage> comments(
+    TrackRef ref,
+    int page, {
+    String? commentId,
+  }) async => CommentPage.fromJson(
+    await _request('content.comments', {
+      'ref': ref.toJson(),
+      'page': page,
+      if (commentId != null && commentId.isNotEmpty) 'comment_id': commentId,
+    }),
+  );
   Future<RelatedPage> related(TrackRef ref) async => RelatedPage.fromJson(
     await _request('content.related', {'ref': ref.toJson()}),
   );

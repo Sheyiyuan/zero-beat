@@ -121,7 +121,7 @@ func TestMCPContentAndRadioTools(t *testing.T) {
 	calls := make(chan invocation, 5)
 	server := newMCPServer(func(_ context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
 		calls <- invocation{method, params}
-		if method == "content.comments" {
+		if method == "content.comments" && string(params) == "{}" {
 			return nil, errors.New("音源不可用")
 		}
 		return json.RawMessage(`{"fixture":true}`), nil
@@ -145,6 +145,8 @@ func TestMCPContentAndRadioTools(t *testing.T) {
 		wantError    bool
 	}{
 		{"zero_content_comments", "content.comments", nil, true},
+		{"zero_content_comments", "content.comments", map[string]any{"track_ref": radioTrack, "comment_id": "9007199254740993", "page": 2, "compact": true, "include_replies": false}, false},
+		{"zero_content_comments", "content.comments", map[string]any{"include_replies": true}, false},
 		{"zero_content_related", "content.related", map[string]any{"track_ref": radioTrack, "size": 6}, false},
 		{"zero_browse_roots", "browse.roots", map[string]any{"source": "netease"}, false},
 		{"zero_browse_page", "browse.page", map[string]any{"browse_ref": map[string]any{"source": "netease", "kind": "radios"}, "page": 2}, false},
