@@ -17,9 +17,9 @@
 
 应用的数据全部在本地 `~/.config/zero-beat/`：
 
-- SQLite：`songs / playlists / playlist_items / playlist_refs / playlist_excludes / queue / settings / accounts / downloads`，见 [store.go](../zero-beat-core/store/store.go#L95-L160)。
+- SQLite：`songs / playlists / playlist_items / playlist_refs / playlist_excludes / queue / settings / accounts / downloads`，见 [store.go](../core/store/store.go#L95-L160)。
 - `keymap.toml`：动作 ID 覆盖默认键位，导入时必须过 `keymap.LoadWithWarnings` 的冲突校验。
-- 登录态：`accounts.payload` 是明文 JSON（SESSDATA / MUSIC_U 等），见 [store.go](../zero-beat-core/store/store.go#L1161-L1191)。
+- 登录态：`accounts.payload` 是明文 JSON（SESSDATA / MUSIC_U 等），见 [store.go](../core/store/store.go#L1161-L1191)。
 - 设备态：`queue`、`downloads.path`、音量/音质/模式等 `settings` 按设备各自不同。
 
 目前没有任何导出/迁移能力。跨设备只能手动重建歌单、重新扫码。
@@ -603,7 +603,7 @@ func (s *Store) ListAccounts() ([]string, error)
 
 **TUI**
 
-- 同步页与冲突页的渲染行数/宽度断言，遵守 [view_test.go](../zero-beat-tui/internal/tui/view_test.go) 的精确行约束。
+- 同步页与冲突页的渲染行数/宽度断言，遵守 [view_test.go](../tui/internal/tui/view_test.go) 的精确行约束。
 - 掩码输入、退出清除、状态行不挤占布局。
 - 用 fake manager 断言同步调用只发生在 `tea.Cmd`，`Update` 内不触发网络或磁盘长任务。
 
@@ -676,7 +676,7 @@ M1–M4 已实现（2026-11-01）；TUI 单实例锁随后补在 `zero-beat-core
 ## 20. 参考
 
 - 现有分层与事件循环约束：[ARCHITECTURE.md](../ARCHITECTURE.md)
-- 数据模型：[store.go](../zero-beat-core/store/store.go#L95-L190)
-- 键位加载与冲突规则：[keymap.go](../zero-beat-core/keymap/keymap.go)
-- 配置目录：[config.go](../zero-beat-core/config/config.go#L12-L57)
-- 登录态读写：[store.go](../zero-beat-core/store/store.go#L1161-L1191)
+- 数据模型：[store.go](../core/store/store.go#L95-L190)
+- 键位加载与冲突规则：[keymap.go](../core/keymap/keymap.go)
+- 配置目录：[config.go](../core/config/config.go#L12-L57)
+- 登录态读写：[store.go](../core/store/store.go#L1161-L1191)

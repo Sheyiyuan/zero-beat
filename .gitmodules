@@ -1,9 +1,0 @@
-[submodule "zero-beat-core"]
-	path = zero-beat-core
-	url = https://github.com/Sheyiyuan/zero-beat-core.git
-[submodule "zero-beat-tui"]
-	path = zero-beat-tui
-	url = https://github.com/Sheyiyuan/zero-beat-tui.git
-[submodule "zero-beat-gui"]
-	path = zero-beat-gui
-	url = https://github.com/Sheyiyuan/zero-beat-gui.git

@@ -1,0 +1,98 @@
+import java.io.FileInputStream
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+    id("kotlin-android")
+    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    id("dev.flutter.flutter-gradle-plugin")
+}
+
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
+}
+
+fun signingProp(envKey: String, propKey: String): String? {
+    val fromEnv = System.getenv(envKey)?.trim()
+    if (!fromEnv.isNullOrEmpty()) return fromEnv
+    val fromProp = keystoreProperties.getProperty(propKey)?.trim()
+    return if (fromProp.isNullOrEmpty()) null else fromProp
+}
+
+val releaseKeystorePath = signingProp("ANDROID_KEYSTORE_PATH", "storeFile")
+val releaseStorePassword = signingProp("ANDROID_KEYSTORE_PASSWORD", "storePassword")
+val releaseKeyAlias = signingProp("ANDROID_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = signingProp("ANDROID_KEY_PASSWORD", "keyPassword")
+val hasReleaseSigning = !releaseKeystorePath.isNullOrEmpty() &&
+    !releaseStorePassword.isNullOrEmpty() &&
+    !releaseKeyAlias.isNullOrEmpty() &&
+    !releaseKeyPassword.isNullOrEmpty()
+
+android {
+    namespace = "dev.sheyiyuan.zero_beat_gui"
+    compileSdk = flutter.compileSdkVersion
+    ndkVersion = flutter.ndkVersion
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = JavaVersion.VERSION_17.toString()
+    }
+
+    defaultConfig {
+        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
+        applicationId = "dev.sheyiyuan.zero_beat_gui"
+        // You can update the following values to match your application needs.
+        // For more information, see: https://flutter.dev/to/review-gradle-config.
+        minSdk = 24
+        // Flutter's target-platform flag does not filter JNI libraries contributed
+        // by plugins. This delivery contains an arm64 core and remux backend.
+        ndk {
+            abiFilters.clear()
+            abiFilters.add("arm64-v8a")
+        }
+        targetSdk = flutter.targetSdkVersion
+        versionCode = flutter.versionCode
+        versionName = flutter.versionName
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = rootProject.file(releaseKeystorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        configureEach {
+            ndk.abiFilters.clear()
+            ndk.abiFilters.add("arm64-v8a")
+        }
+        release {
+            // 优先使用固定 release 签名（通过环境变量或未入库的 android/key.properties 注入）；
+            // 未配置时回退 debug 签名，方便本地开发快速验证。
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
+        }
+    }
+}
+
+flutter {
+    source = "../.."
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+}

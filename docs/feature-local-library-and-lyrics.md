@@ -374,7 +374,7 @@ offset 是“当前这版歌词”的属性，不是歌曲的属性：
 
 ### 6.1 歌单同步边界
 
-现状：`BuildSnapshot` 只导出 `kind in (local, mixin)`（[snapshot.go](../zero-beat-core/sync/snapshot.go)）；导入在 `KeepLocal=false` 时会把远端没有的 local/mixin 删掉。**所以“过滤”必须是双向契约：导出不写 + 导入不删。**
+现状：`BuildSnapshot` 只导出 `kind in (local, mixin)`（[snapshot.go](../core/sync/snapshot.go)）；导入在 `KeepLocal=false` 时会把远端没有的 local/mixin 删掉。**所以“过滤”必须是双向契约：导出不写 + 导入不删。**
 
 新增 `playlists.sync_excluded`：
 

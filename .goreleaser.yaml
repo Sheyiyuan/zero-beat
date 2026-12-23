@@ -6,13 +6,11 @@ project_name: zero
 
 before:
   hooks:
-    - go -C zero-beat-core mod verify
-    - go -C zero-beat-tui mod verify
+    - go mod verify
 
 builds:
   - id: zero
-    dir: zero-beat-tui
-    main: ./cmd/zero
+    main: ./tui/cmd/zero
     binary: zero
     env:
       - CGO_ENABLED=0

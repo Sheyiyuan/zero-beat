@@ -1,0 +1,146 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/startup_appearance.dart';
+import '../features/session.dart';
+import '../features/settings_page.dart';
+import '../mobile/mobile_shell.dart';
+import '../platform/haptics.dart';
+import '../shared/player_bar.dart';
+import 'developer_log_collectors.dart';
+import 'providers.dart';
+import 'theme.dart';
+
+class ZeroBeatApp extends ConsumerWidget {
+  const ZeroBeatApp({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(guiSettingsProvider);
+    ref.listen(
+      guiSettingsProvider.select(
+        (s) => StartupAppearance(
+          theme: s.theme,
+          palette: s.palette,
+          accent: s.accent,
+        ),
+      ),
+      (_, next) => next.save(),
+    );
+    return MaterialApp(
+      title: '零拍',
+      debugShowCheckedModeBanner: false,
+      theme: buildZeroTheme(palette: settings.palette, accent: settings.accent),
+      darkTheme: buildZeroTheme(
+        brightness: Brightness.dark,
+        palette: settings.palette,
+        accent: settings.accent,
+      ),
+      themeMode: zeroThemeMode(settings.theme),
+      builder: (context, child) {
+        final gated = HapticTapListener(
+          enabled: settings.haptics,
+          child: _ConnectionGate(child: child!),
+        );
+        return DeveloperLogCollectors(
+          child: PlaybackErrorToast(child: gated),
+        );
+      },
+      home: const _LibraryRefreshOnResume(child: MobileShell()),
+    );
+  }
+}
+
+/// Keeps the library reasonably fresh after the window was in the background.
+/// A short session switch does not hit the core, and the refresh reuses the
+/// selected playlist so it cannot override the user's choice.
+class _LibraryRefreshOnResume extends ConsumerStatefulWidget {
+  const _LibraryRefreshOnResume({required this.child});
+
+  final Widget child;
+
+  @override
+  ConsumerState<_LibraryRefreshOnResume> createState() =>
+      _LibraryRefreshOnResumeState();
+}
+
+class _LibraryRefreshOnResumeState
+    extends ConsumerState<_LibraryRefreshOnResume>
+    with WidgetsBindingObserver {
+  static const _staleAfter = Duration(seconds: 30);
+
+  DateTime? _backgroundedAt;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      _backgroundedAt ??= DateTime.now();
+      return;
+    }
+    final backgroundedAt = _backgroundedAt;
+    _backgroundedAt = null;
+    if (backgroundedAt == null ||
+        DateTime.now().difference(backgroundedAt) < _staleAfter) {
+      return;
+    }
+    final library = ref.read(libraryProvider);
+    if (library.loading || library.refreshing) return;
+    ref.read(libraryProvider.notifier).refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+class _ConnectionGate extends ConsumerWidget {
+  const _ConnectionGate({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final connected = ref.watch(connectionProvider);
+    return Stack(
+      children: [
+        ExcludeFocus(
+          excluding: !connected,
+          child: AbsorbPointer(absorbing: !connected, child: child),
+        ),
+        if (!connected)
+          Positioned.fill(
+            child: ColoredBox(
+              color: Colors.black54,
+              child: Center(
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('播放服务已断开，播放已停止'),
+                        const SizedBox(height: 16),
+                        FilledButton(
+                          onPressed: ref.read(reconnectActionProvider),
+                          child: const Text('重新连接'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}

@@ -10,14 +10,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
       - uses: actions/setup-go@v5
         with:
-          go-version-file: zero-beat-core/go.mod
-          cache-dependency-path: |
-            zero-beat-core/go.sum
-            zero-beat-tui/go.sum
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
           cache: true
       - name: gofmt
         run: |
@@ -32,12 +28,10 @@ jobs:
           CGO_ENABLED: "0"
         run: make build
 
-      - name: isolated module consumers
-        run: make check-modules
       - name: core dependency boundary
         run: python3 scripts/check-core-deps.py
       - name: embedded sync backend
-        run: ZERO_SYNC_BACKEND=gogit go -C zero-beat-core test ./sync
+        run: ZERO_SYNC_BACKEND=gogit go test ./core/sync
 
       - name: validate install script
         run: sh -n scripts/install.sh

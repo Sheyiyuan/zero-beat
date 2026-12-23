@@ -129,4 +129,4 @@ Go MCP SDK v1.4.0 用于 `zero mcp` 的 stdio 接口。上游许可文件包含 
 
 ## 其他
 
-其余 Go 依赖及版本见 [core/go.mod](zero-beat-core/go.mod) 和 [TUI/go.mod](zero-beat-tui/go.mod)；许可信息随各模块分发。
+其余 Go 依赖及版本见仓库根目录的 [go.mod](go.mod)。

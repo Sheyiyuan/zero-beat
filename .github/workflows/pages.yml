@@ -4,11 +4,10 @@ on:
   push:
     branches: [main, v0-main]
     paths:
-      - "zero-beat-site/**"
-      - "zero-beat-tui"
-      - "zero-beat-gui"
-      - "zero-beat-core"
-      - ".gitmodules"
+      - "site/**"
+      - "tui/**"
+      - "mobile/**"
+      - "core/**"
       - "docs/**"
       - "assets/**"
       - ".github/workflows/pages.yml"
@@ -34,7 +33,6 @@ jobs:
           ref: main
           path: site-main
           fetch-depth: 0
-          submodules: recursive
 
       - name: Checkout v0-main (v0)
         uses: actions/checkout@v4
@@ -52,14 +50,14 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: site-main/zero-beat-site/pnpm-lock.yaml
+          cache-dependency-path: site-main/site/pnpm-lock.yaml
 
       - name: Check documentation sources (main)
         working-directory: site-main
         run: python3 scripts/check-doc-links.py
 
       - name: Install and build main (/)
-        working-directory: site-main/zero-beat-site
+        working-directory: site-main/site
         env:
           # 项目页地址是 https://<owner>.github.io/<repo>/；自定义域名时改成 /
           SITE_BASE: /${{ github.event.repository.name }}/
@@ -82,7 +80,7 @@ jobs:
       - name: Assemble combined site
         run: |
           mkdir -p site-dist/v0
-          cp -a site-main/zero-beat-site/.vitepress/dist/. site-dist/
+          cp -a site-main/site/.vitepress/dist/. site-dist/
           cp -a site-v0/zero-beat-site/.vitepress/dist/. site-dist/v0/
 
       - uses: actions/configure-pages@v5

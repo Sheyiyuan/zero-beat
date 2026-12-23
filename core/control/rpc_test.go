@@ -1,0 +1,131 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"testing"
+)
+
+func TestRPCSharesDispatchAndChecksPermissions(t *testing.T) {
+	invoked := make(chan string, 1)
+	rpc := NewRPC(func(message any) {
+		request := message.(Invocation)
+		invoked <- request.Method
+		request.Respond(map[string]bool{"executed": true}, nil)
+	}, NewEventLog())
+	query, _ := rpc.Handle(t.Context(), []byte(`{"jsonrpc":"2.0","id":"q1","method":"player.state"}`), AccessQuery)
+	if query.Error != nil || string(query.ID) != `"q1"` || <-invoked != "player.state" {
+		t.Fatalf("query response = %+v", query)
+	}
+	command := []byte(`{"jsonrpc":"2.0","id":2,"method":"player.next"}`)
+	denied, _ := rpc.Handle(t.Context(), command, AccessQuery)
+	if denied.Error == nil || denied.Error.Code != -32001 {
+		t.Fatalf("read-only command response = %+v", denied)
+	}
+	select {
+	case method := <-invoked:
+		t.Fatalf("unexpected invocation for %s", method)
+	default:
+	}
+	allowed, _ := rpc.Handle(t.Context(), command, AccessCommand)
+	if allowed.Error != nil || <-invoked != "player.next" {
+		t.Fatalf("command response = %+v", allowed)
+	}
+}
+
+func TestRPCSubscribeAnchorsAtAcknowledgment(t *testing.T) {
+	log := NewEventLog()
+	rpc := NewRPC(nil, log)
+	log.Append("before", nil)
+	response, after := rpc.Handle(t.Context(), []byte(`{"jsonrpc":"2.0","id":1,"method":"events.subscribe"}`), AccessQuery)
+	if response.Error != nil || after == nil || *after == "" {
+		t.Fatalf("subscription response = %+v, cursor %v", response, after)
+	}
+	log.Append("after", nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	_ = rpc.Follow(ctx, *after, func(batch EventBatch) error {
+		if len(batch.Events) != 1 || batch.Events[0].Type != "after" {
+			t.Fatalf("first batch = %+v", batch)
+		}
+		cancel()
+		return nil
+	})
+}
+
+func TestRPCHelloAdvertisesAvailableMethods(t *testing.T) {
+	rpc := NewRPC(nil, NewEventLog())
+	request := []byte(`{"jsonrpc":"2.0","id":1,"method":"core.hello"}`)
+	for _, access := range []Access{AccessQuery, AccessCommand} {
+		response, _ := rpc.Handle(t.Context(), request, access)
+		raw, err := json.Marshal(response.Result)
+		if err != nil || response.Error != nil {
+			t.Fatalf("hello = %+v, %v", response, err)
+		}
+		var caps struct {
+			Query   []string `json:"query"`
+			Command []string `json:"command"`
+		}
+		if err := json.Unmarshal(raw, &caps); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(caps.Query, "events.subscribe") ||
+			!slices.Contains(caps.Query, MethodCoreInfo) ||
+			!slices.Contains(caps.Query, "library.lyrics.get") ||
+			!slices.Contains(caps.Query, "library.tags.get") ||
+			!slices.Contains(caps.Query, "library.tags.untagged") ||
+			!slices.Contains(caps.Query, "search.semantic") ||
+			slices.Contains(caps.Command, "player.next") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "library.tags.set") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, MethodCoreShutdown) != (access == AccessCommand) {
+			t.Fatalf("capabilities for %v = %+v", access, caps)
+		}
+	}
+}
+
+func TestRPCCoreInfoAndShutdownPermissions(t *testing.T) {
+	rpc := NewRPC(func(message any) {
+		req := message.(Invocation)
+		switch req.Method {
+		case MethodCoreInfo:
+			req.Respond(CoreInfo{
+				Version:      "1.0.0",
+				PID:          1234,
+				DataDir:      "/tmp/zero",
+				SocketPath:   "/tmp/zero/control.sock",
+				WSAddr:       "127.0.0.1:9999",
+				Capabilities: []string{"rpc", "events"},
+			}, nil)
+		case MethodCoreShutdown:
+			req.Respond(map[string]bool{"shutting_down": true}, nil)
+		default:
+			req.Respond(nil, InvalidParams("unexpected"))
+		}
+	}, NewEventLog())
+
+	infoResp, _ := rpc.Handle(t.Context(), []byte(`{"jsonrpc":"2.0","id":1,"method":"core.info"}`), AccessQuery)
+	if infoResp.Error != nil {
+		t.Fatalf("core.info with query access failed: %+v", infoResp.Error)
+	}
+	raw, err := json.Marshal(infoResp.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var info CoreInfo
+	if err := json.Unmarshal(raw, &info); err != nil {
+		t.Fatal(err)
+	}
+	if info.Version != "1.0.0" || info.PID != 1234 || info.WSAddr != "127.0.0.1:9999" {
+		t.Fatalf("unexpected CoreInfo: %+v", info)
+	}
+
+	denied, _ := rpc.Handle(t.Context(), []byte(`{"jsonrpc":"2.0","id":2,"method":"core.shutdown"}`), AccessQuery)
+	if denied.Error == nil || denied.Error.Code != -32001 {
+		t.Fatalf("core.shutdown should require command access: %+v", denied)
+	}
+	allowed, _ := rpc.Handle(t.Context(), []byte(`{"jsonrpc":"2.0","id":3,"method":"core.shutdown"}`), AccessCommand)
+	if allowed.Error != nil {
+		t.Fatalf("core.shutdown with command access failed: %+v", allowed.Error)
+	}
+}
