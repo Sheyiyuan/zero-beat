@@ -165,7 +165,15 @@ func (e *RemoteEngine) Stop(ctx context.Context, playbackID string) error {
 }
 
 func (e *RemoteEngine) Seek(ctx context.Context, playbackID string, at time.Duration) error {
-	return e.simple(ctx, MethodEngineSeek, playbackID, map[string]any{"position_ms": at.Milliseconds()})
+	if err := e.simple(ctx, MethodEngineSeek, playbackID, map[string]any{"position_ms": at.Milliseconds()}); err != nil {
+		return err
+	}
+	e.cacheMu.Lock()
+	if e.playbackID == playbackID {
+		e.position = at
+	}
+	e.cacheMu.Unlock()
+	return nil
 }
 
 func (e *RemoteEngine) SetVolume(ctx context.Context, playbackID string, volume float64) error {

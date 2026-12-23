@@ -133,6 +133,29 @@ extension CoreFeatures on CoreApi {
       Playlist.fromJson(
         await _request('library.import_remote', {'remote': playlist.toJson()}),
       );
+  Future<Playlist> importBrowse(BrowseRef ref, {String title = ''}) async =>
+      Playlist.fromJson(
+        await _request('library.import_browse', {
+          'browse_ref': ref.toJson(),
+          'title': title,
+        }),
+      );
+  Future<TypedSearchPage> searchTyped(
+    String keyword, {
+    required SearchKind kind,
+    int page = 1,
+    String source = '',
+  }) async => TypedSearchPage.fromJson(
+    await _request('search.typed', {
+      'query': keyword,
+      'kind': kind.value,
+      'page': page,
+      'source': source,
+    }),
+  );
+  Future<void> startFm({String source = ''}) async {
+    await _request('player.fm', {'source': source});
+  }
   Future<LibraryScan> folder(
     String action, {
     String id = '',

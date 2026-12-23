@@ -224,7 +224,7 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 				return nil, errParams
 			}
 			v, err := f.Browse(ctx, ref, p.Page)
-			return wire.FromBrowsePage(v), err
+			return wire.FromBrowsePageFor(v, ref), err
 		case "browse.parse":
 			ref, err := source.ParseBrowseTarget(p.Text)
 			return map[string]any{"ref": wire.FromBrowseRef(ref)}, err
@@ -244,6 +244,19 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 		case "library.import_remote":
 			v, err := f.ImportPlaylist(ctx, source.Playlist{ID: p.Remote.ID, Source: source.ID(p.Remote.Source), RemoteID: p.Remote.RemoteID, Title: p.Remote.Title, Count: p.Remote.Count})
 			return wire.FromPlaylist(v), err
+		case "library.import_browse":
+			ref, err := p.BrowseRef.Core()
+			if err != nil {
+				return nil, errParams
+			}
+			v, err := f.ImportBrowse(ctx, ref, p.Title)
+			return wire.FromPlaylist(v), err
+		case "search.typed":
+			v, err := f.SearchTyped(ctx, p.Query, source.ParseSearchKind(p.Kind), p.Page, p.Source)
+			return wire.FromTypedSearch(v), err
+		case "player.fm":
+			_, err := f.StartFM(ctx, p.Source)
+			return empty(err)
 		case "library.folder":
 			v, err := f.Folder(ctx, p.Action, p.ID, p.Path)
 			return wire.FromLibraryScan(v), err

@@ -27,22 +27,15 @@ func (v TrackRef) Core() (source.Ref, error) {
 	return source.Ref{Source: source.ID(v.Source), ExternalID: v.ExternalID, Page: v.Page, CID: cid}, nil
 }
 func (v BrowseRef) Core() (source.BrowseRef, error) {
-	if strings.TrimSpace(string(v.Source)) == "" {
-		return source.BrowseRef{}, fmt.Errorf("browse reference requires source")
+	ref := source.BrowseRef{
+		Source: source.ID(v.Source),
+		Kind:   source.BrowseKind(v.Kind),
+		ID:     strings.TrimSpace(v.ID),
 	}
-	switch source.BrowseKind(v.Kind) {
-	case source.BrowseRadios:
-		if v.ID != "" {
-			return source.BrowseRef{}, fmt.Errorf("radios discovery must not include an id")
-		}
-	case source.BrowseArtist, source.BrowseUser, source.BrowseUserPrograms, source.BrowseRadio, source.BrowsePlaylist:
-		if strings.TrimSpace(v.ID) == "" {
-			return source.BrowseRef{}, fmt.Errorf("browse reference requires id")
-		}
-	default:
-		return source.BrowseRef{}, fmt.Errorf("unsupported browse kind")
+	if err := source.ValidateBrowseRef(ref); err != nil {
+		return source.BrowseRef{}, err
 	}
-	return source.BrowseRef{Source: source.ID(v.Source), Kind: source.BrowseKind(v.Kind), ID: v.ID}, nil
+	return ref, nil
 }
 func (v Quality) Core() (source.Quality, error) {
 	for _, q := range qualities {
