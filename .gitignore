@@ -22,3 +22,7 @@
 # sandbox Go module cache (not for commit)
 /.gomodcache/
 /.cache/
+
+# Python 字节码缓存
+__pycache__/
+*.pyc

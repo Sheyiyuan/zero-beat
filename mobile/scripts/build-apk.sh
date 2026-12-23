@@ -3,11 +3,20 @@ set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 gui_dir="$(dirname -- "$script_dir")"
 source "$gui_dir/tool/dev-env.sh"
-# Every APK is built from current native sources; do not package stale jniLibs.
-"$gui_dir/scripts/build-android-remux.sh"
-CC="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" \
-CGO_ENABLED=1 GOOS=android GOARCH=arm64 \
-"$gui_dir/scripts/build-lib.sh" "$gui_dir/app/android/app/src/main/jniLibs/arm64-v8a/libzero.so"
+# Every APK is built from current native sources unless explicitly skipped for fast Dart-only iteration.
+jni_dir="$gui_dir/app/android/app/src/main/jniLibs/arm64-v8a"
+if [[ "${ZERO_SKIP_NATIVE:-0}" == "1" ]]; then
+    if [[ ! -f "$jni_dir/libzero.so" || ! -f "$jni_dir/libzeroremux.so" ]]; then
+        echo "ZERO_SKIP_NATIVE=1 requires existing $jni_dir/libzero.so and libzeroremux.so" >&2
+        exit 1
+    fi
+    echo "Skipping native rebuild (ZERO_SKIP_NATIVE=1)"
+else
+    "$gui_dir/scripts/build-android-remux.sh"
+    CC="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" \
+    CGO_ENABLED=1 GOOS=android GOARCH=arm64 \
+    "$gui_dir/scripts/build-lib.sh" "$jni_dir/libzero.so"
+fi
 mkdir -p "$GRADLE_USER_HOME/init.d"
 init_link="$GRADLE_USER_HOME/init.d/zero-beat-maven.gradle"
 if [[ -e "$init_link" && ! -L "$init_link" ]]; then
@@ -46,7 +55,20 @@ for mode in $modes; do
         debug|release) ;;
         *) echo "Unsupported APK mode: $mode (expected debug or release)" >&2; exit 1 ;;
     esac
-    flutter build apk --"$mode" --target-platform android-arm64
+    extra_args=()
+    if [[ "${ZERO_FLUTTER_NO_PUB:-0}" == "1" ]]; then
+        extra_args+=(--no-pub)
+    fi
+    if [[ -n "${ZERO_FLUTTER_DART_DEFINES:-}" ]]; then
+        for def in ${ZERO_FLUTTER_DART_DEFINES//,/ }; do
+            [[ -n "$def" ]] && extra_args+=(--dart-define="$def")
+        done
+    fi
+    if [[ -n "${ZERO_FLUTTER_BUILD_ARGS:-}" ]]; then
+        # shellcheck disable=SC2206
+        extra_args+=(${ZERO_FLUTTER_BUILD_ARGS})
+    fi
+    flutter --no-version-check build apk --"$mode" --target-platform android-arm64 "${extra_args[@]}"
     apk_path="$gui_dir/app/build/app/outputs/flutter-apk/app-$mode.apk"
     python3 "$gui_dir/scripts/check-apk.py" "$apk_path" \
       --readelf "$readelf_bin" \
