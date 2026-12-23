@@ -99,11 +99,16 @@ func (c *Client) signedQuery(params url.Values) (url.Values, error) {
 
 func (c *Client) currentMixinKey() (string, error) {
 	c.wbiMu.Lock()
-	defer c.wbiMu.Unlock()
 	if c.wbiKey != "" && time.Since(c.wbiTime) < 6*time.Hour {
-		return c.wbiKey, nil
+		key := c.wbiKey
+		c.wbiMu.Unlock()
+		return key, nil
 	}
-	env, err := c.rawEnvelope(context.Background(), apiHost+"/x/web-interface/nav", "https://www.bilibili.com")
+	c.wbiMu.Unlock()
+
+	ctx := context.Background()
+	c.ensureBuvid(ctx)
+	env, err := c.rawEnvelope(ctx, c.apiBase()+"/x/web-interface/nav", "https://www.bilibili.com")
 	if err != nil {
 		return "", fmt.Errorf("bilibili: 获取 WBI 签名素材: %w", err)
 	}
@@ -120,7 +125,9 @@ func (c *Client) currentMixinKey() (string, error) {
 	if key == "" {
 		return "", fmt.Errorf("bilibili: WBI 签名素材无效")
 	}
+	c.wbiMu.Lock()
 	c.wbiKey = key
 	c.wbiTime = time.Now()
+	c.wbiMu.Unlock()
 	return key, nil
 }

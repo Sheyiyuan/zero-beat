@@ -97,6 +97,12 @@ type Session struct {
 	notice      string
 	noticeLevel string
 
+	// 私人 FM 状态仅在串行循环内访问。
+	fmSource        source.ID
+	fmRefilling     bool
+	fmPlayOnArrival bool
+	fmGeneration    int
+
 	nowFn   func() time.Time
 	offset  time.Duration
 	virtual bool

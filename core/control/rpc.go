@@ -53,10 +53,10 @@ var queryMethods = []string{
 var commandMethods = []string{
 	MethodCoreShutdown,
 	"player.play", "player.pause", "player.resume", "player.toggle", "player.stop",
-	"player.next", "player.prev", "player.seek", "player.volume", "player.mode", "settings.set",
+	"player.next", "player.prev", "player.seek", "player.volume", "player.mode", "player.fm", "settings.set",
 	"player.enqueue", "player.insert_next", "player.queue_move", "player.queue_remove", "player.queue_clear",
 	"library.batch", "library.create", "library.rename", "library.delete", "library.refresh",
-	"library.batch.start", "library.refs.set", "library.import_remote", "library.unlock", "library.folder.start",
+	"library.batch.start", "library.refs.set", "library.import_remote", "library.import_browse", "library.unlock", "library.folder.start",
 	"library.tags.set",
 	"tasks.cancel",
 }

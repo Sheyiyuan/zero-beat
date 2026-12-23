@@ -39,15 +39,32 @@ func TestActiveIndex(t *testing.T) {
 }
 
 func TestCloneOffset(t *testing.T) {
-	lines := []Line{{StartMS: 1000, Text: "a", Translation: "译"}}
+	lines := []Line{
+		{
+			StartMS:     1000,
+			EndMS:       2500,
+			Text:        "a",
+			Translation: "译",
+			Words: []Word{
+				{StartMS: 1000, DurationMS: 600, Text: "a"},
+			},
+		},
+		{StartMS: 3000, Text: "plain"},
+	}
 	shifted := Clone(lines, 500)
-	if shifted[0].StartMS != 1500 {
+	if shifted[0].StartMS != 1500 || shifted[0].EndMS != 3000 {
 		t.Fatalf("偏移未生效: %+v", shifted[0])
+	}
+	if len(shifted[0].Words) != 1 || shifted[0].Words[0].StartMS != 1500 || shifted[0].Words[0].DurationMS != 600 {
+		t.Fatalf("Clone 应同步偏移逐字时间戳: %+v", shifted[0].Words)
 	}
 	if shifted[0].Translation != "译" {
 		t.Fatalf("Clone 应保留译文: %+v", shifted[0])
 	}
-	if lines[0].StartMS != 1000 {
-		t.Fatal("Clone 不应改动原切片")
+	if shifted[1].EndMS != 0 || len(shifted[1].Words) != 0 {
+		t.Fatalf("普通 LRC 行 EndMS 应保持为 0: %+v", shifted[1])
+	}
+	if lines[0].StartMS != 1000 || lines[0].EndMS != 2500 || lines[0].Words[0].StartMS != 1000 {
+		t.Fatal("Clone 不应改动原切片及其逐字数据")
 	}
 }

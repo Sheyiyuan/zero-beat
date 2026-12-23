@@ -1,6 +1,9 @@
 package bili
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -171,5 +174,47 @@ func TestStreamExpiry(t *testing.T) {
 	got = streamExpiry("https://cdn/x.m4s?deadline=1", now)
 	if !got.Equal(now.Add(2 * time.Hour)) {
 		t.Fatalf("过去时间应回退，得到 %v", got)
+	}
+}
+
+func TestSearchFallsBackOnVoucher(t *testing.T) {
+	var hits []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits = append(hits, r.URL.Path)
+		switch r.URL.Path {
+		case "/x/frontend/finger/spi":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"b_3":"test-b3","b_4":"test-b4"}}`))
+		case "/x/web-interface/nav":
+			_, _ = w.Write([]byte(`{"code":-101,"data":{"wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png","sub_url":"https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"}}}`))
+		case wbiSearchPath:
+			_, _ = w.Write([]byte(`{"code":0,"message":"0","data":{"v_voucher":"voucher_test"}}`))
+		case legacySearchPath:
+			_, _ = w.Write([]byte(`{"code":0,"message":"0","data":{"numPages":2,"result":[{"type":"video","bvid":"BV1xx411c7mD","title":"<em class=\"keyword\">洛天依</em> 测试曲","author":"UP主","pic":"//i0.hdslb.com/a.jpg","duration":"3:20","play":1234}]}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client := New()
+	client.SetBaseURL(srv.URL)
+	items, pages, err := client.Search(context.Background(), "洛天依", 1)
+	if err != nil {
+		t.Fatalf("Search 应回退成功，却返回错误: %v", err)
+	}
+	if len(items) != 1 || items[0].BVID != "BV1xx411c7mD" || items[0].Title != "洛天依 测试曲" || pages != 2 {
+		t.Fatalf("Search 回退结果异常: items=%+v pages=%d", items, pages)
+	}
+	var sawWbi, sawLegacy bool
+	for _, h := range hits {
+		if h == wbiSearchPath {
+			sawWbi = true
+		}
+		if h == legacySearchPath {
+			sawLegacy = true
+		}
+	}
+	if !sawWbi || !sawLegacy {
+		t.Fatalf("应先试 WBI 再回退常规搜索，实际路径: %v", hits)
 	}
 }

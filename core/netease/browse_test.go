@@ -88,13 +88,13 @@ func TestBrowseProfilesAndCollections(t *testing.T) {
 		case "/weapi/v1/user/detail/12":
 			return `{"code":200,"profile":{"userId":12,"nickname":"用户","signature":"介绍"}}`
 		case "/weapi/user/playlist":
-			return `{"code":200,"more":true,"playlist":[{"id":9,"name":"公开歌单","trackCount":21}]}`
+			return `{"code":200,"more":true,"playlist":[{"id":9,"name":"公开歌单","coverImgUrl":"//pl-cover","trackCount":21}]}`
 		case "/weapi/djradio/hot/v1":
-			return `{"code":200,"hasMore":true,"djRadios":[{"id":8,"name":"电台","programCount":21,"dj":{"nickname":"主播"}}]}`
+			return `{"code":200,"hasMore":true,"djRadios":[{"id":8,"name":"电台","picUrl":"//radio-cover","programCount":21,"dj":{"nickname":"主播"}}]}`
 		case "/weapi/djradio/get":
-			return `{"code":200,"djRadio":{"id":8,"name":"电台","desc":"电台简介","dj":{"userId":12,"nickname":"主播"}}}`
+			return `{"code":200,"djRadio":{"id":8,"name":"电台","desc":"电台简介","picUrl":"//radio-cover","dj":{"userId":12,"nickname":"主播","avatarUrl":"//dj-avatar"}}}`
 		case "/weapi/dj/program/byradio":
-			return `{"code":200,"more":true,"count":21,"programs":[{"id":77,"name":"节目","mainSong":{"id":999}},{"id":78,"mainSong":{"id":0}}]}`
+			return `{"code":200,"more":true,"count":21,"programs":[{"id":77,"name":"节目","coverUrl":"//prog-cover","mainSong":{"id":999}},{"id":78,"mainSong":{"id":0}}]}`
 		case "/weapi/dj/program/12":
 			return `{"code":200,"more":false,"programs":[]}`
 		default:
@@ -112,15 +112,26 @@ func TestBrowseProfilesAndCollections(t *testing.T) {
 		t.Fatalf("%+v %v", p, err)
 	}
 	p, err = c.Browse(ctx, source.BrowseRef{Source: source.NetEase, Kind: source.BrowseUser, ID: "12"}, 1)
-	if err != nil || len(p.Entries) != 2 || p.Entries[1].Ref.Kind != source.BrowsePlaylist {
+	if err != nil || len(p.Entries) != 2 || p.Entries[1].Ref.Kind != source.BrowsePlaylist || p.Entries[1].Cover != "https://pl-cover" {
 		t.Fatalf("%+v %v", p, err)
 	}
 	p, err = c.Browse(ctx, source.BrowseRef{Source: source.NetEase, Kind: source.BrowseRadios}, 1)
-	if err != nil || len(p.Entries) != 1 || !p.HasMore {
+	if err != nil || len(p.Entries) != 5 || !p.HasMore {
 		t.Fatalf("%+v %v", p, err)
 	}
-	p, err = c.Browse(ctx, p.Entries[0].Ref, 1)
-	if err != nil || len(p.Entries) != 2 || p.Entries[1].Track.ExternalID != "program:77" {
+	if p.Entries[0].Ref.Kind != source.BrowseRadioSub || p.Entries[1].Ref.Kind != source.BrowseRadioRecommend ||
+		p.Entries[2].Ref.Kind != source.BrowseRadioCategories || p.Entries[3].Ref.Kind != source.BrowseRadioPrograms {
+		t.Fatalf("radios quick links mismatch: %+v", p.Entries[:4])
+	}
+	if p.Entries[4].Ref.Kind != source.BrowseRadio || p.Entries[4].Cover != "https://radio-cover" {
+		t.Fatalf("radio entry mismatch: %+v", p.Entries[4])
+	}
+	p2, err := c.Browse(ctx, source.BrowseRef{Source: source.NetEase, Kind: source.BrowseRadios}, 2)
+	if err != nil || len(p2.Entries) != 1 || p2.Entries[0].Ref.Kind != source.BrowseRadio {
+		t.Fatalf("page 2 should not repeat quick links: %+v %v", p2, err)
+	}
+	p, err = c.Browse(ctx, p.Entries[4].Ref, 1)
+	if err != nil || len(p.Entries) != 2 || p.Entries[0].Cover != "https://dj-avatar" || p.Entries[1].Track.ExternalID != "program:77" || p.Entries[1].Cover != "https://prog-cover" {
 		t.Fatalf("%+v %v", p, err)
 	}
 	p, err = c.Browse(ctx, source.BrowseRef{Source: source.NetEase, Kind: source.BrowseUserPrograms, ID: "12"}, 1)
@@ -186,10 +197,25 @@ func TestBrowseCancellationAndProtocolErrors(t *testing.T) {
 }
 func TestProgramAndProfileLinksAreDistinct(t *testing.T) {
 	c := New()
-	for _, raw := range []string{"program:77", "https://music.163.com/program?id=77", "https://music.163.com/#/program?id=77"} {
+	for _, raw := range []string{
+		"program:77",
+		"https://music.163.com/program?id=77",
+		"https://music.163.com/#/program?id=77",
+		"https://music.163.com/dj?id=77",
+		"https://music.163.com/#/dj?id=77",
+		"https://music.163.com/voice?id=77",
+		"https://music.163.com/#/voice?id=77",
+		"https://y.music.163.com/dj?id=77",
+		"https://y.music.163.com/voice?id=77",
+	} {
 		r, ok, err := c.ParseTarget(raw, 0)
 		if err != nil || !ok || r.ExternalID != "program:77" {
 			t.Fatalf("%s: %+v %v", raw, r, err)
+		}
+	}
+	for _, raw := range []string{"https://music.163.com/dj?id=abc", "https://music.163.com/#/voice?id=0"} {
+		if _, ok, err := c.ParseTarget(raw, 0); !ok || err == nil {
+			t.Fatalf("invalid dj/voice id should report error: %s -> ok=%v err=%v", raw, ok, err)
 		}
 	}
 	for _, raw := range []string{"https://music.163.com/artist?id=3", "https://music.163.com/#/djradio?id=8", "https://evil-music.163.com/song?id=1"} {

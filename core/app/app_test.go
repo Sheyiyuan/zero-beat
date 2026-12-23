@@ -115,11 +115,11 @@ func openTestStore(t *testing.T) *store.Store {
 	return st
 }
 
-func TestPlaylistsCreatesDefaultAndDaily(t *testing.T) {
+func TestPlaylistsDoesNotAutoCreateDaily(t *testing.T) {
 	st := openTestStore(t)
 	src := &dailyFake{
-		baseFake: &baseFake{id: "fake", caps: source.CapDailyRecommendations, logged: true},
-		daily:    []source.Track{{Source: "fake", ExternalID: "1", Title: "日推"}},
+		baseFake: &baseFake{id: source.NetEase, caps: source.CapDailyRecommendations, logged: true},
+		daily:    []source.Track{{Source: source.NetEase, ExternalID: "1", Title: "日推"}},
 	}
 	svc := New(source.NewRegistry(src), st, nil)
 
@@ -134,9 +134,20 @@ func TestPlaylistsCreatesDefaultAndDaily(t *testing.T) {
 	if _, ok := found["local-default"]; !ok {
 		t.Fatalf("默认本地歌单缺失: %+v", items)
 	}
-	daily, ok := found[DailyPlaylistID("fake")]
-	if !ok || daily.Source != "fake" || daily.RemoteID != "daily" {
-		t.Fatalf("每日推荐入口不符: %+v", daily)
+	if _, ok := found[DailyPlaylistID(source.NetEase)]; ok {
+		t.Fatalf("不应自动注入每日推荐入口: %+v", items)
+	}
+
+	// 手动导入后，每日推荐歌单仍能被识别并正常拉取曲目。
+	daily, err := svc.ImportBrowsePlaylist(context.Background(), source.BrowseRef{
+		Source: source.NetEase,
+		Kind:   source.BrowseDaily,
+	}, "")
+	if err != nil {
+		t.Fatalf("导入每日推荐失败: %v", err)
+	}
+	if daily.ID != DailyPlaylistID(source.NetEase) || daily.Source != string(source.NetEase) || daily.RemoteID != "daily" || daily.Title != "每日推荐" {
+		t.Fatalf("每日推荐歌单字段不符: %+v", daily)
 	}
 	if !IsDailyPlaylist(daily) {
 		t.Fatal("每日推荐歌单应被识别")
@@ -457,8 +468,8 @@ func TestUsersDetectsUnloadableStoredSession(t *testing.T) {
 	}
 }
 
-// TestDeletePlaylistCompletely 验证同步歌单可以删除本地副本（先解锁再删），
-// 每日推荐入口与被混合歌单引用的歌单则拒绝删除，且不能留下半套状态。
+// TestDeletePlaylistCompletely 验证同步歌单、每日推荐和浏览动态歌单都可以删除本地副本（先解锁再删），
+// 被混合歌单引用的歌单则拒绝删除，且不能留下半套状态。
 func TestDeletePlaylistCompletely(t *testing.T) {
 	st := openTestStore(t)
 	svc := New(nil, st, nil)
@@ -477,13 +488,29 @@ func TestDeletePlaylistCompletely(t *testing.T) {
 	}
 
 	daily, err := st.EnsurePlaylist(store.Playlist{
-		ID: DailyPlaylistID("fake"), Source: "fake", Title: "每日推荐", Kind: "remote", RemoteID: "daily",
+		ID: DailyPlaylistID(source.NetEase), Source: string(source.NetEase), Title: "每日推荐", Kind: "remote", RemoteID: "daily",
 	})
 	if err != nil {
 		t.Fatalf("建每日推荐失败: %v", err)
 	}
-	if err := svc.DeletePlaylistCompletely(daily.ID); err == nil {
-		t.Fatal("每日推荐入口不应允许删除")
+	if err := svc.DeletePlaylistCompletely(daily.ID); err != nil {
+		t.Fatalf("每日推荐入口应允许删除: %v", err)
+	}
+	if _, err := st.Playlist(daily.ID); err == nil {
+		t.Fatal("每日推荐删除后不应还能读到")
+	}
+
+	browsePl, err := st.EnsurePlaylist(store.Playlist{
+		ID: "bilibili-browse-popular", Source: string(source.Bilibili), Title: "综合热门", Kind: "remote", RemoteID: "browse:popular",
+	})
+	if err != nil {
+		t.Fatalf("建浏览动态歌单失败: %v", err)
+	}
+	if err := svc.DeletePlaylistCompletely(browsePl.ID); err != nil {
+		t.Fatalf("浏览动态歌单应允许删除: %v", err)
+	}
+	if _, err := st.Playlist(browsePl.ID); err == nil {
+		t.Fatal("浏览动态歌单删除后不应还能读到")
 	}
 
 	remote, err = st.EnsurePlaylist(store.Playlist{
@@ -701,5 +728,455 @@ func TestStreamRefreshesAndRetriesExpiredSession(t *testing.T) {
 	payload, err := st.LoadAccount("fake")
 	if err != nil || !strings.Contains(string(payload), "new") {
 		t.Fatalf("重试前的续期 Cookie 应落盘: %s err=%v", payload, err)
+	}
+}
+
+type browseFake struct {
+	*baseFake
+	pages     map[string]map[int]source.BrowsePage
+	browseErr error
+	calls     []string
+}
+
+func (f *browseFake) BrowseRoots() []source.BrowseEntry { return nil }
+func (f *browseFake) TrackProfiles(context.Context, source.Ref) ([]source.BrowseEntry, error) {
+	return nil, nil
+}
+func (f *browseFake) Browse(_ context.Context, ref source.BrowseRef, page int) (source.BrowsePage, error) {
+	f.calls = append(f.calls, ref.String()+"#"+strconv.Itoa(page))
+	if f.browseErr != nil {
+		return source.BrowsePage{}, f.browseErr
+	}
+	if byPage, ok := f.pages[ref.String()]; ok {
+		if p, ok := byPage[page]; ok {
+			return p, nil
+		}
+	}
+	return source.BrowsePage{}, nil
+}
+
+type writerFake struct {
+	*baseFake
+	writes int
+}
+
+func (f *writerFake) AddToPlaylist(context.Context, string, source.Ref) error {
+	f.writes++
+	return nil
+}
+
+type typedSearchFake struct {
+	*baseFake
+	res source.TypedSearchResult
+	err error
+}
+
+func (f *typedSearchFake) SearchTyped(context.Context, string, source.SearchKind, int) (source.TypedSearchResult, error) {
+	return f.res, f.err
+}
+
+type fmFake struct {
+	*baseFake
+	tracks []source.Track
+	err    error
+}
+
+func (f *fmFake) PersonalFM(context.Context) ([]source.Track, error) {
+	return f.tracks, f.err
+}
+
+func TestBrowsePlaylistHelpers(t *testing.T) {
+	if !IsReadOnlyRemoteID("daily") {
+		t.Fatal("daily 应被判定为只读远端 ID")
+	}
+	if !IsReadOnlyRemoteID("browse:popular") || !IsReadOnlyRemoteID("browse:radio:123") {
+		t.Fatal("browse: 前缀应被判定为只读远端 ID")
+	}
+	if IsReadOnlyRemoteID("12345") {
+		t.Fatal("普通云端歌单 ID 不应被判定为只读")
+	}
+
+	if !IsBrowsePlaylist(store.Playlist{Kind: "remote", RemoteID: "browse:popular"}) {
+		t.Fatal("remote + browse: 应识别为浏览歌单")
+	}
+	if IsBrowsePlaylist(store.Playlist{Kind: "local", RemoteID: "browse:popular"}) {
+		t.Fatal("local 歌单不应识别为浏览歌单")
+	}
+	if IsBrowsePlaylist(store.Playlist{Kind: "remote", RemoteID: "daily"}) {
+		t.Fatal("daily 不应识别为 browse: 歌单")
+	}
+
+	ref, ok := ParseBrowseRemoteID(string(source.Bilibili), "browse:popular")
+	if !ok || ref.Source != source.Bilibili || ref.Kind != source.BrowsePopular || ref.ID != "" {
+		t.Fatalf("解析无 ID browse remoteID 失败: ref=%+v ok=%v", ref, ok)
+	}
+	ref, ok = ParseBrowseRemoteID(string(source.Bilibili), "browse:ranking:0")
+	if !ok || ref.Source != source.Bilibili || ref.Kind != source.BrowseRanking || ref.ID != "0" {
+		t.Fatalf("解析带 0 ID 的 ranking remoteID 失败: ref=%+v ok=%v", ref, ok)
+	}
+	ref, ok = ParseBrowseRemoteID(string(source.NetEase), "browse:radio:9876")
+	if !ok || ref.Source != source.NetEase || ref.Kind != source.BrowseRadio || ref.ID != "9876" {
+		t.Fatalf("解析带 ID browse remoteID 失败: ref=%+v ok=%v", ref, ok)
+	}
+	for _, bad := range []struct{ src, rid string }{
+		{"netease", "daily"},
+		{"netease", "browse:"},
+		{"netease", "browse:radio:"},
+		{"netease", "browse:radio:abc"},
+		{"bilibili", "browse:popular:1"},
+		{"unknown", "browse:popular"},
+	} {
+		if got, ok := ParseBrowseRemoteID(bad.src, bad.rid); ok {
+			t.Fatalf("非法 remoteID (%s, %s) 不应解析成功: %+v", bad.src, bad.rid, got)
+		}
+	}
+}
+
+func TestImportBrowsePlaylist(t *testing.T) {
+	st := openTestStore(t)
+	ne := &browseFake{
+		baseFake: &baseFake{id: source.NetEase, caps: source.CapBrowse | source.CapDailyRecommendations, logged: true},
+		pages: map[string]map[int]source.BrowsePage{
+			"netease:radio:100": {
+				1: {Title: "晚安电台"},
+			},
+		},
+	}
+	bili := &browseFake{
+		baseFake: &baseFake{id: source.Bilibili, caps: source.CapBrowse},
+		pages: map[string]map[int]source.BrowsePage{
+			"bilibili:popular": {
+				1: {Title: "综合热门"},
+			},
+		},
+	}
+	svc := New(source.NewRegistry(ne, bili), st, nil)
+
+	cases := []struct {
+		name     string
+		ref      source.BrowseRef
+		title    string
+		wantID   string
+		wantRID  string
+		wantName string
+	}{
+		{
+			name:     "daily 默认标题",
+			ref:      source.BrowseRef{Source: source.NetEase, Kind: source.BrowseDaily},
+			wantID:   "netease-daily",
+			wantRID:  "daily",
+			wantName: "每日推荐",
+		},
+		{
+			name:     "playlist 雷达或榜单",
+			ref:      source.BrowseRef{Source: source.NetEase, Kind: source.BrowsePlaylist, ID: "3778678"},
+			title:    "热歌榜",
+			wantID:   "netease-pl-3778678",
+			wantRID:  "3778678",
+			wantName: "热歌榜",
+		},
+		{
+			name:     "radio 回落拉取第一页标题",
+			ref:      source.BrowseRef{Source: source.NetEase, Kind: source.BrowseRadio, ID: "100"},
+			wantID:   "netease-browse-radio-100",
+			wantRID:  "browse:radio:100",
+			wantName: "晚安电台",
+		},
+		{
+			name:     "user",
+			ref:      source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseUser, ID: "42"},
+			title:    "某 UP 主",
+			wantID:   "bilibili-browse-user-42",
+			wantRID:  "browse:user:42",
+			wantName: "某 UP 主",
+		},
+		{
+			name:     "artist 回落 ref.String",
+			ref:      source.BrowseRef{Source: source.NetEase, Kind: source.BrowseArtist, ID: "6452"},
+			wantID:   "netease-browse-artist-6452",
+			wantRID:  "browse:artist:6452",
+			wantName: "netease:artist:6452",
+		},
+		{
+			name:     "user-programs",
+			ref:      source.BrowseRef{Source: source.NetEase, Kind: source.BrowseUserPrograms, ID: "99"},
+			title:    "主播声音",
+			wantID:   "netease-browse-user-programs-99",
+			wantRID:  "browse:user-programs:99",
+			wantName: "主播声音",
+		},
+		{
+			name:     "ranking",
+			ref:      source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseRanking, ID: "3"},
+			title:    "音乐区排行榜",
+			wantID:   "bilibili-browse-ranking-3",
+			wantRID:  "browse:ranking:3",
+			wantName: "音乐区排行榜",
+		},
+		{
+			name:     "region",
+			ref:      source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseRegion, ID: "28"},
+			title:    "原创音乐",
+			wantID:   "bilibili-browse-region-28",
+			wantRID:  "browse:region:28",
+			wantName: "原创音乐",
+		},
+		{
+			name:     "popular 回落第一页标题",
+			ref:      source.BrowseRef{Source: source.Bilibili, Kind: source.BrowsePopular},
+			wantID:   "bilibili-browse-popular",
+			wantRID:  "browse:popular",
+			wantName: "综合热门",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := svc.ImportBrowsePlaylist(context.Background(), tc.ref, tc.title)
+			if err != nil {
+				t.Fatalf("导入失败: %v", err)
+			}
+			if p.ID != tc.wantID || p.RemoteID != tc.wantRID || p.Title != tc.wantName || p.Kind != "remote" {
+				t.Fatalf("导入结果不符: got=%+v want=(id=%s rid=%s title=%s)", p, tc.wantID, tc.wantRID, tc.wantName)
+			}
+		})
+	}
+
+	rejects := []source.BrowseRef{
+		{Source: source.NetEase, Kind: source.BrowseRadios},
+		{Source: source.NetEase, Kind: source.BrowseRadar},
+		{Source: source.NetEase, Kind: source.BrowseFM},
+		{Source: source.NetEase, Kind: source.BrowseToplist},
+		{Source: source.Bilibili, Kind: source.BrowseRegions},
+		{Source: source.Bilibili, Kind: source.BrowseRegion, ID: "3"},
+		{Source: source.NetEase, Kind: source.BrowseRadio, ID: "not-a-number"},
+	}
+	for _, ref := range rejects {
+		if _, err := svc.ImportBrowsePlaylist(context.Background(), ref, "无效"); err == nil {
+			t.Fatalf("不可导入页面 %s 应被拒绝", ref.String())
+		}
+	}
+}
+
+func TestPreparePlaylistPopulatesBrowseTracksAndMultiPage(t *testing.T) {
+	st := openTestStore(t)
+	track := func(id, title string) source.BrowseEntry {
+		tr := source.Track{Source: source.Bilibili, ExternalID: id, Title: title}
+		return source.BrowseEntry{Title: title, Track: &tr}
+	}
+	bili := &browseFake{
+		baseFake: &baseFake{id: source.Bilibili, caps: source.CapBrowse, logged: false},
+		pages: map[string]map[int]source.BrowsePage{
+			"bilibili:popular": {
+				1: {
+					Title:   "综合热门",
+					HasMore: true,
+					Entries: []source.BrowseEntry{
+						{Title: "非曲目入口", Ref: source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseRanking, ID: "3"}},
+						track("BV1", "热门 1"),
+						track("BV2", "热门 2"),
+					},
+				},
+				2: {
+					Title:   "综合热门",
+					HasMore: false,
+					Entries: []source.BrowseEntry{
+						track("BV3", "热门 3"),
+					},
+				},
+			},
+			"bilibili:ranking:3": {
+				1: {
+					Title:   "音乐榜",
+					HasMore: true,
+					Entries: func() []source.BrowseEntry {
+						out := make([]source.BrowseEntry, 40)
+						for i := range out {
+							out[i] = track("BV-rank-"+strconv.Itoa(i), "排行 "+strconv.Itoa(i))
+						}
+						return out
+					}(),
+				},
+				2: {
+					Title: "音乐榜",
+					Entries: []source.BrowseEntry{
+						track("BV-rank-40", "不应拉取的第 41 首"),
+					},
+				},
+			},
+		},
+	}
+	svc := New(source.NewRegistry(bili), st, nil)
+
+	p, err := svc.ImportBrowsePlaylist(context.Background(), source.BrowseRef{
+		Source: source.Bilibili,
+		Kind:   source.BrowsePopular,
+	}, "综合热门")
+	if err != nil {
+		t.Fatalf("导入热门失败: %v", err)
+	}
+	songs, warn, err := svc.PlaylistSongs(context.Background(), p, false)
+	if err != nil || warn != nil {
+		t.Fatalf("拉取热门曲目失败: err=%v warn=%v", err, warn)
+	}
+	if len(songs) != 3 || songs[0].Title != "热门 1" || songs[2].Title != "热门 3" {
+		t.Fatalf("应拉取两页并忽略非曲目条目: %+v", songs)
+	}
+	if len(bili.calls) != 2 || bili.calls[0] != "bilibili:popular#1" || bili.calls[1] != "bilibili:popular#2" {
+		t.Fatalf("调用页码不符: %+v", bili.calls)
+	}
+
+	// 已有缓存曲目且未强制刷新时，不应重复请求远端。
+	reloaded, err := st.Playlist(p.ID)
+	if err != nil || reloaded.Count != 3 {
+		t.Fatalf("回读歌单计数不符: %+v err=%v", reloaded, err)
+	}
+	bili.calls = nil
+	if _, warn, err := svc.PlaylistSongs(context.Background(), reloaded, false); err != nil || warn != nil {
+		t.Fatalf("复用缓存失败: err=%v warn=%v", err, warn)
+	}
+	if len(bili.calls) != 0 {
+		t.Fatalf("未强制刷新时不应重复请求 Browse: %+v", bili.calls)
+	}
+
+	// 混合歌单引用 browse: 歌单时，未登录也应能刷新。
+	mix, err := st.CreateMixin("发现合集", []string{p.ID})
+	if err != nil {
+		t.Fatalf("建混合歌单失败: %v", err)
+	}
+	if _, warn := svc.PreparePlaylist(context.Background(), mix, false); warn != nil {
+		t.Fatalf("混合歌单刷新 browse 引用失败: %v", warn)
+	}
+	if len(bili.calls) != 2 {
+		t.Fatalf("混合歌单应刷新引用的 browse 歌单: %+v", bili.calls)
+	}
+
+	// 第一页已满 40 首时，即使 HasMore=true 也不再补拉第二页。
+	bili.calls = nil
+	rankPl, err := svc.ImportBrowsePlaylist(context.Background(), source.BrowseRef{
+		Source: source.Bilibili,
+		Kind:   source.BrowseRanking,
+		ID:     "3",
+	}, "音乐榜")
+	if err != nil {
+		t.Fatalf("导入排行榜失败: %v", err)
+	}
+	rankSongs, warn, err := svc.PlaylistSongs(context.Background(), rankPl, false)
+	if err != nil || warn != nil || len(rankSongs) != 40 {
+		t.Fatalf("满 40 首时应止于第一页: len=%d err=%v warn=%v", len(rankSongs), err, warn)
+	}
+	if len(bili.calls) != 1 || bili.calls[0] != "bilibili:ranking:3#1" {
+		t.Fatalf("满 40 首不应请求第二页: %+v", bili.calls)
+	}
+}
+
+func TestCloudPlaylistsAndAddRejectReadOnlyRemoteID(t *testing.T) {
+	src := &writerFake{
+		baseFake: &baseFake{
+			id:     source.NetEase,
+			caps:   source.CapPlaylistWrite,
+			logged: true,
+			playlists: []source.Playlist{
+				{ID: "netease-pl-1", Source: source.NetEase, RemoteID: "1", Title: "我喜欢的音乐"},
+				{ID: "netease-daily", Source: source.NetEase, RemoteID: "daily", Title: "每日推荐"},
+				{ID: "netease-browse-radio-9", Source: source.NetEase, RemoteID: "browse:radio:9", Title: "电台"},
+			},
+		},
+	}
+	svc := New(source.NewRegistry(src), nil, nil)
+
+	lists, err := svc.CloudPlaylists(context.Background(), source.NetEase)
+	if err != nil {
+		t.Fatalf("读取可写云端歌单失败: %v", err)
+	}
+	if len(lists) != 1 || lists[0].RemoteID != "1" {
+		t.Fatalf("应过滤只读动态歌单: %+v", lists)
+	}
+
+	song := store.Song{Source: string(source.NetEase), RemoteID: "100", Title: "歌"}
+	if err := svc.AddToCloudPlaylist(context.Background(), song, "daily"); err == nil {
+		t.Fatal("写入 daily 应报错")
+	}
+	if err := svc.AddToCloudPlaylist(context.Background(), song, "browse:radio:9"); err == nil {
+		t.Fatal("写入 browse: 歌单应报错")
+	}
+	if src.writes != 0 {
+		t.Fatalf("只读校验拦截前不应调用写入接口: writes=%d", src.writes)
+	}
+	if err := svc.AddToCloudPlaylist(context.Background(), song, "1"); err != nil || src.writes != 1 {
+		t.Fatalf("写入普通云端歌单应成功: err=%v writes=%d", err, src.writes)
+	}
+}
+
+func TestSearchTyped(t *testing.T) {
+	okSrc := &typedSearchFake{
+		baseFake: &baseFake{id: source.NetEase, caps: source.CapSearch},
+		res: source.TypedSearchResult{
+			Entries: []source.BrowseEntry{
+				{Title: "声音 1", Ref: source.BrowseRef{Source: source.NetEase, Kind: source.BrowseRadio, ID: "10"}},
+			},
+			HasMore: true,
+		},
+	}
+	badSrc := &typedSearchFake{
+		baseFake: &baseFake{id: source.Bilibili, caps: source.CapSearch},
+		err:      errors.New("timeout"),
+	}
+	plainSrc := &baseFake{id: "plain", caps: source.CapSearch}
+	svc := New(source.NewRegistry(okSrc, badSrc, plainSrc), nil, nil)
+
+	got, err := svc.SearchTyped(context.Background(), "播客", source.SearchRadios, 1, "")
+	if err != nil || got.Warn == nil || !got.HasMore || len(got.Entries) != 1 || got.Entries[0].Title != "声音 1" {
+		t.Fatalf("部分失败结果不符: %+v err=%v", got, err)
+	}
+
+	single, err := svc.SearchTyped(context.Background(), "播客", source.SearchRadios, 1, source.NetEase)
+	if err != nil || single.Warn != nil || !single.HasMore || len(single.Entries) != 1 {
+		t.Fatalf("单源结果不符: %+v err=%v", single, err)
+	}
+
+	if _, err := svc.SearchTyped(context.Background(), "播客", source.SearchRadios, 1, "plain"); err == nil {
+		t.Fatal("不支持 TypedSearcher 的音源应报错")
+	}
+	if _, err := svc.SearchTyped(context.Background(), "播客", source.SearchRadios, 1, "missing"); err == nil {
+		t.Fatal("未知音源应报错")
+	}
+	if _, err := svc.SearchTyped(context.Background(), "播客", source.SearchRadios, 1, source.Bilibili); err == nil {
+		t.Fatal("指定源失败时应返回错误")
+	}
+}
+
+func TestPersonalFM(t *testing.T) {
+	plain := &baseFake{id: source.Bilibili}
+	fmSrc := &fmFake{
+		baseFake: &baseFake{id: source.NetEase, logged: true},
+		tracks: []source.Track{
+			{Source: source.NetEase, ExternalID: "101", Title: "漫游 1", Artist: "歌手 A", Duration: 210},
+			{Source: source.NetEase, ExternalID: "102", Title: "漫游 2", Artist: "歌手 B", Duration: 180},
+		},
+	}
+	svc := New(source.NewRegistry(plain, fmSrc), nil, nil)
+
+	// id 为空时自动回落到首个实现 FMProvider 的音源。
+	songs, err := svc.PersonalFM(context.Background(), "")
+	if err != nil || len(songs) != 2 || songs[0].Title != "漫游 1" || songs[1].ID != "netease:102:1" {
+		t.Fatalf("默认私人 FM 结果不符: %+v err=%v", songs, err)
+	}
+
+	songs, err = svc.PersonalFM(context.Background(), source.NetEase)
+	if err != nil || len(songs) != 2 {
+		t.Fatalf("指定音源私人 FM 结果不符: %+v err=%v", songs, err)
+	}
+
+	if _, err := svc.PersonalFM(context.Background(), source.Bilibili); err == nil {
+		t.Fatal("不支持私人 FM 的音源应报错")
+	}
+	if _, err := svc.PersonalFM(context.Background(), "missing"); err == nil {
+		t.Fatal("未知音源应报错")
+	}
+
+	fmSrc.err = source.ErrSessionExpired
+	if _, err := svc.PersonalFM(context.Background(), source.NetEase); !errors.Is(err, source.ErrSessionExpired) {
+		t.Fatalf("应透传底层错误: %v", err)
 	}
 }

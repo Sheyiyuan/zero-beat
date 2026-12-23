@@ -104,6 +104,123 @@ func (s *Service) Search(ctx context.Context, keyword string, page int, filter s
 	return out, nil
 }
 
+// TypedSearchResult 是合并多源按类型搜索（如播客/声音）后的结果。
+type TypedSearchResult struct {
+	Entries []source.BrowseEntry
+	HasMore bool
+	Warn    error
+}
+
+// SearchTyped 并发按类型搜索支持 TypedSearcher 的音源；单源失败只告警，全部失败才返回错误。
+func (s *Service) SearchTyped(ctx context.Context, keyword string, kind source.SearchKind, page int, only source.ID) (TypedSearchResult, error) {
+	var out TypedSearchResult
+	if s.sources == nil {
+		return out, fmt.Errorf("没有可用的音源")
+	}
+	kind = source.ParseSearchKind(string(kind))
+	if page <= 0 {
+		page = 1
+	}
+	var list []source.TypedSearcher
+	if only == "" {
+		for _, src := range s.sources.All() {
+			if ts, ok := src.(source.TypedSearcher); ok {
+				list = append(list, ts)
+			}
+		}
+		if len(list) == 0 {
+			return out, fmt.Errorf("没有支持该搜索类型的音源")
+		}
+	} else {
+		src := s.sources.Get(only)
+		if src == nil {
+			return out, fmt.Errorf("未知音源 %q", only)
+		}
+		ts, ok := src.(source.TypedSearcher)
+		if !ok {
+			return out, fmt.Errorf("%s 不支持按类型搜索", src.Name())
+		}
+		list = []source.TypedSearcher{ts}
+	}
+
+	type result struct {
+		page source.TypedSearchResult
+		err  error
+	}
+	results := make([]result, len(list))
+	var wg sync.WaitGroup
+	wg.Add(len(list))
+	for i, ts := range list {
+		go func(i int, ts source.TypedSearcher) {
+			defer wg.Done()
+			p, err := ts.SearchTyped(ctx, keyword, kind, page)
+			results[i] = result{page: p, err: err}
+		}(i, ts)
+	}
+	wg.Wait()
+
+	var errs []string
+	for _, r := range results {
+		if r.err != nil {
+			errs = append(errs, r.err.Error())
+			continue
+		}
+		out.Entries = append(out.Entries, r.page.Entries...)
+		if r.page.HasMore {
+			out.HasMore = true
+		}
+	}
+	switch {
+	case len(errs) == len(list):
+		return out, fmt.Errorf("搜索失败：%s", joinErrors(errs))
+	case len(errs) > 0:
+		out.Warn = fmt.Errorf("部分音源搜索失败：%s", joinErrors(errs))
+	}
+	return out, nil
+}
+
+// PersonalFM 从指定音源（或首个支持 FMProvider 的音源）读取一批私人 FM 曲目。
+func (s *Service) PersonalFM(ctx context.Context, id source.ID) ([]store.Song, error) {
+	if s.sources == nil {
+		return nil, fmt.Errorf("没有可用的音源")
+	}
+	var (
+		src source.Source
+		fm  source.FMProvider
+	)
+	if id != "" {
+		src = s.sources.Get(id)
+		if src == nil {
+			return nil, fmt.Errorf("未知音源 %q", id)
+		}
+		var ok bool
+		fm, ok = src.(source.FMProvider)
+		if !ok {
+			return nil, fmt.Errorf("%s 不支持私人 FM", src.Name())
+		}
+	} else {
+		for _, candidate := range s.sources.All() {
+			if provider, ok := candidate.(source.FMProvider); ok {
+				src = candidate
+				fm = provider
+				break
+			}
+		}
+		if fm == nil {
+			return nil, fmt.Errorf("没有支持私人 FM 的音源")
+		}
+	}
+	tracks, err := fm.PersonalFM(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%s 私人 FM 读取失败：%w", src.Name(), err)
+	}
+	songs := make([]store.Song, 0, len(tracks))
+	for _, t := range tracks {
+		songs = append(songs, SongFromTrack(t))
+	}
+	return songs, nil
+}
+
 // RefFromSong 把持久化歌曲转成音源定位信息。
 func RefFromSong(song store.Song) source.Ref {
 	return source.Ref{

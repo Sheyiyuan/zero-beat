@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	apiHost      = "https://api.bilibili.com"
-	passportHost = "https://passport.bilibili.com"
-	defaultUA    = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+	apiHost            = "https://api.bilibili.com"
+	passportHost       = "https://passport.bilibili.com"
+	defaultUA          = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+	buvidRetryInterval = 10 * time.Minute
 )
 
 // APIError 是 B 站接口返回的业务错误。
@@ -48,7 +49,8 @@ func asAPIError(err error, target **APIError) bool {
 
 // Client 是 B 站 API 客户端。
 type Client struct {
-	http *http.Client
+	http    *http.Client
+	baseURL string
 
 	mu      sync.RWMutex
 	cookies map[string]string
@@ -57,20 +59,40 @@ type Client struct {
 	wbiMu   sync.Mutex
 	wbiKey  string
 	wbiTime time.Time
+
+	buvidMu        sync.Mutex
+	buvidAttempted time.Time
 }
 
 // New 创建客户端。
 func New() *Client {
 	return &Client{
 		http:    &http.Client{Timeout: 20 * time.Second},
+		baseURL: apiHost,
 		cookies: map[string]string{},
 	}
+}
+
+// SetBaseURL 覆盖默认 API 域名（主要用于测试指向本地 mock 服务）。
+func (c *Client) SetBaseURL(rawURL string) {
+	c.mu.Lock()
+	c.baseURL = strings.TrimRight(strings.TrimSpace(rawURL), "/")
+	c.mu.Unlock()
+}
+
+func (c *Client) apiBase() string {
+	c.mu.RLock()
+	base := c.baseURL
+	c.mu.RUnlock()
+	if base != "" {
+		return base
+	}
+	return apiHost
 }
 
 // SetCookies 覆盖全部 cookie。
 func (c *Client) SetCookies(cookies map[string]string) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.cookies = make(map[string]string, len(cookies))
 	for k, v := range cookies {
 		c.cookies[k] = v
@@ -78,6 +100,11 @@ func (c *Client) SetCookies(cookies map[string]string) {
 	c.wbiMu.Lock()
 	c.wbiKey = ""
 	c.wbiMu.Unlock()
+	c.mu.Unlock()
+
+	c.buvidMu.Lock()
+	c.buvidAttempted = time.Time{}
+	c.buvidMu.Unlock()
 }
 
 // Cookies 返回当前 cookie 的副本。
@@ -96,6 +123,78 @@ func (c *Client) LoggedIn() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.cookies["SESSDATA"] != ""
+}
+
+func (c *Client) hasCookie(name string) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.cookies[name] != ""
+}
+
+// ensureBuvid 惰性拉取匿名 buvid3 / buvid4，降低热门、榜单与 WBI 接口触发风控的概率。
+// 若已存在 buvid3 或短期内已尝试过则直接跳过；拉取失败时静默降级，不阻塞调用方，且绝不覆盖已有 cookie。
+func (c *Client) ensureBuvid(ctx context.Context) {
+	if c.hasCookie("buvid3") {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	c.buvidMu.Lock()
+	defer c.buvidMu.Unlock()
+	if c.hasCookie("buvid3") {
+		return
+	}
+	if !c.buvidAttempted.IsZero() && time.Since(c.buvidAttempted) < buvidRetryInterval {
+		return
+	}
+	c.buvidAttempted = time.Now()
+
+	req, err := c.newRequest(ctx, c.apiBase()+"/x/frontend/finger/spi", "https://www.bilibili.com")
+	if err != nil {
+		return
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return
+	}
+	var env struct {
+		Code int `json:"code"`
+		Data struct {
+			B3 string `json:"b_3"`
+			B4 string `json:"b_4"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil || env.Code != 0 {
+		return
+	}
+	b3 := strings.TrimSpace(env.Data.B3)
+	b4 := strings.TrimSpace(env.Data.B4)
+	if b3 == "" && b4 == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cookies == nil {
+		c.cookies = map[string]string{}
+	}
+	if b3 != "" && c.cookies["buvid3"] == "" {
+		c.cookies["buvid3"] = b3
+	}
+	if b4 != "" && c.cookies["buvid4"] == "" {
+		c.cookies["buvid4"] = b4
+	}
 }
 
 // User 返回缓存的用户信息。
