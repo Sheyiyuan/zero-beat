@@ -2,12 +2,16 @@ package wire
 
 import (
 	"encoding/json"
+	"errors"
+	"github.com/sheyiyuan/zero-beat/core/app"
+	"github.com/sheyiyuan/zero-beat/core/lyrics"
 	"github.com/sheyiyuan/zero-beat/core/media"
 	"github.com/sheyiyuan/zero-beat/core/player"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
 	coresync "github.com/sheyiyuan/zero-beat/core/sync"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -152,10 +156,66 @@ func TestValidatedInputConversions(t *testing.T) {
 			t.Errorf("accepted invalid ref: %+v", v)
 		}
 	}
-	if got, err := (BrowseRef{Source: "netease", Kind: "radios"}).Core(); err != nil || got.Kind != source.BrowseRadios {
-		t.Fatal(got, err)
+	validBrowseRefs := []BrowseRef{
+		{Source: "netease", Kind: "radios"},
+		{Source: "netease", Kind: "daily"},
+		{Source: "netease", Kind: "radar"},
+		{Source: "netease", Kind: "toplist"},
+		{Source: "netease", Kind: "fm"},
+		{Source: "netease", Kind: "radio-sub"},
+		{Source: "netease", Kind: "radio-recommend"},
+		{Source: "netease", Kind: "radio-categories"},
+		{Source: "netease", Kind: "radio-category", ID: "2001"},
+		{Source: "netease", Kind: "radio-programs"},
+		{Source: "netease", Kind: "artist", ID: "6452"},
+		{Source: "netease", Kind: "user", ID: "32953014"},
+		{Source: "netease", Kind: "user-programs", ID: "32953014"},
+		{Source: "netease", Kind: "radio", ID: "99"},
+		{Source: "netease", Kind: "playlist", ID: "100"},
+		{Source: "bilibili", Kind: "popular"},
+		{Source: "bilibili", Kind: "ranking", ID: "0"},
+		{Source: "bilibili", Kind: "ranking", ID: "3"},
+		{Source: "bilibili", Kind: "region", ID: "31"},
+		{Source: "bilibili", Kind: "regions"},
+		{Source: "bilibili", Kind: "user", ID: "17"},
 	}
-	for _, v := range []BrowseRef{{Source: "netease", Kind: "radios", ID: "1"}, {Source: "netease", Kind: "artist"}, {Source: "netease", Kind: "future", ID: "1"}} {
+	for _, v := range validBrowseRefs {
+		got, err := v.Core()
+		if err != nil {
+			t.Errorf("rejected valid browse ref %+v: %v", v, err)
+			continue
+		}
+		if string(got.Source) != string(v.Source) || string(got.Kind) != string(v.Kind) || got.ID != v.ID {
+			t.Errorf("browse ref mismatch: got %+v want %+v", got, v)
+		}
+	}
+	invalidBrowseRefs := []BrowseRef{
+		{Source: "netease", Kind: "radios", ID: "1"},
+		{Source: "netease", Kind: "daily", ID: "1"},
+		{Source: "netease", Kind: "radar", ID: "1"},
+		{Source: "netease", Kind: "toplist", ID: "1"},
+		{Source: "netease", Kind: "fm", ID: "1"},
+		{Source: "netease", Kind: "artist"},
+		{Source: "netease", Kind: "artist", ID: "0"},
+		{Source: "netease", Kind: "artist", ID: "-5"},
+		{Source: "netease", Kind: "artist", ID: "abc"},
+		{Source: "netease", Kind: "radio-category"},
+		{Source: "netease", Kind: "popular"},
+		{Source: "netease", Kind: "future", ID: "1"},
+		{Source: "bilibili", Kind: "popular", ID: "1"},
+		{Source: "bilibili", Kind: "regions", ID: "1"},
+		{Source: "bilibili", Kind: "ranking"},
+		{Source: "bilibili", Kind: "ranking", ID: "-1"},
+		{Source: "bilibili", Kind: "ranking", ID: "music"},
+		{Source: "bilibili", Kind: "region"},
+		{Source: "bilibili", Kind: "region", ID: "0"},
+		{Source: "bilibili", Kind: "region", ID: "-3"},
+		{Source: "bilibili", Kind: "region", ID: "abc"},
+		{Source: "bilibili", Kind: "daily"},
+		{Source: "local", Kind: "daily"},
+		{Source: "", Kind: "daily"},
+	}
+	for _, v := range invalidBrowseRefs {
 		if _, err := v.Core(); err == nil {
 			t.Errorf("accepted invalid browse ref: %+v", v)
 		}
@@ -179,5 +239,122 @@ func TestValidatedInputConversions(t *testing.T) {
 		if _, err := v.Core(); err == nil {
 			t.Errorf("accepted invalid clip: %+v", v)
 		}
+	}
+}
+
+func TestSchemaEnumsBrowseAndSearchKinds(t *testing.T) {
+	wantBrowse := []string{
+		"artist", "user", "user-programs", "radio", "radios", "playlist",
+		"daily", "radar", "toplist", "fm",
+		"radio-sub", "radio-recommend", "radio-categories", "radio-category", "radio-programs",
+		"popular", "ranking", "region", "regions",
+	}
+	wantSearch := []string{"track", "radio", "program"}
+	found := map[string][]string{}
+	for _, e := range Enums {
+		found[e.Name] = e.Values
+	}
+	if !reflect.DeepEqual(found["BrowseKind"], wantBrowse) {
+		t.Fatalf("BrowseKind enum = %v, want %v", found["BrowseKind"], wantBrowse)
+	}
+	if !reflect.DeepEqual(found["SearchKind"], wantSearch) {
+		t.Fatalf("SearchKind enum = %v, want %v", found["SearchKind"], wantSearch)
+	}
+}
+
+func TestBrowseCoverImportableAndTypedSearchProjection(t *testing.T) {
+	track := source.Track{Source: source.NetEase, ExternalID: "program:42", Title: "声音", Cover: "https://example.invalid/track.jpg"}
+	ref := source.BrowseRef{Source: source.NetEase, Kind: source.BrowseRadio, ID: "99"}
+	entry := FromBrowseEntry(source.BrowseEntry{Title: "电台", Subtitle: "主播", Cover: "https://example.invalid/radio.jpg", Ref: ref})
+	if entry.Cover != "https://example.invalid/radio.jpg" || entry.Ref == nil || entry.Ref.Kind != "radio" {
+		t.Fatalf("browse entry cover/ref: %+v", entry)
+	}
+	playable := FromBrowseEntry(source.BrowseEntry{Title: track.Title, Cover: track.Cover, Track: &track})
+	if playable.Cover != track.Cover || playable.Track == nil {
+		t.Fatalf("playable entry cover/track: %+v", playable)
+	}
+
+	rawPage := source.BrowsePage{
+		Title: "排行榜",
+		Entries: []source.BrowseEntry{
+			{Title: "电台", Cover: "https://example.invalid/radio.jpg", Ref: ref},
+		},
+		Page:    1,
+		HasMore: true,
+	}
+	if p := FromBrowsePage(rawPage); p.Importable {
+		t.Fatalf("FromBrowsePage default Importable = true, want false")
+	}
+	for _, tc := range []struct {
+		ref  source.BrowseRef
+		want bool
+	}{
+		{source.BrowseRef{Source: source.NetEase, Kind: source.BrowseDaily}, true},
+		{source.BrowseRef{Source: source.NetEase, Kind: source.BrowseRadio, ID: "99"}, true},
+		{source.BrowseRef{Source: source.Bilibili, Kind: source.BrowsePopular}, true},
+		{source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseRanking, ID: "0"}, true},
+		{source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseRegion, ID: "31"}, true},
+		{source.BrowseRef{Source: source.NetEase, Kind: source.BrowseRadar}, false},
+		{source.BrowseRef{Source: source.NetEase, Kind: source.BrowseToplist}, false},
+		{source.BrowseRef{Source: source.NetEase, Kind: source.BrowseFM}, false},
+		{source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseRegions}, false},
+	} {
+		got := FromBrowsePageFor(rawPage, tc.ref)
+		if got.Importable != tc.want {
+			t.Errorf("FromBrowsePageFor(%s).Importable = %v, want %v", tc.ref, got.Importable, tc.want)
+		}
+		if _, err := Marshal(got); err != nil {
+			t.Errorf("Marshal(BrowsePage for %s): %v", tc.ref, err)
+		}
+	}
+
+	ts := FromTypedSearch(app.TypedSearchResult{
+		Entries: []source.BrowseEntry{
+			{Title: "电台", Cover: "https://example.invalid/radio.jpg", Ref: ref},
+			{Title: track.Title, Cover: track.Cover, Track: &track},
+		},
+		HasMore: true,
+		Warn:    errors.New("部分音源搜索失败"),
+	})
+	if len(ts.Entries) != 2 || ts.Entries[0].Cover != "https://example.invalid/radio.jpg" || !ts.HasMore || ts.Warning != "部分音源搜索失败" {
+		t.Fatalf("typed search projection: %+v", ts)
+	}
+	if _, err := Marshal(ts); err != nil {
+		t.Fatalf("Marshal(TypedSearchPage): %v", err)
+	}
+
+	emptyTS := FromTypedSearch(app.TypedSearchResult{})
+	if emptyTS.Entries == nil || len(emptyTS.Entries) != 0 || emptyTS.HasMore || emptyTS.Warning != "" {
+		t.Fatalf("empty typed search projection: %+v", emptyTS)
+	}
+	if _, err := Marshal(emptyTS); err != nil {
+		t.Fatalf("Marshal(empty TypedSearchPage): %v", err)
+	}
+}
+
+func TestLyricLineWordsProjection(t *testing.T) {
+	plain := FromLyricLine(lyrics.Line{StartMS: 1200, Text: "普通行"})
+	if plain.StartMS != 1200 || plain.EndMS != 0 || plain.Words == nil || len(plain.Words) != 0 {
+		t.Fatalf("plain lyric projection: %+v", plain)
+	}
+	if _, err := Marshal(plain); err != nil {
+		t.Fatalf("Marshal(plain LyricLine): %v", err)
+	}
+
+	yrc := FromLyricLine(lyrics.Line{
+		StartMS:     1234,
+		EndMS:       2234,
+		Text:        "你好",
+		Translation: "Hello",
+		Words: []lyrics.Word{
+			{StartMS: 1234, DurationMS: 450, Text: "你"},
+			{StartMS: 1684, DurationMS: 550, Text: "好"},
+		},
+	})
+	if yrc.EndMS != 2234 || len(yrc.Words) != 2 || yrc.Words[0].DurationMS != 450 || yrc.Words[1].Text != "好" {
+		t.Fatalf("yrc lyric projection: %+v", yrc)
+	}
+	if _, err := Marshal(yrc); err != nil {
+		t.Fatalf("Marshal(yrc LyricLine): %v", err)
 	}
 }

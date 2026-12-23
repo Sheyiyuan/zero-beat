@@ -70,6 +70,19 @@ final class BrowseKind {
   static const valueRadio = BrowseKind('radio');
   static const valueRadios = BrowseKind('radios');
   static const valuePlaylist = BrowseKind('playlist');
+  static const valueDaily = BrowseKind('daily');
+  static const valueRadar = BrowseKind('radar');
+  static const valueToplist = BrowseKind('toplist');
+  static const valueFm = BrowseKind('fm');
+  static const valueRadioSub = BrowseKind('radio-sub');
+  static const valueRadioRecommend = BrowseKind('radio-recommend');
+  static const valueRadioCategories = BrowseKind('radio-categories');
+  static const valueRadioCategory = BrowseKind('radio-category');
+  static const valueRadioPrograms = BrowseKind('radio-programs');
+  static const valuePopular = BrowseKind('popular');
+  static const valueRanking = BrowseKind('ranking');
+  static const valueRegion = BrowseKind('region');
+  static const valueRegions = BrowseKind('regions');
   static const Set<String> knownValues = {
     'artist',
     'user',
@@ -77,10 +90,39 @@ final class BrowseKind {
     'radio',
     'radios',
     'playlist',
+    'daily',
+    'radar',
+    'toplist',
+    'fm',
+    'radio-sub',
+    'radio-recommend',
+    'radio-categories',
+    'radio-category',
+    'radio-programs',
+    'popular',
+    'ranking',
+    'region',
+    'regions',
   };
   bool get isKnown => knownValues.contains(value);
   @override
   bool operator ==(Object other) => other is BrowseKind && value == other.value;
+  @override
+  int get hashCode => value.hashCode;
+  @override
+  String toString() => value;
+}
+
+final class SearchKind {
+  const SearchKind(this.value);
+  final String value;
+  static const valueTrack = SearchKind('track');
+  static const valueRadio = SearchKind('radio');
+  static const valueProgram = SearchKind('program');
+  static const Set<String> knownValues = {'track', 'radio', 'program'};
+  bool get isKnown => knownValues.contains(value);
+  @override
+  bool operator ==(Object other) => other is SearchKind && value == other.value;
   @override
   int get hashCode => value.hashCode;
   @override
@@ -1300,6 +1342,36 @@ final class SearchPage {
   };
 }
 
+final class TypedSearchPage {
+  final List<BrowseEntry> entries;
+  final bool hasMore;
+  final String warning;
+  TypedSearchPage({
+    required List<BrowseEntry> entries,
+    required bool hasMore,
+    required String warning,
+  }) : entries = List<BrowseEntry>.unmodifiable(entries),
+       hasMore = hasMore,
+       warning = warning;
+  factory TypedSearchPage.fromJson(Map<String, Object?> json) =>
+      TypedSearchPage(
+        entries: readList(json['entries'], 'TypedSearchPage.entries')
+            .map(
+              (item) => BrowseEntry.fromJson(
+                readObject(item, 'TypedSearchPage.entries[]'),
+              ),
+            )
+            .toList(),
+        hasMore: readBool(json['has_more'], 'TypedSearchPage.has_more'),
+        warning: readString(json['warning'], 'TypedSearchPage.warning'),
+      );
+  Map<String, Object?> toJson() => {
+    'entries': entries.map((item) => item.toJson()).toList(),
+    'has_more': hasMore,
+    'warning': warning,
+  };
+}
+
 final class RelatedPage {
   final List<Candidate> candidates;
   RelatedPage({required List<Candidate> candidates})
@@ -1596,26 +1668,63 @@ final class StreamInfo {
   };
 }
 
-final class LyricLine {
+final class LyricWord {
   final int startMs;
+  final int durationMs;
   final String text;
-  final String translation;
-  LyricLine({
+  LyricWord({
     required int startMs,
+    required int durationMs,
     required String text,
-    required String translation,
   }) : startMs = startMs,
-       text = text,
-       translation = translation;
-  factory LyricLine.fromJson(Map<String, Object?> json) => LyricLine(
-    startMs: readInt(json['start_ms'], 'LyricLine.start_ms'),
-    text: readString(json['text'], 'LyricLine.text'),
-    translation: readString(json['translation'], 'LyricLine.translation'),
+       durationMs = durationMs,
+       text = text;
+  factory LyricWord.fromJson(Map<String, Object?> json) => LyricWord(
+    startMs: readInt(json['start_ms'], 'LyricWord.start_ms'),
+    durationMs: readInt(json['duration_ms'], 'LyricWord.duration_ms'),
+    text: readString(json['text'], 'LyricWord.text'),
   );
   Map<String, Object?> toJson() => {
     'start_ms': writeInt(startMs),
+    'duration_ms': writeInt(durationMs),
+    'text': text,
+  };
+}
+
+final class LyricLine {
+  final int startMs;
+  final int endMs;
+  final String text;
+  final String translation;
+  final List<LyricWord> words;
+  LyricLine({
+    required int startMs,
+    required int endMs,
+    required String text,
+    required String translation,
+    required List<LyricWord> words,
+  }) : startMs = startMs,
+       endMs = endMs,
+       text = text,
+       translation = translation,
+       words = List<LyricWord>.unmodifiable(words);
+  factory LyricLine.fromJson(Map<String, Object?> json) => LyricLine(
+    startMs: readInt(json['start_ms'], 'LyricLine.start_ms'),
+    endMs: readInt(json['end_ms'], 'LyricLine.end_ms'),
+    text: readString(json['text'], 'LyricLine.text'),
+    translation: readString(json['translation'], 'LyricLine.translation'),
+    words: readList(json['words'], 'LyricLine.words')
+        .map(
+          (item) => LyricWord.fromJson(readObject(item, 'LyricLine.words[]')),
+        )
+        .toList(),
+  );
+  Map<String, Object?> toJson() => {
+    'start_ms': writeInt(startMs),
+    'end_ms': writeInt(endMs),
     'text': text,
     'translation': translation,
+    'words': words.map((item) => item.toJson()).toList(),
   };
 }
 
@@ -1645,15 +1754,18 @@ final class BrowseRef {
 final class BrowseEntry {
   final String title;
   final String subtitle;
+  final String cover;
   final BrowseRef? ref;
   final Track? track;
   BrowseEntry({
     required String title,
     required String subtitle,
+    required String cover,
     BrowseRef? ref,
     Track? track,
   }) : title = title,
        subtitle = subtitle,
+       cover = cover,
        ref = ref,
        track = track {
     if ((ref == null) == (track == null)) {
@@ -1665,6 +1777,7 @@ final class BrowseEntry {
   factory BrowseEntry.fromJson(Map<String, Object?> json) => BrowseEntry(
     title: readString(json['title'], 'BrowseEntry.title'),
     subtitle: readString(json['subtitle'], 'BrowseEntry.subtitle'),
+    cover: readString(json['cover'], 'BrowseEntry.cover'),
     ref: json['ref'] == null
         ? null
         : BrowseRef.fromJson(readObject(json['ref'], 'BrowseEntry.ref')),
@@ -1675,6 +1788,7 @@ final class BrowseEntry {
   Map<String, Object?> toJson() => {
     'title': title,
     'subtitle': subtitle,
+    'cover': cover,
     'ref': ref == null ? null : ref!.toJson(),
     'track': track == null ? null : track!.toJson(),
   };
@@ -1688,6 +1802,7 @@ final class BrowsePage {
   final List<BrowseEntry> entries;
   final int page;
   final bool hasMore;
+  final bool importable;
   BrowsePage({
     required String title,
     required String description,
@@ -1696,13 +1811,15 @@ final class BrowsePage {
     required List<BrowseEntry> entries,
     required int page,
     required bool hasMore,
+    required bool importable,
   }) : title = title,
        description = description,
        cover = cover,
        notice = notice,
        entries = List<BrowseEntry>.unmodifiable(entries),
        page = page,
-       hasMore = hasMore;
+       hasMore = hasMore,
+       importable = importable;
   factory BrowsePage.fromJson(Map<String, Object?> json) => BrowsePage(
     title: readString(json['title'], 'BrowsePage.title'),
     description: readString(json['description'], 'BrowsePage.description'),
@@ -1716,6 +1833,7 @@ final class BrowsePage {
         .toList(),
     page: readInt(json['page'], 'BrowsePage.page'),
     hasMore: readBool(json['has_more'], 'BrowsePage.has_more'),
+    importable: readBool(json['importable'], 'BrowsePage.importable'),
   );
   Map<String, Object?> toJson() => {
     'title': title,
@@ -1725,6 +1843,7 @@ final class BrowsePage {
     'entries': entries.map((item) => item.toJson()).toList(),
     'page': writeInt(page),
     'has_more': hasMore,
+    'importable': importable,
   };
 }
 

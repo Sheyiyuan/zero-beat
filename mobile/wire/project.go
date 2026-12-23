@@ -91,8 +91,11 @@ func FromEngineStream(v media.Stream) EngineStream {
 func FromSourceStream(v source.Stream) StreamInfo {
 	return StreamInfo{v.Codec, v.Duration.Milliseconds(), timestamp(v.ExpiresAt), v.Quality, 0, 0}
 }
+func FromLyricWord(v lyrics.Word) LyricWord {
+	return LyricWord{v.StartMS, v.DurationMS, v.Text}
+}
 func FromLyricLine(v lyrics.Line) LyricLine {
-	return LyricLine{int64(v.StartMS), v.Text, v.Translation}
+	return LyricLine{int64(v.StartMS), v.EndMS, v.Text, v.Translation, items(v.Words, FromLyricWord)}
 }
 func FromBrowseRef(v source.BrowseRef) *BrowseRef {
 	if v.Source == "" && v.Kind == "" && v.ID == "" {
@@ -106,10 +109,29 @@ func FromBrowseEntry(v source.BrowseEntry) BrowseEntry {
 		t := FromTrack(*v.Track)
 		track = &t
 	}
-	return BrowseEntry{v.Title, v.Subtitle, FromBrowseRef(v.Ref), track}
+	return BrowseEntry{
+		Title:    v.Title,
+		Subtitle: v.Subtitle,
+		Cover:    v.Cover,
+		Ref:      FromBrowseRef(v.Ref),
+		Track:    track,
+	}
 }
 func FromBrowsePage(v source.BrowsePage) BrowsePage {
-	return BrowsePage{v.Title, v.Description, v.Cover, v.Notice, items(v.Entries, FromBrowseEntry), v.Page, v.HasMore}
+	return BrowsePage{
+		Title:       v.Title,
+		Description: v.Description,
+		Cover:       v.Cover,
+		Notice:      v.Notice,
+		Entries:     items(v.Entries, FromBrowseEntry),
+		Page:        v.Page,
+		HasMore:     v.HasMore,
+	}
+}
+func FromBrowsePageFor(v source.BrowsePage, ref source.BrowseRef) BrowsePage {
+	out := FromBrowsePage(v)
+	out.Importable = source.CanImportBrowseRef(ref)
+	return out
 }
 func FromProfiles(v []source.BrowseEntry) ProfileList { return ProfileList{items(v, FromBrowseEntry)} }
 func FromCommentQuote(v source.CommentQuote) CommentQuote {
@@ -269,6 +291,17 @@ func FromLyricPreview(v app.LyricPreview) LyricPreview {
 }
 func FromSearchResult(v app.SearchResult) SearchResult {
 	return SearchResult{items(v.Candidates, FromCandidate), v.Pages, v.Warn != nil}
+}
+func FromTypedSearch(v app.TypedSearchResult) TypedSearchPage {
+	warn := ""
+	if v.Warn != nil {
+		warn = v.Warn.Error()
+	}
+	return TypedSearchPage{
+		Entries: items(v.Entries, FromBrowseEntry),
+		HasMore: v.HasMore,
+		Warning: warn,
+	}
 }
 func FromLibraryScan(v app.LibraryScan) LibraryScan {
 	return LibraryScan{FromPlaylist(v.Playlist), v.Subdirs, v.Scanned, v.Added, v.Reused, v.Missing, len(v.Warnings)}

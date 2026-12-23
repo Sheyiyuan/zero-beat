@@ -271,6 +271,24 @@ void main() {
     !normalized(status.toJson()).contains('secret'),
     'raw diagnostics never reach UI',
   );
+  final plainLyric = LyricLine.fromJson(byName['lyric']!);
+  expect(
+    plainLyric.endMs == 0 && plainLyric.words.isEmpty,
+    'plain LRC lyric line has zero endMs and empty words',
+  );
+  final yrcLyric = LyricLine.fromJson(byName['lyric-yrc']!);
+  expect(
+    yrcLyric.startMs == 1234 &&
+        yrcLyric.endMs == 2234 &&
+        yrcLyric.words.length == 3 &&
+        yrcLyric.words.first.durationMs == 320 &&
+        yrcLyric.words.first.text == '在',
+    'YRC lyric line word timings',
+  );
+  immutable(
+    () => yrcLyric.words.add(LyricWord(startMs: 0, durationMs: 0, text: '')),
+    'lyric words',
+  );
 
   stdout.writeln(
     'Passed $_checks checks; ${fixtures.length} Go-generated parity fixtures.',

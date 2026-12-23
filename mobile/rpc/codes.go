@@ -13,7 +13,6 @@ const (
 	Version         = "2.0"
 	APIVersion      = 1
 	RepoVersion     = 3
-	GUIVersion      = "0.1.0-dev"
 	MaxFrame        = 8 << 20
 	MaxHelloFrame   = 16 << 10
 	MaxPendingHello = 8
@@ -24,6 +23,9 @@ const (
 	SlowNotice      = 5 * time.Second
 	ReliableQueue   = 64
 )
+
+// GUIVersion 默认与 mobile/app/pubspec.yaml 对齐，构建脚本可通过 -ldflags 注入。
+var GUIVersion = "0.1.2+3"
 
 const (
 	CodeParse          = -32700

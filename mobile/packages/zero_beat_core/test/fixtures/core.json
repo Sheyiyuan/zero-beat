@@ -248,8 +248,10 @@
         "lines": [
           {
             "start_ms": 1234,
+            "end_ms": 0,
             "text": "在路上",
-            "translation": ""
+            "translation": "",
+            "words": []
           }
         ],
         "offset_ms": -456,
@@ -303,8 +305,10 @@
         "lines": [
           {
             "start_ms": 0,
+            "end_ms": 0,
             "text": "歌词",
-            "translation": ""
+            "translation": "",
+            "words": []
           }
         ],
         "label": "LRCLIB",
@@ -350,6 +354,45 @@
         ],
         "pages": 3,
         "has_warning": true
+      }
+    },
+    {
+      "name": "typed-search",
+      "type": "TypedSearchPage",
+      "value": {
+        "entries": [
+          {
+            "title": "四只烤翅",
+            "subtitle": "播客电台",
+            "cover": "https://example.invalid/radio.jpg",
+            "ref": {
+              "source": "netease",
+              "kind": "radio",
+              "id": "9223372036854775807"
+            },
+            "track": null
+          },
+          {
+            "title": "夜间节目",
+            "subtitle": "播客主播",
+            "cover": "https://example.invalid/cover.jpg",
+            "ref": null,
+            "track": {
+              "id": "netease:program:2066770638:1",
+              "source": "netease",
+              "external_id": "program:2066770638",
+              "page": 1,
+              "cid": "9223372036854775807",
+              "title": "夜间节目",
+              "artist": "播客主播",
+              "album": "电台",
+              "duration_ms": 245000,
+              "cover": "https://example.invalid/cover.jpg"
+            }
+          }
+        ],
+        "has_more": true,
+        "warning": "部分音源搜索失败：超时"
       }
     },
     {
@@ -752,12 +795,50 @@
       }
     },
     {
+      "name": "lyric-word",
+      "type": "LyricWord",
+      "value": {
+        "start_ms": 1234,
+        "duration_ms": 320,
+        "text": "在"
+      }
+    },
+    {
       "name": "lyric",
       "type": "LyricLine",
       "value": {
         "start_ms": 1234,
+        "end_ms": 0,
         "text": "在路上",
-        "translation": "On the road"
+        "translation": "On the road",
+        "words": []
+      }
+    },
+    {
+      "name": "lyric-yrc",
+      "type": "LyricLine",
+      "value": {
+        "start_ms": 1234,
+        "end_ms": 2234,
+        "text": "在路上",
+        "translation": "On the road",
+        "words": [
+          {
+            "start_ms": 1234,
+            "duration_ms": 320,
+            "text": "在"
+          },
+          {
+            "start_ms": 1554,
+            "duration_ms": 300,
+            "text": "路"
+          },
+          {
+            "start_ms": 1854,
+            "duration_ms": 380,
+            "text": "上"
+          }
+        ]
       }
     },
     {
@@ -775,6 +856,7 @@
       "value": {
         "title": "四只烤翅",
         "subtitle": "播客电台",
+        "cover": "https://example.invalid/radio.jpg",
         "ref": {
           "source": "netease",
           "kind": "radio",
@@ -789,6 +871,7 @@
       "value": {
         "title": "夜间节目",
         "subtitle": "播客主播",
+        "cover": "https://example.invalid/cover.jpg",
         "ref": null,
         "track": {
           "id": "netease:program:2066770638:1",
@@ -810,12 +893,13 @@
       "value": {
         "title": "四只烤翅",
         "description": "电台详情",
-        "cover": "",
+        "cover": "https://example.invalid/radio.jpg",
         "notice": "",
         "entries": [
           {
             "title": "夜间节目",
             "subtitle": "播客主播",
+            "cover": "https://example.invalid/cover.jpg",
             "ref": null,
             "track": {
               "id": "netease:program:2066770638:1",
@@ -832,7 +916,8 @@
           }
         ],
         "page": 1,
-        "has_more": true
+        "has_more": true,
+        "importable": true
       }
     },
     {
@@ -843,6 +928,7 @@
           {
             "title": "主播",
             "subtitle": "",
+            "cover": "",
             "ref": {
               "source": "netease",
               "kind": "user",

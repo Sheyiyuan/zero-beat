@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/sheyiyuan/zero-beat/mobile/rpc"
 )
 
 func TestStartRejectsInvalidConfig(t *testing.T) {
@@ -36,7 +38,7 @@ func TestStartJSONShape(t *testing.T) {
 	if body["ok"] != true {
 		t.Fatalf("start failed: %s", raw)
 	}
-	if int(body["api"].(float64)) != 1 || int(body["repo"].(float64)) != 3 || body["version"] != "0.1.0-dev" {
+	if int(body["api"].(float64)) != rpc.APIVersion || int(body["repo"].(float64)) != rpc.RepoVersion || body["version"] != rpc.GUIVersion {
 		t.Fatalf("%s", raw)
 	}
 	token, _ := body["token"].(string)

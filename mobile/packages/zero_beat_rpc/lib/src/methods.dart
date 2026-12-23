@@ -65,6 +65,7 @@ const Set<String> slowMethods = {
   RpcMethod.openLink,
   RpcMethod.songs,
   RpcMethod.playlists,
+  'player.fm',
 };
 
 Duration timeoutFor(String method) =>

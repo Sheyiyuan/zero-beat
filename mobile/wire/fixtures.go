@@ -30,8 +30,8 @@ func Fixtures() []Fixture {
 	song := store.Song{Source: "bilibili", BVID: "BV1example", CID: 9223372036854775807, Title: "旧版歌曲", Artist: "UP 主", Duration: 123, AddedAt: now}
 	candidate := source.Candidate{Track: track, Play: 9223372036854775807, VIP: true}
 	ref := source.BrowseRef{Source: source.NetEase, Kind: source.BrowseRadio, ID: "9223372036854775807"}
-	entry := source.BrowseEntry{Title: "四只烤翅", Subtitle: "播客电台", Ref: ref}
-	playable := source.BrowseEntry{Title: track.Title, Subtitle: track.Artist, Track: &track}
+	entry := source.BrowseEntry{Title: "四只烤翅", Subtitle: "播客电台", Cover: "https://example.invalid/radio.jpg", Ref: ref}
+	playable := source.BrowseEntry{Title: track.Title, Subtitle: track.Artist, Cover: track.Cover, Track: &track}
 	comment := source.Comment{
 		ID: "9223372036854775807", Author: "听众", AuthorRef: source.BrowseRef{Source: source.NetEase, Kind: source.BrowseUser, ID: "32953014"},
 		Content: "好听\n第二行", Likes: 9223372036854775807, CreatedAt: now, ReplyCount: 2,
@@ -67,6 +67,7 @@ func Fixtures() []Fixture {
 		fixture("lyric-candidate", FromLyricCandidate(app.LyricCandidate{Kind: store.BindingKindLRCLIB, LRCLIBID: 9223372036854775807, Duration: 123, HasSynced: true, Known: true})),
 		fixture("lyric-preview", FromLyricPreview(app.LyricPreview{Lines: []lyrics.Line{{Text: "歌词"}}, Label: "LRCLIB", Count: 1, Binding: binding})),
 		fixture("merged-search", FromSearchResult(app.SearchResult{Candidates: []source.Candidate{candidate}, Pages: 3, Warn: fmt.Errorf("secret URL")})),
+		fixture("typed-search", FromTypedSearch(app.TypedSearchResult{Entries: []source.BrowseEntry{entry, playable}, HasMore: true, Warn: fmt.Errorf("部分音源搜索失败：超时")})),
 		fixture("library-scan", FromLibraryScan(app.LibraryScan{Playlist: store.Playlist{ID: "folder-1", Kind: store.PlaylistKindFolder, SyncExcluded: true}, Scanned: 4, Added: 2, Reused: 1, Missing: 1, Warnings: []string{"secret URL"}})),
 		fixture("all-capabilities-and-future-bit", FromCapabilities(source.CapSearch|source.CapMultiPart|source.CapRemotePlaylists|source.CapOfficialLyrics|source.CapQualitySelect|source.CapLossless|source.CapDailyRecommendations|source.CapPlaylistWrite|source.CapAccount|source.CapComments|source.CapRelated|source.CapBrowse|source.Capability(1<<31))),
 		fixture("source-summary", SourceInfo{SourceID(source.NetEase), "网易云", "网", FromCapabilities(source.CapAccount | source.CapBrowse), FromUser(source.User{ID: "32953014", Name: "听众", LoggedIn: true})}),
@@ -80,9 +81,21 @@ func Fixtures() []Fixture {
 		fixture("idle-player", FromPlayer(player.State{Index: -1})),
 		fixture("future-player", FromPlayer(player.State{PlaybackState: media.State(99), Mode: player.Mode(99), Quality: source.Quality(99)})),
 		fixture("stream-info", FromStream(stream)), fixture("engine-stream", FromEngineStream(stream)), fixture("source-stream-duration", FromSourceStream(source.Stream{Duration: 245123456 * time.Microsecond})),
+		fixture("lyric-word", FromLyricWord(lyrics.Word{StartMS: 1234, DurationMS: 320, Text: "在"})),
 		fixture("lyric", FromLyricLine(lyrics.Line{StartMS: 1234, Text: "在路上", Translation: "On the road"})),
+		fixture("lyric-yrc", FromLyricLine(lyrics.Line{
+			StartMS:     1234,
+			EndMS:       2234,
+			Text:        "在路上",
+			Translation: "On the road",
+			Words: []lyrics.Word{
+				{StartMS: 1234, DurationMS: 320, Text: "在"},
+				{StartMS: 1554, DurationMS: 300, Text: "路"},
+				{StartMS: 1854, DurationMS: 380, Text: "上"},
+			},
+		})),
 		fixture("radio-ref", *FromBrowseRef(ref)), fixture("radio-entry", FromBrowseEntry(entry)), fixture("program-entry", FromBrowseEntry(playable)),
-		fixture("radio-page", FromBrowsePage(source.BrowsePage{Title: "四只烤翅", Description: "电台详情", Entries: []source.BrowseEntry{playable}, Page: 1, HasMore: true})),
+		fixture("radio-page", FromBrowsePageFor(source.BrowsePage{Title: "四只烤翅", Description: "电台详情", Cover: "https://example.invalid/radio.jpg", Entries: []source.BrowseEntry{playable}, Page: 1, HasMore: true}, ref)),
 		fixture("profiles", FromProfiles([]source.BrowseEntry{{Title: "主播", Ref: source.BrowseRef{Source: source.NetEase, Kind: source.BrowseUser, ID: "32953014"}}})),
 		fixture("comment-quote", FromCommentQuote(quote)), fixture("comment", FromComment(comment)),
 		fixture("comments", FromComments(source.CommentPage{Comments: []source.Comment{comment}, Page: 1, Notice: "未登录预览"})),
@@ -96,6 +109,6 @@ func Fixtures() []Fixture {
 // CoreTypes are fingerprinted in schema.json. New/removed/changed core fields
 // invalidate generator -check, forcing a deliberate projection decision.
 var CoreTypes = []reflect.Type{
-	reflect.TypeFor[store.Clip](), reflect.TypeFor[app.Preferences](), reflect.TypeFor[store.Download](), reflect.TypeFor[store.DownloadEntry](), reflect.TypeFor[download.Progress](), reflect.TypeFor[app.DownloadResult](), reflect.TypeFor[store.LyricBinding](), reflect.TypeFor[store.SongAnnotation](), reflect.TypeFor[app.LyricsResult](), reflect.TypeFor[app.LyricCandidate](), reflect.TypeFor[app.LyricPreview](), reflect.TypeFor[app.SearchResult](), reflect.TypeFor[app.LibraryScan](),
-	reflect.TypeFor[source.Ref](), reflect.TypeFor[source.Track](), reflect.TypeFor[source.Candidate](), reflect.TypeFor[source.CommentQuote](), reflect.TypeFor[source.Comment](), reflect.TypeFor[source.CommentPage](), reflect.TypeFor[source.SearchPage](), reflect.TypeFor[source.Playlist](), reflect.TypeFor[source.User](), reflect.TypeFor[source.Stream](), reflect.TypeFor[source.BrowseRef](), reflect.TypeFor[source.BrowseEntry](), reflect.TypeFor[source.BrowsePage](), reflect.TypeFor[store.Song](), reflect.TypeFor[store.Playlist](), reflect.TypeFor[store.QueueState](), reflect.TypeFor[player.State](), reflect.TypeFor[media.Stream](), reflect.TypeFor[lyrics.Line](), reflect.TypeFor[coresync.Config](), reflect.TypeFor[coresync.Status](),
+	reflect.TypeFor[store.Clip](), reflect.TypeFor[app.Preferences](), reflect.TypeFor[store.Download](), reflect.TypeFor[store.DownloadEntry](), reflect.TypeFor[download.Progress](), reflect.TypeFor[app.DownloadResult](), reflect.TypeFor[store.LyricBinding](), reflect.TypeFor[store.SongAnnotation](), reflect.TypeFor[app.LyricsResult](), reflect.TypeFor[app.LyricCandidate](), reflect.TypeFor[app.LyricPreview](), reflect.TypeFor[app.SearchResult](), reflect.TypeFor[app.TypedSearchResult](), reflect.TypeFor[app.LibraryScan](),
+	reflect.TypeFor[source.Ref](), reflect.TypeFor[source.Track](), reflect.TypeFor[source.Candidate](), reflect.TypeFor[source.CommentQuote](), reflect.TypeFor[source.Comment](), reflect.TypeFor[source.CommentPage](), reflect.TypeFor[source.SearchPage](), reflect.TypeFor[source.TypedSearchResult](), reflect.TypeFor[source.Playlist](), reflect.TypeFor[source.User](), reflect.TypeFor[source.Stream](), reflect.TypeFor[source.BrowseRef](), reflect.TypeFor[source.BrowseEntry](), reflect.TypeFor[source.BrowsePage](), reflect.TypeFor[store.Song](), reflect.TypeFor[store.Playlist](), reflect.TypeFor[store.QueueState](), reflect.TypeFor[player.State](), reflect.TypeFor[media.Stream](), reflect.TypeFor[lyrics.Word](), reflect.TypeFor[lyrics.Line](), reflect.TypeFor[coresync.Config](), reflect.TypeFor[coresync.Status](),
 }

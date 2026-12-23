@@ -16,6 +16,7 @@ type Timestamp string
 
 type SourceID string
 type BrowseKind string
+type SearchKind string
 type PlaybackStatus string
 type PlaybackMode string
 type Quality string
@@ -88,6 +89,12 @@ type SearchPage struct {
 	Candidates []Candidate `json:"candidates"`
 	Page       int         `json:"page"`
 	Pages      int         `json:"pages"`
+}
+
+type TypedSearchPage struct {
+	Entries []BrowseEntry `json:"entries"`
+	HasMore bool          `json:"has_more"`
+	Warning string        `json:"warning"`
 }
 
 type RelatedPage struct {
@@ -170,10 +177,18 @@ type EngineStream struct {
 	ClipEndMS   int64             `json:"clip_end_ms"`
 }
 
+type LyricWord struct {
+	StartMS    int64  `json:"start_ms"`
+	DurationMS int64  `json:"duration_ms"`
+	Text       string `json:"text"`
+}
+
 type LyricLine struct {
-	StartMS     int64  `json:"start_ms"`
-	Text        string `json:"text"`
-	Translation string `json:"translation"`
+	StartMS     int64       `json:"start_ms"`
+	EndMS       int64       `json:"end_ms"`
+	Text        string      `json:"text"`
+	Translation string      `json:"translation"`
+	Words       []LyricWord `json:"words"`
 }
 
 type BrowseRef struct {
@@ -185,6 +200,7 @@ type BrowseRef struct {
 type BrowseEntry struct {
 	Title    string     `json:"title"`
 	Subtitle string     `json:"subtitle"`
+	Cover    string     `json:"cover"`
 	Ref      *BrowseRef `json:"ref"`
 	Track    *Track     `json:"track"`
 }
@@ -197,6 +213,7 @@ type BrowsePage struct {
 	Entries     []BrowseEntry `json:"entries"`
 	Page        int           `json:"page"`
 	HasMore     bool          `json:"has_more"`
+	Importable  bool          `json:"importable"`
 }
 
 type ProfileList struct {
