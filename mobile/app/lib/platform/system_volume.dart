@@ -25,6 +25,9 @@ class SystemVolumeState {
 /// Platform media volume. Available on Android; platforms without the channel
 /// fall back to core volume through [VolumeControl].
 abstract interface class SystemVolume {
+  /// Last known system media volume, if already read or observed.
+  SystemVolumeState? get current;
+
   /// Raw stream of media-volume updates, including hardware volume keys.
   Stream<SystemVolumeState> get changes;
 
@@ -47,6 +50,10 @@ class AndroidSystemVolume implements SystemVolume {
 
   StreamController<SystemVolumeState>? _controller;
   StreamSubscription<dynamic>? _platformSubscription;
+  SystemVolumeState? _current;
+
+  @override
+  SystemVolumeState? get current => _current;
 
   @override
   Stream<SystemVolumeState> get changes {
@@ -61,7 +68,10 @@ class AndroidSystemVolume implements SystemVolume {
     _platformSubscription = eventChannel.receiveBroadcastStream().listen(
       (event) {
         final state = _decode(event);
-        if (state != null) _controller?.add(state);
+        if (state != null) {
+          _current = state;
+          _controller?.add(state);
+        }
       },
       onError: (Object _) {
         // A missing/older platform side must not take the player down. The
@@ -87,11 +97,20 @@ class AndroidSystemVolume implements SystemVolume {
     if (volume == null || max == null || max <= 0) {
       throw StateError('系统媒体音量不可用');
     }
-    return SystemVolumeState(volume: volume.clamp(0, max), max: max);
+    final state = SystemVolumeState(volume: volume.clamp(0, max), max: max);
+    _current = state;
+    return state;
   }
 
   @override
   Future<void> setVolume(int volume) async {
+    final cached = _current;
+    if (cached != null && cached.max > 0) {
+      _current = SystemVolumeState(
+        volume: volume.clamp(0, cached.max),
+        max: cached.max,
+      );
+    }
     await methodChannel.invokeMethod<void>('set', volume);
   }
 

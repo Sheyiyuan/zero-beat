@@ -9,11 +9,23 @@ import '../app/icons.dart';
 import '../app/theme.dart';
 
 /// music.163.com's image CDN rejects any User-Agent containing "Dart"
-/// (`ua_acl.access` → 403 HTML). [Image.network] always sends that agent and
-/// cannot replace it, so covers are fetched with a browser agent instead.
-final HttpClient _coverHttpClient = HttpClient()
-  ..userAgent =
-      'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+/// (`ua_acl.access` → 403 HTML). Both [Image.network] and `audio_service`'s
+/// `DefaultCacheManager` send that default agent unless overridden, so covers
+/// are fetched with a browser User-Agent (and Referer for Bilibili CDN).
+const coverHttpUserAgent =
+    'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+final HttpClient _coverHttpClient = HttpClient()..userAgent = coverHttpUserAgent;
+
+Map<String, String> coverImageHeaders(String url) {
+  final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+  final needsBiliReferer =
+      host.endsWith('hdslb.com') || host.endsWith('bilibili.com');
+  return <String, String>{
+    HttpHeaders.userAgentHeader: coverHttpUserAgent,
+    if (needsBiliReferer) HttpHeaders.refererHeader: 'https://www.bilibili.com/',
+  };
+}
 
 @immutable
 class CoverImageProvider extends ImageProvider<CoverImageProvider> {
@@ -53,6 +65,11 @@ class CoverImageProvider extends ImageProvider<CoverImageProvider> {
     try {
       final resolved = Uri.base.resolve(key.url);
       final request = await _coverHttpClient.getUrl(resolved);
+      final headers = coverImageHeaders(resolved.toString());
+      final referer = headers[HttpHeaders.refererHeader];
+      if (referer != null) {
+        request.headers.set(HttpHeaders.refererHeader, referer);
+      }
       final response = await request.close();
       if (response.statusCode != HttpStatus.ok) {
         await response.drain<List<int>>(<int>[]);
@@ -103,7 +120,10 @@ class CoverImageProvider extends ImageProvider<CoverImageProvider> {
 String coverImageUrl(String raw, {int edge = 640}) {
   var url = raw.trim();
   if (url.startsWith('//')) url = 'https:$url';
-  if (url.startsWith('http://') && url.contains('music.126.net')) {
+  if (url.startsWith('http://') &&
+      (url.contains('music.126.net') ||
+          url.contains('hdslb.com') ||
+          url.contains('bilibili.com'))) {
     url = 'https://${url.substring('http://'.length)}';
   }
   final host = Uri.tryParse(url)?.host ?? '';

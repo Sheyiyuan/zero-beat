@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app/chrome.dart';
 import 'playback.dart' show errorText;
 
 /// A list that can always be pulled to refresh, even when its rows are shorter
@@ -18,11 +19,17 @@ class RefreshableListView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final floatingBottom = FloatingBottomInset.of(context);
+    final effectivePadding = floatingBottom <= 0
+        ? padding
+        : (padding ?? EdgeInsets.zero).add(
+            EdgeInsets.only(bottom: floatingBottom),
+          );
     return RefreshIndicator(
       onRefresh: onRefresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: padding,
+        padding: effectivePadding,
         children: children,
       ),
     );

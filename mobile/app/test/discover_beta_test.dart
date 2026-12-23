@@ -5,7 +5,7 @@ import 'support/fake_core.dart';
 import 'support/pump_app.dart';
 
 void main() {
-  testWidgets('discover marks radio and public pages as unfinished', (
+  testWidgets('discover renders clean fallback entry without Beta mark', (
     tester,
   ) async {
     final api = FakeCoreApi();
@@ -19,7 +19,7 @@ void main() {
     await tester.tap(find.text('发现'));
     await tester.pumpAndSettle();
 
-    expect(find.text('电台与公开主页'), findsOneWidget);
-    expect(find.text('Beta'), findsOneWidget);
+    expect(find.text('发现与电台'), findsOneWidget);
+    expect(find.text('Beta'), findsNothing);
   });
 }

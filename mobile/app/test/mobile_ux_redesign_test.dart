@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_gui/features/lyrics_page.dart';
+import 'package:zero_beat_gui/features/song_actions.dart';
 import 'package:zero_beat_gui/shared/playback.dart';
 import 'package:zero_beat_gui/shared/player_bar.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
@@ -84,8 +85,10 @@ LyricsResult _sampleLyrics({int count = 24, bool withTranslation = true}) {
       for (var i = 0; i < count; i++)
         LyricLine(
           startMs: i * 5000,
+          endMs: 0,
           text: '第 ${i + 1} 句歌词',
           translation: withTranslation ? 'Translation $i' : '',
+          words: const [],
         ),
     ],
     offsetMs: 0,
@@ -481,4 +484,456 @@ void main() {
     expect(find.byKey(const Key('volume-slider')), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'paused consecutive lyric taps do not roll back on stale seek events',
+    (tester) async {
+      final song = sampleSong();
+      final completers = <Completer<void>>[];
+      final api = _DelayedSeekApi(
+        completers: completers,
+        view: playerView(
+          current: song,
+          queue: [song],
+          state: PlaybackStatus.valuePaused,
+          positionMs: 1000,
+          durationMs: 180000,
+        ),
+      );
+      addTearDown(api.closeControllers);
+
+      await pumpApp(tester, api: api, size: const Size(390, 844));
+      await tester.tap(find.byKey(const Key('open-player')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('歌词'));
+      await tester.pumpAndSettle();
+
+      // Tap line 1 (5s), then immediately tap line 3 (15s) while seek 1 is
+      // still in flight and emits a stale 5s position update.
+      await tester.tap(find.text('第 2 句歌词'));
+      await tester.pump();
+      await tester.tap(find.text('第 4 句歌词'));
+      await tester.pump();
+
+      expect(completers.length, 1);
+      api.emitPosition(5000, 180000);
+      completers[0].complete();
+      await tester.pump();
+
+      // Second seek is now dispatched with the latest target (15s) and line 3
+      // stays selected without snapping back to line 1.
+      expect(api.seekPositions, [5000, 15000]);
+      final line1Style = tester
+          .widget<AnimatedDefaultTextStyle>(
+            find
+                .ancestor(
+                  of: find.text('第 2 句歌词'),
+                  matching: find.byType(AnimatedDefaultTextStyle),
+                )
+                .first,
+          )
+          .style;
+      final line3Style = tester
+          .widget<AnimatedDefaultTextStyle>(
+            find
+                .ancestor(
+                  of: find.text('第 4 句歌词'),
+                  matching: find.byType(AnimatedDefaultTextStyle),
+                )
+                .first,
+          )
+          .style;
+      expect(line3Style.fontSize, 22);
+      expect(line1Style.fontSize, 17);
+
+      completers[1].complete();
+      // Even if decoder lands slightly before the exact line boundary (14.85s),
+      // the tapped line stays highlighted instead of rolling back by one line.
+      api.emitPosition(14850, 180000);
+      await tester.pumpAndSettle();
+      final settledStyle = tester
+          .widget<AnimatedDefaultTextStyle>(
+            find
+                .ancestor(
+                  of: find.text('第 4 句歌词'),
+                  matching: find.byType(AnimatedDefaultTextStyle),
+                )
+                .first,
+          )
+          .style;
+      expect(settledStyle.fontSize, 22);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'queue drag reorder updates optimistically without snapping back',
+    (tester) async {
+      final songs = [
+        sampleSong(id: 'q-0', title: '队列首曲'),
+        sampleSong(id: 'q-1', title: '队列次曲'),
+        sampleSong(id: 'q-2', title: '队列末曲'),
+      ];
+      final moveCompleter = Completer<void>();
+      final api = _DelayedMoveQueueApi(
+        moveCompleter: moveCompleter,
+        view: playerView(
+          current: songs[0],
+          queue: songs,
+          index: 0,
+          durationMs: 180000,
+        ),
+      );
+      addTearDown(api.closeControllers);
+
+      await pumpApp(tester, api: api, size: const Size(390, 844));
+      await tester.tap(find.byKey(const Key('open-player')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('队列'));
+      await tester.pumpAndSettle();
+
+      final list = tester.widget<ReorderableListView>(
+        find.byKey(const Key('queue-list')),
+      );
+      list.onReorder!(0, 3);
+      await tester.pump();
+
+      // Immediately after drop (before moveQueue RPC finishes), the row order
+      // is already updated instead of snapping back to the old order.
+      final queueList = find.byKey(const Key('queue-list'));
+      final yFirst = tester
+          .getTopLeft(
+            find.descendant(of: queueList, matching: find.text('队列首曲')),
+          )
+          .dy;
+      final ySecond = tester
+          .getTopLeft(
+            find.descendant(of: queueList, matching: find.text('队列次曲')),
+          )
+          .dy;
+      final yThird = tester
+          .getTopLeft(
+            find.descendant(of: queueList, matching: find.text('队列末曲')),
+          )
+          .dy;
+      expect(ySecond, lessThan(yThird));
+      expect(yThird, lessThan(yFirst));
+
+      // Complete the RPC and emit the server snapshot.
+      moveCompleter.complete();
+      api.emit(
+        playerView(
+          current: songs[0],
+          queue: [songs[1], songs[2], songs[0]],
+          index: 2,
+          durationMs: 180000,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'volume overlay opens with live volume on first frame without 0% flash',
+    (tester) async {
+      final song = sampleSong();
+      final api = FakeCoreApi(
+        view: playerView(current: song, queue: [song], durationMs: 180000),
+      );
+      addTearDown(api.closeControllers);
+      final system = FakeSystemVolume(volume: 12, max: 20)
+        ..readDelay = const Duration(milliseconds: 50);
+      addTearDown(system.dispose);
+
+      await pumpApp(
+        tester,
+        api: api,
+        size: const Size(390, 844),
+        systemVolume: system,
+      );
+      await tester.tap(find.byKey(const Key('open-player')));
+      await tester.pumpAndSettle();
+
+      // Simulate a hardware volume change before opening the overlay.
+      system.emit(14);
+      await tester.tap(find.text('音量'));
+      // Advance just past the async read so the overlay mounts on its first
+      // visible frame.
+      await tester.pump(const Duration(milliseconds: 60));
+
+      expect(find.byKey(const Key('volume-overlay')), findsOneWidget);
+      final slider = tester.widget<Slider>(
+        find.byKey(const Key('volume-slider')),
+      );
+      expect(slider.value, closeTo(0.7, 0.001));
+      expect(find.text('70%'), findsOneWidget);
+      expect(find.text('--%'), findsNothing);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'bilibili open-in-app action carries timestamp and pauses active playback',
+    (tester) async {
+      final biliSong = Song(
+        id: 'bili:BV1xx411c7mD:2',
+        source: SourceID.valueBilibili,
+        remoteId: 'BV1xx411c7mD',
+        page: 2,
+        cid: BigInt.zero,
+        title: 'B 站测试 MV',
+        artist: 'UP主',
+        album: '',
+        durationMs: 180000,
+        cover: '',
+      );
+      final neSong = sampleSong(
+        id: '42',
+        source: SourceID.valueNetease,
+        title: '网易云单曲',
+      );
+      expect(
+        songActionsFor(biliSong).any((a) => a.id == 'open-bilibili'),
+        isTrue,
+      );
+      expect(
+        songActionsFor(neSong).any((a) => a.id == 'open-bilibili'),
+        isFalse,
+      );
+
+      final opened = <String>[];
+      externalUrlOpenerOverride = (url) async => opened.add(url);
+      addTearDown(() => externalUrlOpenerOverride = null);
+
+      final api = FakeCoreApi(
+        view: playerView(
+          current: biliSong,
+          queue: [biliSong],
+          state: PlaybackStatus.valuePlaying,
+          positionMs: 42800,
+          durationMs: 180000,
+        ),
+      );
+      addTearDown(api.closeControllers);
+
+      await pumpApp(tester, api: api, size: const Size(390, 844));
+      await tester.tap(find.byKey(const Key('open-player')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(SongActions).last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('在 B 站打开视频'));
+      expect(find.text('在 B 站打开视频'), findsOneWidget);
+
+      await tester.tap(find.text('在 B 站打开视频'));
+      await tester.pumpAndSettle();
+
+      expect(opened, ['https://www.bilibili.com/video/BV1xx411c7mD?p=2&t=42']);
+      expect(api.pauses, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'YRC word-level lyrics interpolate per-word colors smoothly as playback advances',
+    (tester) async {
+      final song = sampleSong(id: 'song-yrc', title: '逐字测试');
+      final yrcLyrics = LyricsResult(
+        lines: [
+          LyricLine(
+            startMs: 1000,
+            endMs: 4000,
+            text: '你好世界',
+            translation: '',
+            words: [
+              LyricWord(startMs: 1000, durationMs: 1000, text: '你好'),
+              LyricWord(startMs: 2000, durationMs: 1000, text: '世界'),
+            ],
+          ),
+          LyricLine(
+            startMs: 5000,
+            endMs: 8000,
+            text: '下一句',
+            translation: '',
+            words: [
+              LyricWord(startMs: 5000, durationMs: 1000, text: '下一句'),
+            ],
+          ),
+        ],
+        offsetMs: 0,
+        offsetKey: BindingScope.valueAuto,
+        source: 'netease',
+        bound: false,
+        degraded: false,
+        hasWarning: false,
+        bindingKind: BindingScope.valueAuto,
+      );
+      final api = _RedesignFeatureApi(
+        view: playerView(
+          current: song,
+          queue: [song],
+          index: 0,
+          durationMs: 180000,
+          positionMs: 1500,
+          state: PlaybackStatus.valuePlaying,
+          playWhenReady: true,
+        ),
+        lyrics: yrcLyrics,
+      );
+      addTearDown(api.closeControllers);
+
+      await pumpApp(tester, api: api, size: const Size(360, 780));
+      await tester.tap(find.byKey(const Key('open-player')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('歌词'));
+      // Active YRC line runs a 60fps Ticker while playing; advance frames
+      // explicitly rather than calling pumpAndSettle.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump();
+
+      final yrcFinder = find.byKey(const Key('lyric-yrc-line-0'));
+      expect(yrcFinder, findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(LyricsBody),
+          matching: find.text('你好世界'),
+        ),
+        findsOneWidget,
+      );
+
+      List<Color> wordColors() {
+        final widget = tester.widget<Text>(yrcFinder);
+        final span = widget.textSpan! as TextSpan;
+        return span.children!
+            .cast<TextSpan>()
+            .map((child) => child.style!.color!)
+            .toList();
+      }
+
+      // Around 1550ms: word 0 ("你好", 1000..2000ms) is partially illuminated;
+      // word 1 ("世界", 2000..3000ms) is still at dim alpha (0.42).
+      final initialColors = wordColors();
+      expect(initialColors.length, 2);
+      expect(initialColors[0].a, greaterThan(initialColors[1].a));
+      expect(initialColors[0].a, lessThan(0.95));
+      expect(initialColors[1].a, closeTo(0.42, 0.02));
+
+      // Advance playback to 2500ms: word 0 is fully highlighted (theme primary),
+      // word 1 is midway through its sweep.
+      api.emitPosition(2500, 180000);
+      await tester.pump();
+      final themePrimary = Theme.of(
+        tester.element(yrcFinder),
+      ).colorScheme.primary;
+      final midColors = wordColors();
+      expect(midColors[0], themePrimary);
+      expect(midColors[1].a, greaterThan(0.6));
+      expect(midColors[1].a, lessThan(0.92));
+
+      // Advance via local 60fps Ticker interpolation (+600ms -> 3100ms) without
+      // another engine clock tick: both words reach full theme primary color.
+      await tester.pump(const Duration(milliseconds: 600));
+      final endColors = wordColors();
+      expect(endColors[0], themePrimary);
+      expect(endColors[1], themePrimary);
+
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'plain LRC defaults to smoothFade and switches to lineSweep and plain from tune sheet',
+    (tester) async {
+      final song = sampleSong(id: 'song-fallback', title: '兜底测试');
+      final api = _RedesignFeatureApi(
+        view: playerView(
+          current: song,
+          queue: [song],
+          index: 0,
+          durationMs: 180000,
+          positionMs: 2000,
+          state: PlaybackStatus.valuePlaying,
+          playWhenReady: true,
+        ),
+        lyrics: _sampleLyrics(count: 6, withTranslation: false),
+      );
+      addTearDown(api.closeControllers);
+
+      await pumpApp(tester, api: api, size: const Size(360, 780));
+      await tester.tap(find.byKey(const Key('open-player')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('歌词'));
+      // Default fallback style is smoothFade (finite progress deepening per line),
+      // so pumpAndSettle completes cleanly once the active line reaches t=1.
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('lyric-fade-line-0')), findsOneWidget);
+      final fadeFinder = find.byKey(const Key('lyric-fade-line-0'));
+      final fadeText = tester.widget<Text>(fadeFinder);
+      final themePrimary = Theme.of(tester.element(fadeFinder)).colorScheme.primary;
+      expect(fadeText.style?.color, themePrimary);
+      expect(find.byKey(const Key('lyric-sweep-line-0')), findsNothing);
+      expect(find.byKey(const Key('lyric-yrc-line-0')), findsNothing);
+
+      // Open lyrics tune sheet and switch to lineSweep ('逐行扫色').
+      await tester.tap(find.byTooltip('歌词校时与来源'));
+      await tester.pumpAndSettle();
+      expect(find.text('整行渐变'), findsOneWidget);
+      expect(find.text('逐行扫色'), findsOneWidget);
+      expect(find.text('简洁高亮'), findsOneWidget);
+
+      await tester.tap(find.text('逐行扫色'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // Active plain LRC line now renders with per-character smooth sweep.
+      expect(find.byKey(const Key('lyric-sweep-line-0')), findsOneWidget);
+      final sweepText = tester.widget<Text>(
+        find.byKey(const Key('lyric-sweep-line-0')),
+      );
+      expect(sweepText.textSpan, isA<TextSpan>());
+      expect((sweepText.textSpan! as TextSpan).children, isNotEmpty);
+
+      // Switch to plain ('简洁高亮'): sweep and fade stop cleanly.
+      await tester.tap(find.text('简洁高亮'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('lyric-sweep-line-0')), findsNothing);
+      expect(find.byKey(const Key('lyric-fade-line-0')), findsNothing);
+
+      // Restore default smoothFade ('整行渐变') cleanly.
+      await tester.tap(find.text('整行渐变'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('lyric-sweep-line-0')), findsNothing);
+      expect(find.byKey(const Key('lyric-fade-line-0')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
+
+class _DelayedSeekApi extends _RedesignFeatureApi {
+  _DelayedSeekApi({required this.completers, super.view});
+
+  final List<Completer<void>> completers;
+
+  @override
+  Future<void> seek(int positionMs) {
+    seeks++;
+    seekPositions.add(positionMs);
+    final c = Completer<void>();
+    completers.add(c);
+    return c.future;
+  }
+}
+
+class _DelayedMoveQueueApi extends FakeCoreApi {
+  _DelayedMoveQueueApi({required this.moveCompleter, super.view});
+
+  final Completer<void> moveCompleter;
+
+  @override
+  Future<void> moveQueue(int index, int delta) => moveCompleter.future;
 }

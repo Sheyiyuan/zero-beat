@@ -284,20 +284,34 @@ class PlayerNotices extends ConsumerWidget {
     final buffering = view.snapshot.state == PlaybackStatus.valueBuffering;
     final raw = _inlineNotice(view);
     final notice = raw == suppressNotice ? '' : raw;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    if (!buffering && notice.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final style = TextStyle(
+      color: context.zero.warning,
+      fontSize: 12,
+      fontWeight: FontWeight.w500,
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
         if (buffering)
           Text(
             '缓冲中',
-            key: Key('buffering-label'),
-            style: TextStyle(color: context.zero.warning),
+            key: const Key('buffering-label'),
+            maxLines: 1,
+            style: style,
           ),
+        if (buffering && notice.isNotEmpty) Text(' · ', style: style),
         if (notice.isNotEmpty)
-          Text(
-            notice,
-            key: Key('player-notice'),
-            style: TextStyle(color: context.zero.warning),
+          Flexible(
+            child: Text(
+              notice,
+              key: const Key('player-notice'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: style,
+            ),
           ),
       ],
     );
@@ -468,6 +482,11 @@ class _SystemVolumeControlState extends State<_SystemVolumeControl> {
   @override
   void initState() {
     super.initState();
+    final initial = widget.source.current;
+    if (initial != null) {
+      _state = initial;
+      if (initial.volume > 0) _lastAudibleVolume = initial.volume;
+    }
     _subscription = widget.source.changes.listen(
       _apply,
       onError: (Object _) => _fallBack(),
@@ -633,6 +652,10 @@ class _SystemVolumeControlState extends State<_SystemVolumeControl> {
 
 class PlayerBar extends ConsumerStatefulWidget {
   const PlayerBar({this.onOpen, this.onQueue, super.key});
+
+  /// Total vertical footprint of the floating mini-player card including its
+  /// outer top/bottom margins (64 card + 8 top + 10 bottom).
+  static const double floatingHeight = 82;
 
   final VoidCallback? onOpen;
   final VoidCallback? onQueue;
@@ -875,10 +898,16 @@ class PlayerCard extends StatelessWidget {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(22),
           boxShadow: dark
-              ? null
+              ? [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.42),
+                    blurRadius: 16,
+                    offset: const Offset(0, 4),
+                  ),
+                ]
               : [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.08),
+                    color: Colors.black.withValues(alpha: 0.10),
                     blurRadius: 18,
                     offset: const Offset(0, 4),
                   ),
@@ -936,7 +965,17 @@ class _NowPlayingBodyState extends ConsumerState<NowPlayingBody> {
 
   PlayerStage _stage = PlayerStage.cover;
   bool _volumeOpen = false;
+  int _volumeToggleSeq = 0;
   Timer? _volumeTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    final systemVolume = ref.read(systemVolumeProvider);
+    if (systemVolume != null) {
+      unawaited(systemVolume.read().then((_) {}, onError: (_) {}));
+    }
+  }
 
   @override
   void dispose() {
@@ -954,6 +993,7 @@ class _NowPlayingBodyState extends ConsumerState<NowPlayingBody> {
 
   void _setStage(PlayerStage next) {
     if (_stage == next && !_volumeOpen) return;
+    _volumeToggleSeq++;
     _volumeTimer?.cancel();
     setState(() {
       _volumeOpen = false;
@@ -965,11 +1005,21 @@ class _NowPlayingBodyState extends ConsumerState<NowPlayingBody> {
     _setStage(_stage == target ? PlayerStage.cover : target);
   }
 
-  void _toggleVolume() {
+  Future<void> _toggleVolume() async {
     if (_volumeOpen) {
       _closeVolume();
       return;
     }
+    final seq = ++_volumeToggleSeq;
+    final systemVolume = ref.read(systemVolumeProvider);
+    if (systemVolume != null) {
+      // Read the live STREAM_MUSIC volume before mounting the slider overlay
+      // so the first frame renders at the real level instead of flashing 0%.
+      try {
+        await systemVolume.read();
+      } catch (_) {}
+    }
+    if (!mounted || seq != _volumeToggleSeq || _volumeOpen) return;
     setState(() => _volumeOpen = true);
     _resetVolumeTimer();
   }
@@ -981,6 +1031,7 @@ class _NowPlayingBodyState extends ConsumerState<NowPlayingBody> {
   }
 
   void _closeVolume() {
+    _volumeToggleSeq++;
     _volumeTimer?.cancel();
     _volumeTimer = null;
     if (!mounted || !_volumeOpen) return;
@@ -1388,8 +1439,11 @@ class _NowPlayingBodyState extends ConsumerState<NowPlayingBody> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const PlayerNotices(),
-              LiveSeekBar(stacked: true, onSeek: transport.seek),
+              LiveSeekBar(
+                stacked: true,
+                onSeek: transport.seek,
+                status: const PlayerNotices(),
+              ),
               const SizedBox(height: 4),
               SizedBox(
                 height: 68,

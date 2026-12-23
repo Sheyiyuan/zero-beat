@@ -82,10 +82,12 @@ class MobileLibraryPage extends ConsumerWidget {
           ),
         );
       }
+      final topInset = MediaQuery.paddingOf(context).top;
+      final bottomInset = FloatingBottomInset.of(context);
       return Column(
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 12, 8, 4),
+          Padding(
+            padding: EdgeInsets.fromLTRB(20, topInset + 12, 8, 4),
             child: Row(
               children: [
                 Expanded(
@@ -101,10 +103,7 @@ class MobileLibraryPage extends ConsumerWidget {
               onRefresh: () => refreshLibraryNow(context, ref),
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 28,
-                  vertical: 40,
-                ),
+                padding: EdgeInsets.fromLTRB(28, 40, 28, 40 + bottomInset),
                 children: [
                   Column(
                     mainAxisSize: MainAxisSize.min,
@@ -165,10 +164,12 @@ class MobileLibraryPage extends ConsumerWidget {
         ],
       );
     }
+    final topInset = MediaQuery.paddingOf(context).top;
+    final bottomInset = FloatingBottomInset.of(context);
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 8, 4),
+          padding: EdgeInsets.fromLTRB(20, topInset + 12, 8, 4),
           child: Row(
             children: [
               const Expanded(
@@ -214,7 +215,7 @@ class MobileLibraryPage extends ConsumerWidget {
             child: ListView.builder(
               key: const PageStorageKey('mobile-playlists'),
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(0, 0, 0, 16),
+              padding: EdgeInsets.fromLTRB(0, 0, 0, 16 + bottomInset),
               itemCount: library.playlists.length,
               itemBuilder: (context, index) {
                 final playlist = library.playlists[index];

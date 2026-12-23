@@ -101,13 +101,21 @@ void main() {
       expect(find.text('9'), findsNothing);
       expect(find.text('library'), findsNothing);
       expect(find.text('search'), findsNothing);
-      final dir = tester.widget<SelectableText>(
-        find.byKey(const Key('version-data-dir')),
-      );
-      expect(dir.data, '/home/user/.zero-beat');
+      expect(find.byKey(const Key('version-data-dir')), findsNothing);
+      expect(find.text('/home/user/.zero-beat'), findsNothing);
       expect(find.text('能力'), findsNothing);
       expect(find.textContaining('token'), findsNothing);
       expect(find.textContaining('cookie'), findsNothing);
+
+      // Enable developer mode via 5 quick taps on core version to access data dir.
+      for (var i = 0; i < 5; i++) {
+        await tester.tap(find.byKey(const Key('version-core')));
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('version-data-dir')), findsOneWidget);
+      expect(find.text('/home/user/.zero-beat'), findsNothing);
+
       String? copied;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         SystemChannels.platform,
@@ -124,7 +132,10 @@ void main() {
           null,
         ),
       );
-      await tester.tap(find.byTooltip('复制数据目录'));
+      final copyButton = find.byKey(const Key('version-data-dir-copy'));
+      await tester.ensureVisible(copyButton);
+      await tester.pumpAndSettle();
+      await tester.tap(copyButton);
       await tester.pumpAndSettle();
       expect(copied, '/home/user/.zero-beat');
       expect(find.text('数据目录已复制'), findsOneWidget);

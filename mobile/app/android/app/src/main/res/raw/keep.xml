@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_media_restart,@drawable/ic_media_mode_list_loop,@drawable/ic_media_mode_loop_one,@drawable/ic_media_mode_shuffle,@drawable/ic_media_mode_ordered" />

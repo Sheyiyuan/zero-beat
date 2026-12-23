@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
@@ -32,6 +33,82 @@ class _SongActionGroup {
   final List<SongAction> items;
 }
 
+const _appChannel = MethodChannel('zero_beat/app');
+
+/// Test seam for verifying external URL launches without a host Activity.
+@visibleForTesting
+Future<void> Function(String url)? externalUrlOpenerOverride;
+
+/// Whether [song] is a NetEase Cloud Music podcast/radio program episode.
+bool isNetEaseProgram(Song song) =>
+    song.source == SourceID.valueNetease &&
+    song.remoteId.startsWith('program:');
+
+/// Builds the Bilibili video watch URL for [song], carrying multi-part page and
+/// optional playback timestamp when opening the currently playing track.
+String? bilibiliVideoUrl(Song song, {int positionSeconds = 0}) {
+  if (song.source != SourceID.valueBilibili) return null;
+  final bvid = song.remoteId.trim();
+  if (bvid.isEmpty) return null;
+  final query = <String, String>{};
+  if (song.page > 1) {
+    query['p'] = '${song.page}';
+  }
+  if (positionSeconds > 0) {
+    query['t'] = '$positionSeconds';
+  }
+  return Uri.https(
+    'www.bilibili.com',
+    '/video/$bvid',
+    query.isEmpty ? null : query,
+  ).toString();
+}
+
+const _bilibiliAndroidPackages = <String>[
+  'tv.danmaku.bili',
+  'com.bilibili.app.in',
+  'com.bilibili.app.blue',
+  'tv.danmaku.bilibilihd',
+];
+
+/// Builds the Bilibili app deep-link URI for [song], used as a secondary
+/// client-direct target when an installed Bilibili app is detected.
+String? bilibiliAppUrl(Song song, {int positionSeconds = 0}) {
+  if (song.source != SourceID.valueBilibili) return null;
+  final bvid = song.remoteId.trim();
+  if (bvid.isEmpty) return null;
+  final query = <String, String>{};
+  if (song.page > 1) {
+    query['page'] = '${song.page}';
+  }
+  if (positionSeconds > 0) {
+    query['start_progress'] = '${positionSeconds * 1000}';
+  }
+  return Uri(
+    scheme: 'bilibili',
+    host: 'video',
+    path: '/$bvid',
+    queryParameters: query.isEmpty ? null : query,
+  ).toString();
+}
+
+Future<void> openExternalUrl(
+  String url, {
+  String? appUrl,
+  List<String> preferredPackages = const [],
+}) async {
+  final override = externalUrlOpenerOverride;
+  if (override != null) {
+    await override(url);
+    return;
+  }
+  await _appChannel.invokeMethod<void>('openExternalUrl', {
+    'url': url,
+    if (appUrl != null && appUrl.isNotEmpty) 'appUrl': appUrl,
+    if (preferredPackages.isNotEmpty) 'preferredPackages': preferredPackages,
+  });
+}
+
 List<SongAction> songActionsFor(Song song) => [
   const SongAction(id: 'play', label: '播放', icon: AppIcons.play),
   if (song.source.value != 'local')
@@ -42,8 +119,15 @@ List<SongAction> songActionsFor(Song song) => [
   const SongAction(id: 'lyrics', label: '歌词与来源', icon: AppIcons.lyrics),
   if (song.source.value != 'local') ...[
     const SongAction(id: 'comments', label: '查看评论', icon: AppIcons.comments),
-    const SongAction(id: 'related', label: '相关推荐', icon: AppIcons.related),
+    if (!isNetEaseProgram(song))
+      const SongAction(id: 'related', label: '相关推荐', icon: AppIcons.related),
     const SongAction(id: 'authors', label: '作者／所属电台', icon: AppIcons.person),
+    if (bilibiliVideoUrl(song) != null)
+      const SongAction(
+        id: 'open-bilibili',
+        label: '在 B 站打开视频',
+        icon: AppIcons.externalLink,
+      ),
   ],
 ];
 
@@ -52,6 +136,7 @@ List<_SongActionGroup> _currentPlayingGroups(
   List<SongAction> extra,
 ) {
   final remote = song.source.value != 'local';
+  final hasBilibiliVideo = bilibiliVideoUrl(song) != null;
   return [
     _SongActionGroup(
       title: '曲库',
@@ -88,10 +173,20 @@ List<_SongActionGroup> _currentPlayingGroups(
       ],
     ),
     if (remote)
-      const _SongActionGroup(
+      _SongActionGroup(
         title: '探索',
         items: [
-          SongAction(id: 'authors', label: '作者／所属电台', icon: AppIcons.person),
+          const SongAction(
+            id: 'authors',
+            label: '作者／所属电台',
+            icon: AppIcons.person,
+          ),
+          if (hasBilibiliVideo)
+            const SongAction(
+              id: 'open-bilibili',
+              label: '在 B 站打开视频',
+              icon: AppIcons.externalLink,
+            ),
         ],
       ),
     if (extra.isNotEmpty) _SongActionGroup(title: '更多', items: extra),
@@ -162,6 +257,24 @@ Future<void> runSongAction(
       if (context.mounted) {
         await openAuthors(context, api, song, authorsOnly: false);
       }
+    case 'open-bilibili':
+      final playerSnap = ref.read(playerProvider).snapshot;
+      final isCurrent = playerSnap.current?.id == song.id;
+      final posSeconds = isCurrent
+          ? ref.read(playbackClockProvider).positionMs ~/ 1000
+          : 0;
+      final url = bilibiliVideoUrl(song, positionSeconds: posSeconds);
+      if (url == null) return;
+      if (isCurrent &&
+          (playerSnap.state == PlaybackStatus.valuePlaying ||
+              playerSnap.state == PlaybackStatus.valueBuffering)) {
+        unawaited(ref.read(transportProvider).pause().catchError((Object _) {}));
+      }
+      await openExternalUrl(
+        url,
+        appUrl: bilibiliAppUrl(song, positionSeconds: posSeconds),
+        preferredPackages: _bilibiliAndroidPackages,
+      );
   }
 }
 

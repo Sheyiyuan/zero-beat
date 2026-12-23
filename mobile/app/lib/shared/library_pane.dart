@@ -3,6 +3,7 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zero_beat_core/zero_beat_core.dart';
 
+import '../app/chrome.dart';
 import '../app/icons.dart';
 import '../app/semantics_ids.dart';
 import '../app/theme.dart';
@@ -258,7 +259,9 @@ class _LibraryPaneState extends ConsumerState<LibraryPane>
                     child: ListView.builder(
                       key: PageStorageKey(library.selectedPlaylistId),
                       physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.only(bottom: 16),
+                      padding: EdgeInsets.only(
+                        bottom: 16 + FloatingBottomInset.of(context),
+                      ),
                       itemCount: songs.length + (library.hasMore ? 1 : 0),
                       itemBuilder: (context, index) {
                         if (index == songs.length) {

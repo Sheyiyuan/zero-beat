@@ -100,9 +100,27 @@ class _AccessibilityFeatureApi extends FeatureApi {
           lyrics ??
           LyricsResult(
             lines: [
-              LyricLine(startMs: 0, text: '第一句歌词', translation: ''),
-              LyricLine(startMs: 10000, text: '第二句歌词', translation: 'Line two'),
-              LyricLine(startMs: 25000, text: '第三句歌词', translation: ''),
+              LyricLine(
+                startMs: 0,
+                endMs: 0,
+                text: '第一句歌词',
+                translation: '',
+                words: const [],
+              ),
+              LyricLine(
+                startMs: 10000,
+                endMs: 0,
+                text: '第二句歌词',
+                translation: 'Line two',
+                words: const [],
+              ),
+              LyricLine(
+                startMs: 25000,
+                endMs: 0,
+                text: '第三句歌词',
+                translation: '',
+                words: const [],
+              ),
             ],
             offsetMs: 0,
             offsetKey: BindingScope.valueAuto,
@@ -610,7 +628,16 @@ void main() {
         findSingleSemanticsNodeById(tester, SemanticsIds.settingsHaptics);
         findSingleSemanticsNodeById(tester, SemanticsIds.settingsQuality);
         findSingleSemanticsNodeById(tester, SemanticsIds.settingsLocalOnly);
-        findSingleSemanticsNodeById(tester, SemanticsIds.settingsLoudness);
+        findSingleSemanticsNodeById(
+          tester,
+          SemanticsIds.settingsLockscreenLyrics,
+        );
+        findSingleSemanticsNodeById(tester, SemanticsIds.settingsLyricStyle);
+        // Auto loudness is hidden on devices without loudnorm support.
+        expect(
+          findSemanticsNodesById(tester, SemanticsIds.settingsLoudness),
+          isEmpty,
+        );
         expect(tester.takeException(), isNull);
       } finally {
         semantics.dispose();

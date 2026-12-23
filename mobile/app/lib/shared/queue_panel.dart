@@ -31,14 +31,30 @@ class QueuePanel extends ConsumerStatefulWidget {
   ConsumerState<QueuePanel> createState() => _QueuePanelState();
 }
 
+class _QueueEntry {
+  const _QueueEntry(this.song, this.token);
+
+  final Song song;
+  final int token;
+}
+
 class _QueuePanelState extends ConsumerState<QueuePanel> {
   /// Rough row height; used only for the initial scroll offset, the post-frame
   /// pass then snaps the exact current row into view.
   static const double _estimatedItemExtent = 68;
+  static const _reorderSettleTimeout = Duration(milliseconds: 1500);
 
   ScrollController? _ownedScroll;
   final GlobalKey _currentTileKey = GlobalKey();
   bool _scheduledReveal = false;
+
+  int _nextToken = 1;
+  List<_QueueEntry> _syncedEntries = const <_QueueEntry>[];
+  List<_QueueEntry>? _optimisticEntries;
+  int? _optimisticIndex;
+  int _pendingReorders = 0;
+  Future<void> _reorderChain = Future<void>.value();
+  Timer? _reorderSettleTimer;
 
   ScrollController get _scroll => widget.scrollController ?? _ownedScroll!;
 
@@ -70,8 +86,102 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
 
   @override
   void dispose() {
+    _reorderSettleTimer?.cancel();
     _ownedScroll?.dispose();
     super.dispose();
+  }
+
+  List<_QueueEntry> _reconcileEntries(List<Song> queue) {
+    final buckets = <String, List<int>>{};
+    for (final entry in _syncedEntries) {
+      buckets.putIfAbsent(entry.song.id, () => <int>[]).add(entry.token);
+    }
+    final next = <_QueueEntry>[];
+    for (final song in queue) {
+      final tokens = buckets[song.id];
+      final token = (tokens != null && tokens.isNotEmpty)
+          ? tokens.removeAt(0)
+          : _nextToken++;
+      next.add(_QueueEntry(song, token));
+    }
+    _syncedEntries = next;
+    return next;
+  }
+
+  bool _sameOrder(List<Song> queue, List<_QueueEntry> entries) {
+    if (queue.length != entries.length) return false;
+    for (var i = 0; i < queue.length; i++) {
+      if (queue[i].id != entries[i].song.id) return false;
+    }
+    return true;
+  }
+
+  int _reorderedCurrentIndex(int current, int from, int target) {
+    if (current < 0) return current;
+    if (current == from) return target;
+    if (from < current && current <= target) return current - 1;
+    if (target <= current && current < from) return current + 1;
+    return current;
+  }
+
+  void _onReorder(List<_QueueEntry> entries, int currentIndex, int from, int to) {
+    final target = to > from ? to - 1 : to;
+    if (target == from || from < 0 || from >= entries.length) return;
+    final delta = target - from;
+    final nextEntries = List<_QueueEntry>.of(entries);
+    final moved = nextEntries.removeAt(from);
+    nextEntries.insert(target, moved);
+    final nextIndex = _reorderedCurrentIndex(currentIndex, from, target);
+    _reorderSettleTimer?.cancel();
+    _pendingReorders++;
+    setState(() {
+      _optimisticEntries = nextEntries;
+      _optimisticIndex = nextIndex;
+    });
+    _reorderChain = _reorderChain.then((_) async {
+      var failed = false;
+      try {
+        await perform(context, () async {
+          try {
+            await ref.read(coreApiProvider).moveQueue(from, delta);
+          } catch (_) {
+            failed = true;
+            rethrow;
+          }
+        });
+      } finally {
+        _pendingReorders = (_pendingReorders - 1).clamp(0, 1 << 20);
+        if (mounted && _pendingReorders == 0) {
+          if (failed) {
+            _reorderSettleTimer?.cancel();
+            setState(() {
+              _optimisticEntries = null;
+              _optimisticIndex = null;
+            });
+          } else {
+            final snap = ref.read(playerProvider).snapshot;
+            final optimistic = _optimisticEntries;
+            if (optimistic != null && _sameOrder(snap.queue, optimistic)) {
+              _reorderSettleTimer?.cancel();
+              _syncedEntries = optimistic;
+              setState(() {
+                _optimisticEntries = null;
+                _optimisticIndex = null;
+              });
+            } else {
+              _reorderSettleTimer?.cancel();
+              _reorderSettleTimer = Timer(_reorderSettleTimeout, () {
+                if (!mounted || _pendingReorders > 0) return;
+                setState(() {
+                  _optimisticEntries = null;
+                  _optimisticIndex = null;
+                });
+              });
+            }
+          }
+        }
+      }
+    });
   }
 
   double _offsetFor(int index, int length) {
@@ -179,9 +289,22 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
   @override
   Widget build(BuildContext context) {
     final view = ref.watch(playerProvider);
-    final queue = view.snapshot.queue;
-    final index = view.snapshot.index;
-    if (queue.isNotEmpty) _scheduleReveal(index, queue.length);
+    final serverQueue = view.snapshot.queue;
+    final serverIndex = view.snapshot.index;
+    final optimistic = _optimisticEntries;
+    if (optimistic != null &&
+        _pendingReorders == 0 &&
+        _sameOrder(serverQueue, optimistic)) {
+      _reorderSettleTimer?.cancel();
+      _syncedEntries = optimistic;
+      _optimisticEntries = null;
+      _optimisticIndex = null;
+    }
+    final entries = _optimisticEntries ?? _reconcileEntries(serverQueue);
+    final index = _optimisticEntries != null
+        ? (_optimisticIndex ?? serverIndex)
+        : serverIndex;
+    if (entries.isNotEmpty) _scheduleReveal(index, entries.length);
     return Semantics(
       identifier: SemanticsIds.queueSheet,
       container: true,
@@ -199,7 +322,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                     child: Semantics(
                       header: true,
                       child: Text(
-                        '待播队列 (${queue.length})',
+                        '待播队列 (${entries.length})',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -218,9 +341,9 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                     child: Semantics(
                       identifier: SemanticsIds.queueClear,
                       child: TextButton(
-                        onPressed: queue.isEmpty
+                        onPressed: entries.isEmpty
                             ? null
-                            : () => _clearQueue(queue.length),
+                            : () => _clearQueue(entries.length),
                         child: const Text('清空'),
                       ),
                     ),
@@ -230,7 +353,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
             ),
           ),
           Expanded(
-            child: queue.isEmpty
+            child: entries.isEmpty
                 ? Center(
                     child: Text(
                       '队列是空的',
@@ -244,15 +367,12 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                     autoScrollerVelocityScalar: 36,
                     proxyDecorator: (child, itemIndex, animation) =>
                         _QueueDragProxy(animation: animation, child: child),
-                    onReorder: (from, to) => perform(
-                      context,
-                      () => ref
-                          .read(coreApiProvider)
-                          .moveQueue(from, (to > from ? to - 1 : to) - from),
-                    ),
-                    itemCount: queue.length,
+                    onReorder: (from, to) =>
+                        _onReorder(entries, index, from, to),
+                    itemCount: entries.length,
                     itemBuilder: (context, itemIndex) {
-                      final song = queue[itemIndex];
+                      final entry = entries[itemIndex];
+                      final song = entry.song;
                       final isCurrent = itemIndex == index;
                       void play() =>
                           ref.read(transportProvider).playIndex(itemIndex);
@@ -300,7 +420,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                         onTap: play,
                       );
                       return Dismissible(
-                        key: ValueKey('$itemIndex:${song.id}'),
+                        key: ValueKey(entry.token),
                         direction: DismissDirection.endToStart,
                         confirmDismiss: (_) => _removeItem(itemIndex, song),
                         background: Container(

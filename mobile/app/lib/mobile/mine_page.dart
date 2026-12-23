@@ -256,12 +256,15 @@ class _MinePageState extends ConsumerState<MinePage> {
     final sync = _syncSummary;
     final download = _downloadSummary;
 
+    final topInset = MediaQuery.paddingOf(context).top;
+    final bottomInset = FloatingBottomInset.of(context);
     return RefreshIndicator(
       key: const Key('mine-refresh'),
+      edgeOffset: topInset,
       onRefresh: _refresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+        padding: EdgeInsets.fromLTRB(20, topInset + 12, 20, 24 + bottomInset),
         children: [
           const PageHeader(title: '我的', subtitle: '账号、下载、同步与本机偏好。'),
           const GroupLabel('内容与同步'),

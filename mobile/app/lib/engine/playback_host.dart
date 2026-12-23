@@ -33,6 +33,7 @@ class _Binding {
   bool ready = false;
   int intentVersion = 0;
   int? pendingSeek;
+  int seekSeq = 0;
 
   /// Original-timeline bounds from the engine.load that opened this binding.
   /// open(end:) reads clipEndMs once. Later clip edits must not assign these
@@ -254,11 +255,14 @@ class PlaybackHost extends ChangeNotifier implements EngineHost {
     final binding = _current(playbackId);
     if (binding == null) return;
     binding.pendingSeek = positionMs;
+    binding.positionMs = positionMs;
+    final seekSeq = ++binding.seekSeq;
     if (!binding.ready) return;
     await binding.player.seek(Duration(milliseconds: positionMs));
-    if (!_alive(binding)) return;
+    if (!_alive(binding) || binding.seekSeq != seekSeq) return;
     binding.positionMs = positionMs;
     binding.pendingSeek = null;
+    _emit(binding, HostEventKind.position, binding.state);
     await _applyIntent(binding);
   }
 
@@ -425,10 +429,13 @@ class PlaybackHost extends ChangeNotifier implements EngineHost {
 
   void _onPosition(_Binding binding, Duration position, Duration duration) {
     if (!_alive(binding) || binding.terminal) return;
-    binding.positionMs = position.inMilliseconds;
     if (duration > Duration.zero) {
       binding.durationMs = duration.inMilliseconds;
     }
+    // While a seek is in flight, ignore stale pre-seek ticks from the backend
+    // so paused/rapid seeks never roll the reported clock backward.
+    if (binding.pendingSeek != null) return;
+    binding.positionMs = position.inMilliseconds;
     final end = binding.clipEndMs;
     if (end > 0 && binding.positionMs >= end) {
       _finishClip(binding);

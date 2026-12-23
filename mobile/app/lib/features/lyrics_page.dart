@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
@@ -15,6 +16,7 @@ import '../app/icons.dart';
 import '../app/providers.dart';
 import '../app/semantics_ids.dart';
 import '../app/theme.dart';
+import '../platform/mobile_prefs.dart';
 import '../shared/playback.dart';
 import 'navigation.dart';
 import 'playback_clip.dart';
@@ -117,7 +119,8 @@ class _LyricsView extends ConsumerStatefulWidget {
   ConsumerState<_LyricsView> createState() => _LyricsViewState();
 }
 
-class _LyricsViewState extends ConsumerState<_LyricsView> {
+class _LyricsViewState extends ConsumerState<_LyricsView>
+    with SingleTickerProviderStateMixin {
   static const _autoReturnDelay = Duration(milliseconds: 4500);
   static const _offsetDebounce = Duration(milliseconds: 350);
 
@@ -127,11 +130,21 @@ class _LyricsViewState extends ConsumerState<_LyricsView> {
   late int _committedOffsetMs;
   late final CoreApi _api;
 
+  late final Ticker _ticker;
+  late final ValueNotifier<double> _livePosMs;
+  double _anchorPosMs = 0;
+  Duration _anchorElapsed = Duration.zero;
+  Duration _lastTickElapsed = Duration.zero;
+  bool _isPlaying = false;
+  LyricFallbackStyle _fallbackStyle = LyricFallbackStyle.smoothFade;
+
   bool _following = true;
   bool _selecting = false;
   bool _tuneSheetOpen = false;
   int _autoScrollDepth = 0;
   int _currentLine = -1;
+  int? _tappedLine;
+  int? _tappedTargetMs;
   final Set<int> _selectedIndices = <int>{};
 
   Timer? _autoReturnTimer;
@@ -143,12 +156,43 @@ class _LyricsViewState extends ConsumerState<_LyricsView> {
   bool get _hasTranslation =>
       widget.data.lines.any((line) => line.translation.trim().isNotEmpty);
 
+  bool get _needsLiveSweep {
+    if (!widget.active || !_isPlaying || _selecting) return false;
+    if (_currentLine < 0 || _currentLine >= widget.data.lines.length) {
+      return false;
+    }
+    if (_fallbackStyle == LyricFallbackStyle.plain) {
+      return false;
+    }
+    final endMs = _activeLineEndMs(_currentLine);
+    return _livePosMs.value < endMs;
+  }
+
+  double _activeLineEndMs(int index) {
+    final line = widget.data.lines[index];
+    if (line.words.isNotEmpty) {
+      var maxEnd = line.endMs > line.startMs ? line.endMs : line.startMs;
+      for (final w in line.words) {
+        final wEnd = w.startMs + (w.durationMs > 0 ? w.durationMs : 0);
+        if (wEnd > maxEnd) maxEnd = wEnd;
+      }
+      return (maxEnd + _localOffsetMs).toDouble();
+    }
+    return (line.startMs + _localOffsetMs + _lineDurationMs(index)).toDouble();
+  }
+
   @override
   void initState() {
     super.initState();
     _api = ref.read(coreApiProvider);
     _localOffsetMs = widget.data.offsetMs;
     _committedOffsetMs = widget.data.offsetMs;
+    final initialPos = widget.active
+        ? ref.read(playbackClockProvider).positionMs.toDouble()
+        : 0.0;
+    _anchorPosMs = initialPos;
+    _livePosMs = ValueNotifier<double>(initialPos);
+    _ticker = createTicker(_onTick);
     _lineKeys = List<GlobalKey>.generate(
       widget.data.lines.length,
       (_) => GlobalKey(),
@@ -173,6 +217,10 @@ class _LyricsViewState extends ConsumerState<_LyricsView> {
       _selecting = false;
       _selectedIndices.clear();
       _currentLine = -1;
+      _tappedLine = null;
+      _tappedTargetMs = null;
+      _syncClockAnchor(ref.read(playbackClockProvider).positionMs);
+      _syncTicker();
       _lineKeys = List<GlobalKey>.generate(
         widget.data.lines.length,
         (_) => GlobalKey(),
@@ -185,6 +233,8 @@ class _LyricsViewState extends ConsumerState<_LyricsView> {
         );
       });
     } else if (oldWidget.active != widget.active) {
+      _syncClockAnchor(ref.read(playbackClockProvider).positionMs);
+      _syncTicker();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _onPosition(ref.read(playbackClockProvider).positionMs);
@@ -194,6 +244,8 @@ class _LyricsViewState extends ConsumerState<_LyricsView> {
 
   @override
   void dispose() {
+    _ticker.dispose();
+    _livePosMs.dispose();
     _autoReturnTimer?.cancel();
     if (_offsetTimer?.isActive == true && _pendingOffsetMs != null) {
       _offsetTimer?.cancel();
@@ -210,13 +262,79 @@ class _LyricsViewState extends ConsumerState<_LyricsView> {
     super.dispose();
   }
 
+  void _syncClockAnchor(int positionMs) {
+    final effective = widget.active ? positionMs.toDouble() : 0.0;
+    _anchorPosMs = effective;
+    _anchorElapsed = _ticker.isActive ? _lastTickElapsed : Duration.zero;
+    if (_livePosMs.value != effective) {
+      _livePosMs.value = effective;
+    }
+  }
+
+  void _syncTicker() {
+    final shouldRun = _needsLiveSweep;
+    if (shouldRun && !_ticker.isActive) {
+      _lastTickElapsed = Duration.zero;
+      _anchorElapsed = Duration.zero;
+      _ticker.start();
+    } else if (!shouldRun && _ticker.isActive) {
+      _ticker.stop();
+      _lastTickElapsed = Duration.zero;
+      _anchorElapsed = Duration.zero;
+      _anchorPosMs = _livePosMs.value;
+    }
+  }
+
+  void _onTick(Duration elapsed) {
+    _lastTickElapsed = elapsed;
+    final deltaMs =
+        (elapsed - _anchorElapsed).inMicroseconds /
+        Duration.microsecondsPerMillisecond;
+    var nextPos = _anchorPosMs + (deltaMs > 0 ? deltaMs : 0.0);
+    if (widget.durationMs > 0 && nextPos > widget.durationMs) {
+      nextPos = widget.durationMs.toDouble();
+    }
+    if (_currentLine >= 0 && _currentLine < widget.data.lines.length) {
+      final endMs = _activeLineEndMs(_currentLine);
+      if (nextPos >= endMs) {
+        nextPos = endMs;
+        if ((nextPos - _livePosMs.value).abs() >= 0.5) {
+          _livePosMs.value = nextPos;
+        }
+        _syncTicker();
+        return;
+      }
+    }
+    if ((nextPos - _livePosMs.value).abs() >= 0.5) {
+      _livePosMs.value = nextPos;
+    }
+  }
+
   void _onPosition(int positionMs, {bool forceReveal = false}) {
+    _syncClockAnchor(positionMs);
     final position = widget.active ? positionMs : 0;
-    final next = _lyricLineAt(widget.data.lines, _localOffsetMs, position);
-    if (next == _currentLine && !forceReveal) return;
+    var next = _lyricLineAt(widget.data.lines, _localOffsetMs, position);
+    final tapped = _tappedLine;
+    final tappedTarget = _tappedTargetMs;
+    if (tapped != null && tappedTarget != null) {
+      // Audio decoders can land slightly before the exact tapped timestamp on
+      // packet boundaries while paused; keep the tapped line highlighted until
+      // playback actually advances past it or moves elsewhere.
+      if (position >= tappedTarget - 300 && position <= tappedTarget + 200) {
+        next = tapped;
+      } else {
+        _tappedLine = null;
+        _tappedTargetMs = null;
+      }
+    }
+    if (next == _currentLine && !forceReveal) {
+      _syncTicker();
+      return;
+    }
     if (next != _currentLine) {
       setState(() => _currentLine = next);
     }
+    _syncTicker();
     if (_following && next >= 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(next));
     }
@@ -276,6 +394,7 @@ class _LyricsViewState extends ConsumerState<_LyricsView> {
       _selecting = true;
       _selectedIndices.add(index);
     });
+    _syncTicker();
   }
 
   void _toggleLineSelection(int index) {
@@ -292,6 +411,7 @@ class _LyricsViewState extends ConsumerState<_LyricsView> {
       _selectedIndices.clear();
       if (restoreFollowing) _following = true;
     });
+    _syncTicker();
     if (restoreFollowing) {
       _returnToCurrent();
     } else if (!_following) {
@@ -325,6 +445,8 @@ class _LyricsViewState extends ConsumerState<_LyricsView> {
 
   void _setLocalOffset(int nextMs, [StateSetter? setSheetState]) {
     final clamped = nextMs.clamp(-60000, 60000);
+    _tappedLine = null;
+    _tappedTargetMs = null;
     setState(() => _localOffsetMs = clamped);
     setSheetState?.call(() {});
     _onPosition(ref.read(playbackClockProvider).positionMs, forceReveal: true);
@@ -370,98 +492,145 @@ class _LyricsViewState extends ConsumerState<_LyricsView> {
         isScrollControlled: true,
         builder: (sheetContext) => StatefulBuilder(
           builder: (sheetContext, setSheetState) {
-            return SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
+            return Consumer(
+              builder: (sheetContext, sheetRef, _) {
+                final fallbackStyle = sheetRef.watch(
+                  mobilePrefsProvider.select((p) => p.lyricFallbackStyle),
+                );
+                return SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '歌词校时与来源',
-                                style: Theme.of(
-                                  sheetContext,
-                                ).textTheme.titleMedium,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '歌词校时与来源',
+                                    style: Theme.of(
+                                      sheetContext,
+                                    ).textTheme.titleMedium,
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    '来源：${widget.data.source.isEmpty ? '自动匹配' : widget.data.source} · 偏移 ${_formatOffsetSeconds(_localOffsetMs)}',
+                                    style: TextStyle(
+                                      color: sheetContext.zero.muted,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(height: 4),
-                              Text(
-                                '来源：${widget.data.source.isEmpty ? '自动匹配' : widget.data.source} · 偏移 ${_formatOffsetSeconds(_localOffsetMs)}',
-                                style: TextStyle(
-                                  color: sheetContext.zero.muted,
-                                  fontSize: 13,
+                            ),
+                            TextButton(
+                              onPressed: _localOffsetMs == 0
+                                  ? null
+                                  : () => _setLocalOffset(0, setSheetState),
+                              child: const Text('重置偏移'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        Row(
+                          children: [
+                            for (final (label, delta) in const [
+                              ('-0.5s', -500),
+                              ('-0.1s', -100),
+                              ('+0.1s', 100),
+                              ('+0.5s', 500),
+                            ]) ...[
+                              if (delta != -500) const SizedBox(width: 8),
+                              Expanded(
+                                child: OutlinedButton(
+                                  style: OutlinedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 4,
+                                    ),
+                                    minimumSize: const Size(0, 44),
+                                  ),
+                                  onPressed: () => _setLocalOffset(
+                                    _localOffsetMs + delta,
+                                    setSheetState,
+                                  ),
+                                  child: Text(label),
                                 ),
                               ),
                             ],
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        const Divider(height: 1),
+                        const SizedBox(height: 12),
+                        Text(
+                          '歌词高亮效果',
+                          style: Theme.of(sheetContext).textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '逐字歌词默认逐字推进；普通歌词可选择兜底高亮方式',
+                          style: TextStyle(
+                            color: sheetContext.zero.muted,
+                            fontSize: 12,
                           ),
                         ),
-                        TextButton(
-                          onPressed: _localOffsetMs == 0
-                              ? null
-                              : () => _setLocalOffset(0, setSheetState),
-                          child: const Text('重置偏移'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        for (final (label, delta) in const [
-                          ('-0.5s', -500),
-                          ('-0.1s', -100),
-                          ('+0.1s', 100),
-                          ('+0.5s', 500),
-                        ]) ...[
-                          if (delta != -500) const SizedBox(width: 8),
-                          Expanded(
-                            child: OutlinedButton(
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 4,
-                                ),
-                                minimumSize: const Size(0, 44),
-                              ),
-                              onPressed: () => _setLocalOffset(
-                                _localOffsetMs + delta,
-                                setSheetState,
-                              ),
-                              child: Text(label),
-                            ),
+                        const SizedBox(height: 10),
+                        SegmentedButton<LyricFallbackStyle>(
+                          showSelectedIcon: false,
+                          style: const ButtonStyle(
+                            visualDensity: VisualDensity.compact,
                           ),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    const Divider(height: 1),
-                    const SizedBox(height: 8),
-                    MergeSemantics(
-                      child: Semantics(
-                        identifier: SemanticsIds.lyricsBind,
-                        child: ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: const Icon(AppIcons.lyrics),
-                          title: const Text('更换歌词来源'),
-                          subtitle: const Text('搜索在线歌词、导入 LRC 或指定本机歌曲歌词'),
-                          trailing: const Icon(
-                            AppIcons.chevronRight,
-                            size: 18,
-                          ),
-                          onTap: () {
-                            shouldBind = true;
-                            Navigator.pop(sheetContext);
+                          segments: [
+                            for (final style in LyricFallbackStyle.values)
+                              ButtonSegment<LyricFallbackStyle>(
+                                value: style,
+                                label: Text(style.label),
+                              ),
+                          ],
+                          selected: {fallbackStyle},
+                          onSelectionChanged: (selection) {
+                            if (selection.isEmpty) return;
+                            unawaited(
+                              sheetRef
+                                  .read(mobilePrefsProvider.notifier)
+                                  .setLyricFallbackStyle(selection.first),
+                            );
                           },
                         ),
-                      ),
+                        const SizedBox(height: 16),
+                        const Divider(height: 1),
+                        const SizedBox(height: 8),
+                        MergeSemantics(
+                          child: Semantics(
+                            identifier: SemanticsIds.lyricsBind,
+                            child: ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: const Icon(AppIcons.lyrics),
+                              title: const Text('更换歌词来源'),
+                              subtitle: const Text(
+                                '搜索在线歌词、导入 LRC 或指定本机歌曲歌词',
+                              ),
+                              trailing: const Icon(
+                                AppIcons.chevronRight,
+                                size: 18,
+                              ),
+                              onTap: () {
+                                shouldBind = true;
+                                Navigator.pop(sheetContext);
+                              },
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             );
           },
         ),
@@ -511,6 +680,29 @@ class _LyricsViewState extends ConsumerState<_LyricsView> {
       playbackClockProvider,
       (_, clock) => _onPosition(clock.positionMs),
     );
+    ref.listen(
+      playerProvider.select(
+        (v) => v.snapshot.state == PlaybackStatus.valuePlaying,
+      ),
+      (prev, next) {
+        _isPlaying = next;
+        if (next && prev != true) {
+          _syncClockAnchor(ref.read(playbackClockProvider).positionMs);
+        }
+        _syncTicker();
+      },
+    );
+    final fallbackStyle = ref.watch(
+      mobilePrefsProvider.select((p) => p.lyricFallbackStyle),
+    );
+    final isPlaying = ref.watch(
+      playerProvider.select(
+        (v) => v.snapshot.state == PlaybackStatus.valuePlaying,
+      ),
+    );
+    _fallbackStyle = fallbackStyle;
+    _isPlaying = isPlaying;
+    _syncTicker();
     final scheme = Theme.of(context).colorScheme;
     final lines = widget.data.lines;
     final hasTranslation = _hasTranslation;
@@ -822,7 +1014,7 @@ class _LyricsViewState extends ConsumerState<_LyricsView> {
     final isCurrent = index == _currentLine;
     final isSelected = _selecting && _selectedIndices.contains(index);
     final baseColor = isCurrent
-        ? (widget.embedded ? scheme.onSurface : scheme.primary)
+        ? scheme.primary
         : scheme.onSurface.withValues(alpha: _selecting ? 0.72 : 0.44);
     final translationColor = isCurrent
         ? scheme.onSurface.withValues(alpha: 0.78)
@@ -848,16 +1040,25 @@ class _LyricsViewState extends ConsumerState<_LyricsView> {
                   return;
                 }
                 if (!widget.active) return;
-                _autoReturnTimer?.cancel();
-                setState(() {
-                  _following = true;
-                  _currentLine = index;
-                });
                 final targetMs = (line.startMs + _localOffsetMs).clamp(
                   0,
                   widget.durationMs > 0 ? widget.durationMs : 1 << 30,
                 );
-                ref.read(transportProvider).seek(targetMs);
+                _autoReturnTimer?.cancel();
+                setState(() {
+                  _following = true;
+                  _currentLine = index;
+                  _tappedLine = index;
+                  _tappedTargetMs = targetMs;
+                });
+                _syncClockAnchor(targetMs);
+                _syncTicker();
+                unawaited(
+                  ref
+                      .read(transportProvider)
+                      .seek(targetMs)
+                      .catchError((Object _) {}),
+                );
                 WidgetsBinding.instance.addPostFrameCallback(
                   (_) => _reveal(index),
                 );
@@ -889,17 +1090,13 @@ class _LyricsViewState extends ConsumerState<_LyricsView> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          AnimatedDefaultTextStyle(
-                            duration: const Duration(milliseconds: 180),
-                            style: TextStyle(
-                              fontSize: isCurrent ? 22 : 17,
-                              height: 1.4,
-                              fontWeight: isCurrent
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                              color: baseColor,
-                            ),
-                            child: Text(line.text),
+                          _buildLineText(
+                            context,
+                            scheme,
+                            index,
+                            line,
+                            isCurrent,
+                            baseColor,
                           ),
                           if (widget.showTranslation &&
                               line.translation.trim().isNotEmpty) ...[
@@ -923,6 +1120,161 @@ class _LyricsViewState extends ConsumerState<_LyricsView> {
           ),
         ),
       ),
+    );
+  }
+
+  double _wordProgress(LyricWord word, double posMs) {
+    final start = word.startMs + _localOffsetMs;
+    if (word.durationMs <= 0) {
+      return posMs >= start ? 1.0 : 0.0;
+    }
+    return ((posMs - start) / word.durationMs).clamp(0.0, 1.0);
+  }
+
+  int _lineDurationMs(int index) {
+    final lines = widget.data.lines;
+    final line = lines[index];
+    final int rawDuration;
+    if (line.endMs > line.startMs) {
+      rawDuration = line.endMs - line.startMs;
+    } else if (index + 1 < lines.length &&
+        lines[index + 1].startMs > line.startMs) {
+      rawDuration = lines[index + 1].startMs - line.startMs;
+    } else {
+      rawDuration = 4000;
+    }
+    return rawDuration.clamp(500, 15000);
+  }
+
+  Widget _buildLineText(
+    BuildContext context,
+    ColorScheme scheme,
+    int index,
+    LyricLine line,
+    bool isCurrent,
+    Color baseColor,
+  ) {
+    final activeColor = scheme.primary;
+    final dimColor = scheme.onSurface.withValues(alpha: 0.42);
+    final textStyle = TextStyle(
+      fontSize: isCurrent ? 22 : 17,
+      height: 1.4,
+      fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
+      color: baseColor,
+    );
+
+    Widget content;
+    if (isCurrent && !_selecting) {
+      // 1. Word-level YRC sweep (enabled unless plain mode is chosen).
+      if (line.words.isNotEmpty &&
+          _fallbackStyle != LyricFallbackStyle.plain) {
+        content = ValueListenableBuilder<double>(
+          valueListenable: _livePosMs,
+          builder: (context, posMs, _) {
+            return Text.rich(
+              TextSpan(
+                children: [
+                  for (final word in line.words)
+                    TextSpan(
+                      text: word.text,
+                      style: TextStyle(
+                        color: Color.lerp(
+                          dimColor,
+                          activeColor,
+                          Curves.easeOut.transform(_wordProgress(word, posMs)),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              key: Key('lyric-yrc-line-$index'),
+            );
+          },
+        );
+      } else if (line.words.isEmpty &&
+          _fallbackStyle == LyricFallbackStyle.smoothFade) {
+        // 2. Default plain-LRC fallback: smooth whole-line deepening into the
+        // theme accent color proportional to line progress.
+        final lineStart = line.startMs + _localOffsetMs;
+        final lineDuration = _lineDurationMs(index);
+        final startColor = Color.lerp(
+          scheme.onSurface.withValues(alpha: 0.52),
+          activeColor,
+          0.25,
+        )!;
+        content = ValueListenableBuilder<double>(
+          valueListenable: _livePosMs,
+          builder: (context, posMs, _) {
+            final t = ((posMs - lineStart) / lineDuration).clamp(0.0, 1.0);
+            final color = Color.lerp(
+              startColor,
+              activeColor,
+              Curves.easeOut.transform(t),
+            );
+            return Text(
+              line.text,
+              key: Key('lyric-fade-line-$index'),
+              style: TextStyle(color: color),
+            );
+          },
+        );
+      } else if (line.words.isEmpty &&
+          _fallbackStyle == LyricFallbackStyle.lineSweep) {
+        // 3. Optional plain-LRC fallback: per-character left-to-right sweep
+        // that naturally tracks exact text width and wrapped multi-line flow.
+        final lineStart = line.startMs + _localOffsetMs;
+        final lineDuration = _lineDurationMs(index);
+        final chars = line.text.characters.toList(growable: false);
+        content = chars.isEmpty
+            ? Text(line.text)
+            : ValueListenableBuilder<double>(
+                valueListenable: _livePosMs,
+                builder: (context, posMs, _) {
+                  final t = ((posMs - lineStart) / lineDuration).clamp(
+                    0.0,
+                    1.0,
+                  );
+                  const feather = 2.2;
+                  final total = chars.length.toDouble();
+                  final head = t * (total + feather);
+                  return Text.rich(
+                    TextSpan(
+                      children: [
+                        for (var i = 0; i < chars.length; i++)
+                          TextSpan(
+                            text: chars[i],
+                            style: TextStyle(
+                              color: Color.lerp(
+                                dimColor,
+                                activeColor,
+                                ((head - i) / feather).clamp(0.0, 1.0),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    key: Key('lyric-sweep-line-$index'),
+                  );
+                },
+              );
+      } else {
+        content = Text(line.text);
+      }
+    } else {
+      content = Text(line.text);
+    }
+
+    // Keep AnimatedDefaultTextStyle permanently at the outer level so fontSize
+    // and fontWeight always animate smoothly when switching active lines.
+    return AnimatedDefaultTextStyle(
+      duration: Duration(
+        milliseconds: _fallbackStyle == LyricFallbackStyle.plain ? 140 : 260,
+      ),
+      curve: _fallbackStyle == LyricFallbackStyle.plain
+          ? Curves.linear
+          : Curves.easeOutCubic,
+      style: textStyle,
+      child: content,
     );
   }
 }

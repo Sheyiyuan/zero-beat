@@ -51,6 +51,7 @@ abstract final class AppIcons {
   static const folderOpen = LucideIcons.folderOpen;
   static const local = LucideIcons.hardDrive;
   static const link = LucideIcons.link;
+  static const externalLink = LucideIcons.externalLink;
   static const plus = LucideIcons.plus;
   static const minus = LucideIcons.minus;
   static const add = LucideIcons.circlePlus;
