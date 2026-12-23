@@ -442,6 +442,38 @@ func TestDaemonClientExternalSeekAndLyricSync(t *testing.T) {
 	waitForDaemonCondition(t, m, client, 2*time.Second, func() bool {
 		return m.position == 45*time.Second && m.lyricIdx == 2 && m.lyricFocus == 2
 	})
+
+	// Restart from the TUI and verify the daemon moved too.
+	m.keys = defaultKeys
+	_, cmd := m.Update(keyPress("", tea.KeyHome))
+	if cmd == nil || m.position != 0 || m.lyricIdx != 0 || m.lyricFocus != 0 {
+		t.Fatalf("restart should reset the position and lyrics: %+v", m.controlSnapshot())
+	}
+	m.Update(cmd())
+	var snap daemonPlayerState
+	if err := admin.Call(t.Context(), "player.state", nil, &snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap.Current == nil || snap.Current.ID != s1.ID || snap.PositionMS != 0 || snap.State != "playing" {
+		t.Fatalf("daemon should restart the same track: %+v", snap)
+	}
+}
+
+func TestDaemonRestartKeyPausedClip(t *testing.T) {
+	m := fixtureModel()
+	m.store = openFeatureStore(t)
+	m.daemon = NewDaemonClient(t.TempDir())
+	t.Cleanup(m.daemon.Close)
+	m.state = audio.StatePaused
+	clip := store.Clip{StartMS: 12345, EndMS: 60000}
+	if err := m.store.SetClip(m.current.ID, clip); err != nil {
+		t.Fatal(err)
+	}
+
+	_, cmd := m.Update(keyPress("", tea.KeyHome))
+	if cmd == nil || m.position.Milliseconds() != clip.StartMS || m.daemonPosBase != m.position || m.state != audio.StatePaused {
+		t.Fatalf("TUI 应请求跳转并立即定位到已保存的片段起点，保持暂停: %+v", m.controlSnapshot())
+	}
 }
 
 func TestDaemonClientDetachKeepsPlayingAndReattach(t *testing.T) {

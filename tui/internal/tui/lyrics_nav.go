@@ -1,10 +1,13 @@
 package tui
 
 import (
+	"fmt"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/sheyiyuan/zero-beat/core/lyrics"
 	"github.com/sheyiyuan/zero-beat/tui/internal/keymap"
 )
 
@@ -12,7 +15,7 @@ import (
 //
 //   - 跟随态：焦点 = 正在播放的行，播放推进时自动滚动；
 //   - 浏览态：↑/↓、翻页、滚轮、单击移动焦点，播放继续但不再抢焦点；
-//   - Enter 跳到焦点行并回到跟随，Esc 回到播放行；
+//   - Enter 跳到焦点行并回到跟随，Esc 先取消标记，再回到播放行；
 //   - 双击歌词行 = 移动焦点并跳转。
 func (m *Model) handleLyricsKey(key tea.Key) (tea.Model, tea.Cmd) {
 	step := max(1, m.bodyHeight()/2)
@@ -37,8 +40,79 @@ func (m *Model) handleLyricsKey(key tea.Key) (tea.Model, tea.Cmd) {
 		return m, nil
 	case key.Code == tea.KeyEnter:
 		return m, m.commitLyricFocus()
+	case isCtrl(key, 't'):
+		m.toggleLyricTranslation()
+		return m, nil
+	case isKey(key, "Y"):
+		return m, m.copyLyrics()
 	}
 	return m.handleCommonPlaybackKey(key)
+}
+
+// 空白译文和重复原文不单独显示，也不重复复制。
+func lyricTranslation(line lyrics.Line) string {
+	t := strings.TrimSpace(line.Translation)
+	if t == "" || t == strings.TrimSpace(line.Text) {
+		return ""
+	}
+	return t
+}
+
+func (m *Model) toggleLyricTranslation() {
+	for _, line := range m.lyricLines {
+		if lyricTranslation(line) == "" {
+			continue
+		}
+		m.lyricHideTranslation = !m.lyricHideTranslation
+		if m.lyricHideTranslation {
+			m.setNotice("已隐藏歌词翻译", false)
+		} else {
+			m.setNotice("已显示歌词翻译", false)
+		}
+		return
+	}
+	m.setNotice("当前歌词没有翻译", false)
+}
+
+func (m *Model) toggleLyricSelection() {
+	idx, ok := m.focusedLyricLine()
+	if !ok {
+		m.setNotice("暂无可标记的歌词", false)
+		return
+	}
+	if m.lyricSelection[idx] {
+		delete(m.lyricSelection, idx)
+		return
+	}
+	if m.lyricSelection == nil {
+		m.lyricSelection = make(map[int]bool)
+	}
+	m.lyricSelection[idx] = true
+}
+
+func (m *Model) copyLyrics() tea.Cmd {
+	// 按显示行的顺序取完整文本，译文与原文共用同一个歌词下标。
+	focus := m.lyricFocusLine()
+	n := len(m.lyricSelection)
+	rows, _ := m.lyricRows()
+	var parts []string
+	for _, row := range rows {
+		if m.lyricSelection[row.lineIdx] || (n == 0 && row.lineIdx == focus) {
+			parts = append(parts, row.text)
+		}
+	}
+	text := strings.Join(parts, "\n")
+	if strings.TrimSpace(text) == "" {
+		m.setNotice("暂无可复制的歌词", false)
+		return nil
+	}
+	if n > 0 {
+		m.lyricSelection = nil
+		m.setNotice(fmt.Sprintf("已复制 %d 句歌词", n), false)
+	} else {
+		m.setNotice("已复制当前句歌词", false)
+	}
+	return clipboardCmd(text)
 }
 
 // lyricBrowsing 判断当前是否在浏览态（焦点停在非播放行）。
@@ -98,7 +172,7 @@ func (m *Model) lyricFocusLine() int {
 	return 0
 }
 
-// focusedLyricLine 返回焦点行与其起始时间；没有歌词时 ok=false。
+// focusedLyricLine 返回焦点行号；没有歌词时 ok=false。
 func (m *Model) focusedLyricLine() (int, bool) {
 	if len(m.lyricLines) == 0 {
 		return 0, false

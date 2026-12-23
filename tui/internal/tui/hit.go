@@ -184,8 +184,9 @@ func (m *Model) hitZones() []hitZone {
 			})
 		}
 	case viewLyrics:
-		rows, start := m.lyricWindow(bodyH)
-		for pos := 0; pos < bodyH; pos++ {
+		contentH := bodyH - 1 // 最后一行显示歌词来源，不参与选句。
+		rows, start := m.lyricWindow(contentH)
+		for pos := 0; pos < contentH; pos++ {
 			idx := start + pos
 			if idx < 0 || idx >= len(rows) {
 				continue

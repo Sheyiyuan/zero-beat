@@ -167,6 +167,94 @@ func TestSeekOnRestoredSessionMovesResumePoint(t *testing.T) {
 	}
 }
 
+func TestRestartKeyAcrossViews(t *testing.T) {
+	for _, v := range []view{viewLibrary, viewQueue, viewLyrics, viewSearch} {
+		t.Run(viewNames[v], func(t *testing.T) {
+			m := fixtureModel()
+			m.view = v
+			m.songIdx, m.queueCursor = 1, 1
+			current := m.current.ID
+			m.lyricLines = []lyrics.Line{{StartMS: 0}, {StartMS: 30000}}
+			m.lyricFollow, m.lyricIdx, m.lyricFocus = true, 1, 1
+
+			m.Update(keyPress("", tea.KeyHome))
+			if m.current == nil || m.current.ID != current || m.queueIdx != 0 || m.queueCursor != 1 {
+				t.Fatalf("从头播放不应切歌或移动队列光标: %+v", m.controlSnapshot())
+			}
+			if m.position != 0 || m.state != audio.StatePlaying || m.lyricIdx != 0 || m.lyricFocus != 0 {
+				t.Fatalf("应从头播放并同步歌词: %+v, 歌词=%d/%d", m.controlSnapshot(), m.lyricIdx, m.lyricFocus)
+			}
+		})
+	}
+}
+
+func TestRestartKeyPausedClip(t *testing.T) {
+	m := fixtureModel()
+	m.state, m.resumeAt = audio.StatePaused, m.position
+	m.setActiveClip(m.current.ID, store.Clip{StartMS: 12345, EndMS: 60000})
+	m.Update(keyPress("", tea.KeyHome))
+	if m.position != 12345*time.Millisecond || m.resumeAt != m.position || m.state != audio.StatePaused {
+		t.Fatalf("暂停时应只把断点移到片段起点: %+v, 断点=%v", m.controlSnapshot(), m.resumeAt)
+	}
+	if !strings.Contains(m.note.text, "片段起点") {
+		t.Fatalf("应提示已回到片段起点: %q", m.note.text)
+	}
+}
+
+func TestRestartKeyWithoutTrackOrWhileBuffering(t *testing.T) {
+	m := fixtureModel()
+	m.current, m.state = nil, audio.StateIdle
+	before := m.position
+	if _, cmd := m.Update(keyPress("", tea.KeyHome)); cmd != nil || m.current != nil || m.position != before || m.state != audio.StateIdle {
+		t.Fatalf("没有当前曲目时不应起播队列或跳转: %+v", m.controlSnapshot())
+	}
+
+	m.current, m.state, m.awaitingStream = &m.queue[0], audio.StateBuffering, true
+	if _, cmd := m.Update(keyPress("", tea.KeyHome)); cmd != nil || m.position != before || !strings.Contains(m.note.text, "缓冲") {
+		t.Fatalf("缓冲时应保留进度并提示: %+v", m.controlSnapshot())
+	}
+}
+
+func TestRestartKeyRemapAndHelp(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "keymap.toml")
+	if err := os.WriteFile(path, []byte(`[keys]
+restart = ["0"]
+offset_reset = ["home"]
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	km, warnings, err := keymap.LoadWithWarnings(path)
+	if err != nil || len(warnings) != 0 {
+		t.Fatalf("交换键位失败: %v %v", err, warnings)
+	}
+	m := fixtureModel()
+	m.keys = km
+	before := m.position
+	m.Update(keyPress("", tea.KeyHome))
+	if m.position != before {
+		t.Fatal("改键后 home 不应再从头播放")
+	}
+	m.Update(keyPress("0", '0'))
+	if m.position != 0 {
+		t.Fatal("改键后 0 应从头播放")
+	}
+	m.Update(keyPress("H", 'H'))
+	help := ansi.Strip(strings.Join(m.helpPopupLines(), "\n"))
+	if !strings.Contains(strings.ReplaceAll(help, " ", ""), "0从头播放") {
+		t.Fatalf("快捷键弹窗应显示从头播放的新键位：\n%s", help)
+	}
+}
+
+func TestRestartFromPalette(t *testing.T) {
+	m := fixtureModel()
+	m.Update(keyPress("N", 'N'))
+	m.Update(tea.PasteMsg{Content: "从头播放"})
+	m.Update(keyPress("", tea.KeyEnter))
+	if m.palette != nil || m.position != 0 {
+		t.Fatalf("命令面板应能搜索并执行从头播放: %+v", m.controlSnapshot())
+	}
+}
+
 func TestMuteQualityAndSleepCycle(t *testing.T) {
 	m := fixtureModel()
 	m.toggleMute()

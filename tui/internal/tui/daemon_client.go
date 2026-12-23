@@ -634,23 +634,6 @@ func (m *Model) syncLyricIndex() {
 	}
 }
 
-func (m *Model) clearLyricState() {
-	m.clip = nil
-	m.clipSongID = ""
-	m.clipCache = store.Clip{}
-	m.lyricBase = nil
-	m.lyricLines = nil
-	m.lyricIdx = -1
-	m.lyricSource = ""
-	m.lyricLoaded = false
-	m.lyricOffsetMS = 0
-	m.lyricOffsetKey = store.BindingAuto
-	m.lyricBound = false
-	m.lyricDegraded = false
-	m.lyricWarning = ""
-	m.followLyricLine()
-}
-
 func (m *Model) onDaemonTrackChanged(next *store.Song) tea.Cmd {
 	prevID := ""
 	if m.current != nil {
@@ -667,7 +650,10 @@ func (m *Model) onDaemonTrackChanged(next *store.Song) tea.Cmd {
 	if m.lyricBind != nil && m.lyricBind.song.ID != nextID {
 		m.lyricBind = nil
 	}
-	m.clearLyricState()
+	m.clip = nil
+	m.clipSongID = ""
+	m.clipCache = store.Clip{}
+	m.clearLyrics()
 	if next == nil {
 		return nil
 	}
@@ -1248,14 +1234,7 @@ func (m *Model) daemonPlayBatch(action, playlistID string, songs []store.Song, s
 	}, notice)
 }
 
-func (m *Model) daemonSeek(position time.Duration, absolute bool) tea.Cmd {
-	if m.current == nil {
-		return nil
-	}
-	if m.awaitingStream {
-		m.setNotice("正在缓冲，暂时不能跳转", false)
-		return nil
-	}
+func (m *Model) daemonSeek(position time.Duration, absolute bool, notice string) tea.Cmd {
 	target := position
 	if !absolute {
 		target = m.daemonLivePosition() + position
@@ -1272,7 +1251,7 @@ func (m *Model) daemonSeek(position time.Duration, absolute bool) tea.Cmd {
 	m.syncLyricIndex()
 	return m.daemonRPCCmd("player.seek", map[string]any{
 		"position_ms": target.Milliseconds(),
-	}, "")
+	}, notice)
 }
 
 func (m *Model) daemonSetSetting(key string, value any, notice string) tea.Cmd {

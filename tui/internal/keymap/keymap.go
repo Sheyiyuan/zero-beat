@@ -26,6 +26,7 @@ const (
 	PlayPause        = core.PlayPause
 	Next             = core.Next
 	Previous         = core.Previous
+	Restart          = core.Restart
 	SeekBack1        = core.SeekBack1
 	SeekBack5        = core.SeekBack5
 	SeekFwd5         = core.SeekFwd5

@@ -439,6 +439,10 @@ func (m *Model) renderHintLine() string {
 	if right == "" {
 		return left
 	}
+	if m.view == viewLyrics {
+		// 窄屏先保留复制结果等短提示。
+		left = truncate(left, m.width-visWidth(right)-2)
+	}
 	gap := m.width - visWidth(left) - visWidth(right) - 1
 	if gap < 1 {
 		gap = 1
@@ -882,14 +886,21 @@ type lyricRow struct {
 }
 
 func (m *Model) lyricRows() ([]lyricRow, int) {
-	rows := make([]lyricRow, 0, len(m.lyricLines)*2)
+	capacity := len(m.lyricLines)
+	if !m.lyricHideTranslation {
+		capacity *= 2
+	}
+	rows := make([]lyricRow, 0, capacity)
 	current := -1
 	for i, line := range m.lyricLines {
 		if i == m.lyricIdx {
 			current = len(rows)
 		}
 		rows = append(rows, lyricRow{text: line.Text, lineIdx: i})
-		if t := strings.TrimSpace(line.Translation); t != "" && t != strings.TrimSpace(line.Text) {
+		if m.lyricHideTranslation {
+			continue
+		}
+		if t := lyricTranslation(line); t != "" {
 			rows = append(rows, lyricRow{text: t, lineIdx: i, translation: true})
 		}
 	}
@@ -936,9 +947,7 @@ func (m *Model) renderLyricsView(h int) []string {
 	progress := lyricProgress(m.lyricLines, m.lyricIdx,
 		int(m.position/time.Millisecond), int(m.duration/time.Millisecond))
 	focusLine := m.lyricFocusLine()
-	// 左侧留 2 列 gutter：▶ 标记正在播放的行，焦点行用蓝底。
-	const gutterW = 2
-	textW := max(1, m.width-gutterW)
+	textW := max(1, m.width-rowMarkerW)
 	for i := 0; i < contentH; i++ {
 		idx := start + i
 		if idx < 0 || idx >= len(rows) {
@@ -949,10 +958,7 @@ func (m *Model) renderLyricsView(h int) []string {
 		text := truncate(row.text, textW)
 		focused := row.lineIdx == focusLine && !row.translation
 		playing := row.lineIdx == m.lyricIdx && !row.translation
-		gutter := "  "
-		if playing {
-			gutter = "▶ "
-		}
+		gutter := rowMarker(!row.translation && m.lyricSelection[row.lineIdx], playing)
 		switch {
 		case playing:
 			// 蓝色渐变 + ▶ 表示正在播放；焦点与播放行重合时保持渐变（不做灰底）。

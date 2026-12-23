@@ -31,6 +31,7 @@ const (
 	PlayPause        Action = "play_pause"
 	Next             Action = "next"
 	Previous         Action = "previous"
+	Restart          Action = "restart"
 	SeekBack1        Action = "seek_back_1"
 	SeekBack5        Action = "seek_back_5"
 	SeekFwd5         Action = "seek_forward_5"
@@ -106,6 +107,7 @@ var Defaults = map[Action][]string{
 	PlayPause:        {"space"},
 	Next:             {"]"},
 	Previous:         {"["},
+	Restart:          {"home"},
 	SeekBack1:        {"x"},
 	SeekBack5:        {"X"},
 	SeekFwd5:         {"v"},

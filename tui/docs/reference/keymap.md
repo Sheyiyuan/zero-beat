@@ -16,6 +16,7 @@ zero keymap --check
 play_pause = ["space"]
 next       = ["]"]
 previous   = ["["]
+restart    = ["home"]
 help_popup  = ["H"]
 local_search = ["/"]
 search = ["?"]
@@ -45,6 +46,8 @@ sync              = ["ctrl+s"]
 
 - 例：旧配置里 `logout = ["W"]`，`W` 会保留给你的退出登录，默认的「下载选中 = W」被禁用并提示；想两者都要就改其中一个键。
 - 例：`next = ["p"]`，`p` 归 `next`，默认的播放模式 `p` 被禁用。
+
+`restart` 默认用 `home` 从头播放当前曲目或片段。若想改用 `0`，可同时设置 `restart = ["0"]` 和 `offset_reset = ["home"]`，将歌词偏移归零换到 `home`。
 
 `download_selected` 默认 `W`，`logout` 默认 `ctrl+w`（登录页仍兼容旧 `W` / `X`）。
 

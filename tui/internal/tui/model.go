@@ -298,6 +298,9 @@ type Model struct {
 	lyricOffsetMS int
 	lyricSource   string
 	lyricLoaded   bool
+	// 标记只属于当前这版歌词，翻译偏好在切歌后保留。
+	lyricSelection       map[int]bool
+	lyricHideTranslation bool
 	// lyricOffsetKey 是当前这版歌词的来源层级（auto/portable/local），
 	// offset 按它读写，换源不会把偏移写到别的来源上。
 	lyricOffsetKey store.BindingScope
@@ -1032,6 +1035,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.lyricOffsetKey = store.BindingAuto
 		}
 		m.lyricLines = lyrics.Clone(msg.lines, msg.offsetMS)
+		m.lyricSelection = nil
 		m.lyricSource = msg.source
 		m.lyricBound = msg.bound
 		m.lyricDegraded = msg.degraded
@@ -1073,10 +1077,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.queueCursor = m.queueIdx
 			m.syncSongComp(song.ID)
 			m.setActiveClip(song.ID, clip)
-			m.lyricLoaded = false
-			m.lyricLines = nil
-			m.lyricIdx = -1
-			m.followLyricLine()
+			m.clearLyrics()
 			if m.position > 0 {
 				m.setNotice(fmt.Sprintf("已恢复上次进度 %s · space 继续", formatDuration(m.position)), false)
 			} else {
@@ -1287,15 +1288,10 @@ func (m *Model) startStream(song store.Song, stream source.Stream, startAt time.
 	return m.finishStart(res.Song, res.Stream, clip)
 }
 
-func (m *Model) finishStart(song store.Song, stream source.Stream, clip store.Clip) tea.Cmd {
-	m.recordPlaybackStart(song)
-	// 自动切歌（队列推进、预解析）也要收起上一首的歌词来源浮层。
-	if m.lyricBind != nil && m.lyricBind.song.ID != song.ID {
-		m.lyricBind = nil
-	}
-	m.setActiveClip(song.ID, clip)
+func (m *Model) clearLyrics() {
 	m.lyricBase = nil
 	m.lyricLines = nil
+	m.lyricSelection = nil
 	m.lyricIdx = -1
 	m.lyricSource = ""
 	m.lyricLoaded = false
@@ -1305,6 +1301,16 @@ func (m *Model) finishStart(song store.Song, stream source.Stream, clip store.Cl
 	m.lyricDegraded = false
 	m.lyricWarning = ""
 	m.followLyricLine()
+}
+
+func (m *Model) finishStart(song store.Song, stream source.Stream, clip store.Clip) tea.Cmd {
+	m.recordPlaybackStart(song)
+	// 自动切歌（队列推进、预解析）也要收起上一首的歌词来源浮层。
+	if m.lyricBind != nil && m.lyricBind.song.ID != song.ID {
+		m.lyricBind = nil
+	}
+	m.setActiveClip(song.ID, clip)
+	m.clearLyrics()
 	quality := stream.Quality
 	if quality == "" {
 		quality = "未知音质"
@@ -1363,7 +1369,11 @@ func (m *Model) handleKey(key tea.Key) (tea.Model, tea.Cmd) {
 		m.shutdown()
 		return m, tea.Quit
 	case key.Code == tea.KeyEscape:
-		// 歌词页浏览中：esc 先回到正在播放的那句，再按才返回曲库。
+		if m.view == viewLyrics && len(m.lyricSelection) > 0 {
+			m.lyricSelection = nil
+			m.setNotice("已取消选择", false)
+			return m, nil
+		}
 		if m.view == viewLyrics && m.lyricBrowsing() {
 			m.followLyricLine()
 			return m, nil
@@ -1400,6 +1410,10 @@ func (m *Model) handleKey(key tea.Key) (tea.Model, tea.Cmd) {
 		}
 		return m.openPage(m.cyclePage(step))
 	case m.match(keymap.Select, key):
+		if m.view == viewLyrics {
+			m.toggleLyricSelection()
+			return m, nil
+		}
 		return m, m.handleSelectKey()
 	case m.match(keymap.SelectAll, key):
 		return m, m.handleSelectAllKey()
@@ -1582,6 +1596,8 @@ func (m *Model) handleCommonPlaybackKey(key tea.Key) (tea.Model, tea.Cmd) {
 		return m, m.advance()
 	case m.match(keymap.Previous, key):
 		return m, m.rewind()
+	case m.match(keymap.Restart, key):
+		return m, m.restartCurrentTrack()
 	case m.match(keymap.SeekBack5, key) || key.Code == tea.KeyLeft:
 		return m, m.seekBy(-5 * time.Second)
 	case m.match(keymap.SeekBack1, key):
@@ -2441,17 +2457,7 @@ func (m *Model) playSongAt(song store.Song, startAt time.Duration) tea.Cmd {
 	m.clip = nil
 	m.clipSongID = ""
 	m.clipCache = store.Clip{}
-	m.lyricBase = nil
-	m.lyricLines = nil
-	m.lyricIdx = -1
-	m.lyricSource = ""
-	m.lyricLoaded = false
-	m.lyricOffsetMS = 0
-	m.lyricOffsetKey = store.BindingAuto
-	m.lyricBound = false
-	m.lyricDegraded = false
-	m.lyricWarning = ""
-	m.followLyricLine()
+	m.clearLyrics()
 	cmd := m.playSongCmdAt(song, startAt, 0)
 	m.persistQueue()
 	return cmd
@@ -2708,26 +2714,40 @@ func (m *Model) syncArtwork() tea.Cmd {
 	}
 }
 
+func (m *Model) restartCurrentTrack() tea.Cmd {
+	clip := m.activeClip()
+	if m.isDaemonClient() && m.current != nil {
+		// 后台的 playback.seeked 广播请求位置，直接发送片段起点以免进度和歌词跳到 0。
+		clip = sanitizeClip(m.loadClip(m.current.ID), m.duration)
+	}
+	start := clipStart(clip)
+	notice := "已回到曲目开头"
+	if start > 0 {
+		notice = "已回到片段起点"
+	}
+	return m.seekPosition(start, true, notice)
+}
+
 // seekTo 跳到绝对位置；沿用 seekBy 的片段限制与过期续签逻辑。
 func (m *Model) seekTo(target time.Duration) tea.Cmd {
-	return m.seekPosition(target, true)
+	return m.seekPosition(target, true, "")
 }
 
 // seekBy 跳转；地址临近过期时顺手续签，避免 seek 触发 403。
 func (m *Model) seekBy(delta time.Duration) tea.Cmd {
-	return m.seekPosition(delta, false)
+	return m.seekPosition(delta, false, "")
 }
 
-func (m *Model) seekPosition(position time.Duration, absolute bool) tea.Cmd {
-	if m.isDaemonClient() {
-		return m.daemonSeek(position, absolute)
-	}
+func (m *Model) seekPosition(position time.Duration, absolute bool, notice string) tea.Cmd {
 	if m.current == nil {
 		return nil
 	}
 	if m.awaitingStream {
 		m.setNotice("正在缓冲，暂时不能跳转", false)
 		return nil
+	}
+	if m.isDaemonClient() {
+		return m.daemonSeek(position, absolute, notice)
 	}
 	// 片段编辑时的整首预览属于编辑器交互，先交给 clip 逻辑处理。
 	if m.clip != nil {
@@ -2771,8 +2791,11 @@ func (m *Model) seekPosition(position time.Duration, absolute bool) tea.Cmd {
 		return cmd
 	}
 	m.recordPlaybackSeek(previous, 0)
+	m.syncLyricIndex()
 	if res.Clamped {
 		m.setNotice("已限制在当前片段内", false)
+	} else if notice != "" {
+		m.setNotice(notice, false)
 	}
 	return nil
 }
@@ -3160,12 +3183,7 @@ func (m *Model) removeQueueItem() tea.Cmd {
 	if res.RemovingCurrent {
 		if res.Empty {
 			m.stopPlayback("queue_empty")
-			m.lyricBase = nil
-			m.lyricLines = nil
-			m.lyricIdx = -1
-			m.lyricSource = ""
-			m.lyricLoaded = false
-			m.followLyricLine()
+			m.clearLyrics()
 			m.queueCursor = 0
 			m.setPlayingPlaylist("")
 			m.setNotice("已移除当前曲目，队列已空", false)
@@ -3690,6 +3708,10 @@ func (m *Model) applyPlayerState(s player.State) {
 	}
 	if m.queueIdx != s.Index {
 		m.queueVersion++
+	}
+	// 从下载页起播等路径会直接换曲，缓冲期间不能再复制上一首的歌词。
+	if m.current != nil && (s.Current == nil || m.current.ID != s.Current.ID) {
+		m.clearLyrics()
 	}
 	m.queue = s.Queue
 	m.queueIdx = s.Index

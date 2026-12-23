@@ -49,6 +49,12 @@ func TestDefaultBindings(t *testing.T) {
 	if !km.Match(Next, key("]", ']')) || km.Match(Next, key("n", 'n')) {
 		t.Fatal("默认 next 应为 ]")
 	}
+	if !km.Match(Restart, Key{Code: KeyHome}) || km.Label(Restart) != "home" {
+		t.Fatal("默认 restart 应为 home")
+	}
+	if !km.Match(OffsetReset, key("0", '0')) || km.Match(Restart, key("0", '0')) {
+		t.Fatal("0 应保留给歌词偏移归零")
+	}
 	if !km.Match(PageUp, Key{Code: 'u', Mod: ModCtrl}) {
 		t.Fatal("默认 page_up 应包含 ctrl+u")
 	}

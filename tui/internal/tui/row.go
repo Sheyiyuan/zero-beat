@@ -50,6 +50,20 @@ type songRowSpec struct {
 	Marquee  bool   // 仅光标行滚动标题/艺术家，用 m.marqueeOffset
 }
 
+// rowMarker 用两列同时显示勾选和播放状态。
+func rowMarker(marked, playing bool) string {
+	switch {
+	case marked && playing:
+		return "✓▶"
+	case marked:
+		return "✓ "
+	case playing:
+		return "▶ "
+	default:
+		return "  "
+	}
+}
+
 // renderSongRow 按统一列布局渲染一行歌曲，保证 visWidth(结果) == width。
 //
 //	mkr(2) + tag(4) + idx(3) + " " + title(弹性) + " " + artist(14) + " " +
@@ -61,16 +75,7 @@ func (m *Model) renderSongRow(s songRowSpec, width int) string {
 		return ""
 	}
 
-	marker := "  "
-	switch {
-	case s.Marked && s.Playing:
-		// 两列标记同时容纳「已勾选」和「正在播放」。
-		marker = "✓▶"
-	case s.Marked:
-		marker = "✓ "
-	case s.Playing:
-		marker = "▶ "
-	}
+	marker := rowMarker(s.Marked, s.Playing)
 	tagPlain := ""
 	if s.Tag != "" {
 		tagPlain = "[" + s.Tag + "]"

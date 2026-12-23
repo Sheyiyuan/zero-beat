@@ -31,6 +31,7 @@ const (
 	palEditMix          paletteAction = "edit-mix"
 	palUnlock           paletteAction = "unlock"
 	palAddCurrent       paletteAction = "add-current"
+	palRestart          paletteAction = "restart"
 	palLocalFirst       paletteAction = "local-first"
 	palAutoGain         paletteAction = "auto-gain"
 	palAbout            paletteAction = "about"
@@ -86,6 +87,9 @@ func (m *Model) paletteItems() []paletteItem {
 		{palProfiles, "当前播放的作者主页", "多位作者先选择，只有一位直接进入"},
 		{palSelectedProfiles, "选中歌曲的歌手 / 用户主页", "浏览选中歌曲的关联主页"},
 		{palBrowseLink, "打开主页 / 电台链接", "粘贴网易云歌手、用户、电台或 B 站空间链接"},
+	}
+	if m.current != nil {
+		items = append(items, paletteItem{palRestart, "从头播放当前曲目", "回到曲目或片段起点，保持播放或暂停状态"})
 	}
 	if song, ok := m.selectedContentSong(); ok {
 		if m.supportsContent(song, contentComments) {
@@ -257,6 +261,8 @@ func (m *Model) runPaletteAction(action paletteAction) tea.Cmd {
 			return nil
 		}
 		return m.openAddSongPicker(*m.current)
+	case palRestart:
+		return m.restartCurrentTrack()
 	case palLocalFirst:
 		if m.isDaemonClient() {
 			next := !m.localFirst

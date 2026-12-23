@@ -89,6 +89,7 @@ func (m *Model) helpLines(width int) []string {
 	add(joinKeys(m.helpKeys(keymap.PlaySelected), "enter"), "播放选中项（曲库/搜索/队列）")
 	add(m.helpKeys(keymap.PlayPause), "暂停 / 继续；混合歌单内为勾选引用")
 	add(joinKeys(m.helpKeys(keymap.Previous), m.helpKeys(keymap.Next)), "上一首 / 下一首")
+	add(m.helpKeys(keymap.Restart), "从头播放当前曲目（有片段时回到片段起点，暂停时保持暂停）")
 	add(joinKeys(m.helpKeys(keymap.SeekBack1), m.helpKeys(keymap.SeekBack5)), "快退 1 秒 / 5 秒")
 	add(joinKeys(m.helpKeys(keymap.SeekFwd5), m.helpKeys(keymap.SeekFwd10)), "快进 5 秒 / 10 秒")
 	add(m.helpKeys(keymap.EditClip), "编辑当前歌曲片段（{ / } 设起止，enter 保存）")
@@ -98,6 +99,13 @@ func (m *Model) helpLines(width int) []string {
 	add(m.helpKeys(keymap.New), "命令面板 → 自动响度均衡（-16 LUFS）")
 	add(joinKeys(m.helpKeys(keymap.Mode), m.helpKeys(keymap.Mute)), "播放模式 / 静音")
 	add(joinKeys(m.helpKeys(keymap.Quality), m.helpKeys(keymap.Sleep)), "音质偏好 / 睡眠定时")
+
+	section("歌词")
+	add(m.helpKeys(keymap.LyricsView), "打开歌词，↑/↓ 或滚轮移动焦点，enter 跳到该句")
+	add("ctrl+t", "隐藏 / 显示歌词翻译")
+	add(m.helpKeys(keymap.Select), "标记 / 取消标记当前句，可多选")
+	add("Y", "按顺序复制标记的歌词，未标记时复制当前句，包含可见的译文")
+	add("esc", "先取消标记，再回到播放行，最后返回曲库")
 	add(joinKeys(m.helpKeys(keymap.OffsetDown), m.helpKeys(keymap.OffsetUp), m.helpKeys(keymap.OffsetReset)), "歌词偏移 0.5 秒 / 归零（任意视图；偏移随当前歌词来源）")
 	add(m.helpKeys(keymap.BindLyrics), "歌词来源：绑定平台歌曲 / LRCLIB / 本地 LRC / 本机曲目，x 解除")
 
@@ -109,7 +117,6 @@ func (m *Model) helpLines(width int) []string {
 	add(joinKeys(m.helpKeys(keymap.PageUp), m.helpKeys(keymap.PageDown)), "向上 / 向下翻页")
 	add(joinKeys(m.helpKeys(keymap.Left), m.helpKeys(keymap.Right)), "切换歌单 / 歌曲操作焦点（曲库）")
 	add(m.helpKeys(keymap.QueueView), "打开播放列表")
-	add(m.helpKeys(keymap.LyricsView), "打开歌词")
 	add(m.helpKeys(keymap.New), "打开命令面板（新建本地/仅本机/混合歌单、添加本地文件夹、自动响度均衡、跨设备同步、解锁、关于）")
 	add("文件夹歌单", "只读：只扫描当前层，子文件夹不进入；r 重新扫描，R 改名，D 移除（不删音频）；仅本机歌单不进同步")
 	add(m.helpKeys(keymap.Folders), "浏览并导入远端歌单")
@@ -137,7 +144,6 @@ func (m *Model) helpLines(width int) []string {
 	add("左键", "点击按钮、页头或列表项；点底部音质档位切换音质（等同 y）；双击歌曲播放；Ctrl+左键勾选、Shift+左键连选；单击歌词移动焦点、双击跳转")
 	add("右键", "歌曲 / 歌单 / 歌词上下文菜单（菜单项旁标注快捷键）；勾选多首后右键选中行打开批量菜单；歌单右键可同步刷新，歌单栏标题或空白处右键打开命令面板（新建/导入歌单，与 N 同一入口）")
 	add("滚轮", "列表 / 歌词 / 帮助页滚动；在底部播放状态行上调节音量")
-	add("歌词页", "↑/↓/滚轮移动焦点（居中）；enter 跳到该句，esc 回到正在播放的行")
 
 	section("主页与播客")
 	add(m.helpKeys(keymap.Profiles), "当前播放歌曲的作者：多位时选择，只有一位直接进入主页")
@@ -263,11 +269,15 @@ func (m *Model) hintLine() string {
 		}
 		return "↑/↓ 选歌曲 · " + m.firstKey(keymap.Select) + " 标记 · " + m.firstKey(keymap.SelectAll) + " 全选 · ← 切到歌单 · enter 播放 · " + m.firstKey(keymap.Download) + " 下载当前 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
 	case viewLyrics:
-		source := ""
-		if m.lyricOffsetMS != 0 {
-			source = " · 偏移 " + signedSeconds(m.lyricOffsetMS)
+		translation := "ctrl+t 翻译"
+		if m.lyricHideTranslation {
+			translation = "ctrl+t 显示翻译"
 		}
-		return "↑/↓ 选句 · enter 跳转 · " + m.firstKey(keymap.BindLyrics) + " 歌词来源 · esc 回播放 · " + m.firstKey(keymap.PlayPause) + " 暂停 · " + m.firstKey(keymap.HelpPopup) + " 帮助" + source
+		mark := m.firstKey(keymap.Select) + " 标记"
+		if n := len(m.lyricSelection); n > 0 {
+			return fmt.Sprintf("已选 %d 句 · Y 复制 · esc 取消 · %s · %s · ↑/↓ 选句", n, mark, translation)
+		}
+		return mark + " · Y 复制 · " + translation + " · ↑/↓ 选句 · enter 跳转 · esc 回播放 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
 	case viewHelp:
 		return m.firstKey(keymap.HelpPopup) + " 弹窗 · esc 返回"
 	case viewSync:

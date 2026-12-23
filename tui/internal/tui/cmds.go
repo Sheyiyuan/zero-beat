@@ -341,6 +341,7 @@ func (m *Model) playingTrackDetailsCmd(song store.Song) tea.Cmd {
 func (m *Model) lyricsCmd(song store.Song) tea.Cmd {
 	svc := m.service()
 	song = store.NormalizeSong(song)
+	m.lyricSelection = nil
 	m.lyricGen++
 	gen := m.lyricGen
 	return func() tea.Msg {
