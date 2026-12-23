@@ -460,7 +460,7 @@ void main() {
     expect(opened.host.activeClipEndMs, 0);
   });
 
-  testWidgets('clear works with invalid start field', (tester) async {
+  testWidgets('clear works even when current range is invalid', (tester) async {
     final song = sampleSong();
     final api = FeatureApi()
       ..view = playerView(current: song, durationMs: 180000);
@@ -474,9 +474,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, '');
-    await tester.enterText(find.byType(TextField).last, '40');
-    await tester.pump();
+    await _setClipFields(tester, '72', '40');
+    expect(find.text('结束时间必须晚于开始时间。'), findsOneWidget);
     await tester.tap(find.text('清除片段'));
     await tester.pumpAndSettle();
     expect(
@@ -485,7 +484,7 @@ void main() {
       ),
       isNotEmpty,
     );
-    expect(find.text('请输入有效秒数'), findsNothing);
+    expect(find.text('请输入有效开始时间'), findsNothing);
   });
 
   testWidgets('unknown duration still allows an explicit clip range', (
@@ -574,11 +573,7 @@ void main() {
     expect(opened.host.terminalEvents, isEmpty);
     expect(opened.media.stopCalls, 0);
 
-    final cancel = find.widgetWithText(TextButton, '取消');
-    await tester.ensureVisible(cancel);
-    final cancelButton = tester.widget<TextButton>(cancel);
-    expect(cancelButton.onPressed, isNotNull);
-    cancelButton.onPressed!.call();
+    await tester.binding.handlePopRoute();
     await tester.pump();
     await tester.pump();
     expect(find.text('试听片段'), findsNothing);
@@ -648,17 +643,29 @@ void main() {
   );
 }
 
+Future<void> _setClipField(
+  WidgetTester tester,
+  Key key,
+  String value,
+) async {
+  final target = find.byKey(key);
+  await tester.ensureVisible(target);
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+  await tester.enterText(find.byType(TextField), value);
+  await tester.tap(find.widgetWithText(FilledButton, '确定'));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.pumpAndSettle();
+}
+
 Future<void> _setClipFields(
   WidgetTester tester,
   String start,
   String end,
 ) async {
-  final inputs = tester.widgetList<TextField>(find.byType(TextField)).toList();
-  expect(inputs, hasLength(2));
-  inputs[0].controller!.text = start;
-  inputs[1].controller!.text = end;
-  inputs[0].onChanged?.call(start);
-  await tester.pump();
+  await _setClipField(tester, const Key('clip-start'), start);
+  await _setClipField(tester, const Key('clip-end'), end);
 }
 
 /// Flushes host open microtasks without scheduling a [Timer].

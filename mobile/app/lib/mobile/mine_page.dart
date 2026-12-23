@@ -1,26 +1,26 @@
 import 'dart:async';
 
-import '../app/chrome.dart';
-import '../app/providers.dart';
-import '../app/semantics_ids.dart';
-import '../features/downloads_page.dart';
-import '../features/sync_page.dart';
-import '../features/navigation.dart';
-import '../features/accounts_page.dart';
-import '../features/settings_page.dart';
-import '../features/version_page.dart';
 import 'package:flutter/material.dart';
-import '../app/icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
+import '../app/chrome.dart';
+import '../app/icons.dart';
+import '../app/providers.dart';
+import '../app/semantics_ids.dart';
 import '../app/theme.dart';
+import '../features/accounts_page.dart';
+import '../features/downloads_page.dart';
+import '../features/navigation.dart';
 import '../features/session.dart';
+import '../features/settings_page.dart';
+import '../features/sync_page.dart';
+import '../features/version_page.dart';
 import '../shared/account_status.dart';
 import '../shared/playback.dart';
-import '../shared/player_bar.dart';
+
+enum _StatusTone { normal, warning, danger }
 
 class MinePage extends ConsumerStatefulWidget {
   const MinePage({super.key});
@@ -39,7 +39,6 @@ class _MinePageState extends ConsumerState<MinePage> {
   List<DownloadTask>? _downloadTasks;
   Object? _downloadError;
   bool _featuresSupported = true;
-  String _dismissedPlayerNotice = '';
 
   @override
   void initState() {
@@ -79,8 +78,6 @@ class _MinePageState extends ConsumerState<MinePage> {
 
   Future<Object?> _loadAccounts({required bool refresh}) async {
     final api = ref.read(coreApiProvider);
-    // Fake/older cores may not expose the feature transport; keep using the
-    // hello snapshot in that case.
     if (api is! CoreFeatureTransport) return null;
     try {
       final sources = await api.accounts(refresh: refresh);
@@ -94,7 +91,6 @@ class _MinePageState extends ConsumerState<MinePage> {
       setState(() => _sources = accounts);
       return null;
     } catch (error) {
-      // A stale hello snapshot is still better than hiding the whole page.
       return error;
     }
   }
@@ -138,12 +134,7 @@ class _MinePageState extends ConsumerState<MinePage> {
   }
 
   Future<void> _refresh() async {
-    // The banners are events that already happened. Refresh asks for the
-    // current account, sync and download status, so the old text goes away.
-    // The player bar keeps the live playback notice.
     ref.read(noticeProvider.notifier).clear();
-    final playerNotice = ref.read(playerProvider).notice;
-    if (mounted) setState(() => _dismissedPlayerNotice = playerNotice);
     final results = await Future.wait<Object?>([
       _loadAccounts(refresh: true),
       _loadSync(),
@@ -157,81 +148,114 @@ class _MinePageState extends ConsumerState<MinePage> {
     }
   }
 
-  String _accountSummary(List<MapEntry<String, AccountBrief>> fallback) {
+  ({String text, _StatusTone tone}) _accountSummary(
+    List<MapEntry<String, AccountBrief>> fallback,
+  ) {
     final live = _sources;
     if (live != null) {
-      if (live.isEmpty) return '未登录，仍可播放公开内容';
-      return live
+      if (live.isEmpty) {
+        return (text: '未登录，仍可播放公开内容', tone: _StatusTone.normal);
+      }
+      var hasExpired = false;
+      final text = live
           .map((source) {
             final label = accountDisplayName(source.id.value, source.name);
+            final expired =
+                !source.user.loggedIn && _seenLoggedIn[source.id.value] == true;
+            if (expired) hasExpired = true;
             final status = accountCompactStatus(
               loggedIn: source.user.loggedIn,
-              expired: _seenLoggedIn[source.id.value] == true,
+              expired: expired,
             );
             return '$label $status';
           })
           .join(' · ');
+      return (
+        text: text,
+        tone: hasExpired ? _StatusTone.warning : _StatusTone.normal,
+      );
     }
-    if (fallback.isEmpty) return '未登录，仍可播放公开内容';
-    return fallback
+    if (fallback.isEmpty) {
+      return (text: '未登录，仍可播放公开内容', tone: _StatusTone.normal);
+    }
+    final text = fallback
         .map((entry) {
           final label = accountDisplayName(entry.key, entry.value.name);
           final status = entry.value.loggedIn ? '已登录' : '未登录';
           return '$label $status';
         })
         .join(' · ');
+    return (text: text, tone: _StatusTone.normal);
   }
 
-  String get _syncSummary {
-    if (!_featuresSupported) return '当前版本暂不支持查看同步状态';
+  ({String text, _StatusTone tone}) get _syncSummary {
+    if (!_featuresSupported) {
+      return (text: '当前版本暂不支持查看同步状态', tone: _StatusTone.normal);
+    }
     final status = _syncStatus;
     if (status == null) {
-      return _syncError == null ? '正在读取同步状态' : '无法读取同步状态，请下拉重试';
+      return _syncError == null
+          ? (text: '正在读取同步状态', tone: _StatusTone.normal)
+          : (text: '无法读取同步状态，请下拉重试', tone: _StatusTone.danger);
     }
     final parts = <String>[status.auto ? '自动同步已开启' : '自动同步已关闭'];
+    var tone = _StatusTone.normal;
     if (!status.configured) {
       parts.add('尚未设置同步');
     } else if (status.hasError) {
       parts.add('最近同步失败');
+      tone = _StatusTone.danger;
     } else if (status.conflicts > 0) {
       parts.add('${status.conflicts} 项冲突');
+      tone = _StatusTone.warning;
     } else {
       parts.add('状态正常');
     }
-    return parts.join(' · ');
+    return (text: parts.join(' · '), tone: tone);
   }
 
-  String get _downloadSummary {
-    if (!_featuresSupported) return '当前版本暂不支持查看下载状态';
+  ({String text, _StatusTone tone}) get _downloadSummary {
+    if (!_featuresSupported) {
+      return (text: '当前版本暂不支持查看下载状态', tone: _StatusTone.normal);
+    }
     final downloads = _downloads;
     final tasks = _downloadTasks;
     if (downloads == null || tasks == null) {
-      return _downloadError == null ? '正在读取下载状态' : '无法读取下载状态，请下拉重试';
+      return _downloadError == null
+          ? (text: '正在读取下载状态', tone: _StatusTone.normal)
+          : (text: '无法读取下载状态，请下拉重试', tone: _StatusTone.danger);
     }
     final failed = tasks
         .where((task) => task.state == 'failed' || task.failed)
         .length;
     final count = '已下载 ${downloads.length} 首';
-    return failed == 0 ? count : '$count · $failed 首下载失败';
+    return failed == 0
+        ? (text: count, tone: _StatusTone.normal)
+        : (text: '$count · $failed 首下载失败', tone: _StatusTone.warning);
   }
+
+  TextStyle? _toneStyle(BuildContext context, _StatusTone tone) => switch (tone) {
+    _StatusTone.normal => null,
+    _StatusTone.warning => TextStyle(
+      color: context.zero.warning,
+      fontWeight: FontWeight.w500,
+    ),
+    _StatusTone.danger => TextStyle(
+      color: context.zero.danger,
+      fontWeight: FontWeight.w500,
+    ),
+  };
 
   @override
   Widget build(BuildContext context) {
-    final connected = ref.watch(connectionProvider);
     final hello = ref.watch(helloProvider);
     final notice = ref.watch(noticeProvider);
-    final playerView = ref.watch(playerProvider);
-    final playerInlineNotice = playerView.noticeLevel == 'error'
-        ? ''
-        : playerView.notice;
-    final showCoreNotice =
-        notice.isNotEmpty &&
-        !(notice == playerInlineNotice && notice != _dismissedPlayerNotice);
     final result = hello.result;
     final fallback = result?.accounts.entries.toList() ?? const [];
-    final accountSummary = _accountSummary(fallback);
-    final syncSummary = _syncSummary;
-    final downloadSummary = _downloadSummary;
+    final account = _accountSummary(fallback);
+    final sync = _syncSummary;
+    final download = _downloadSummary;
+
     return RefreshIndicator(
       key: const Key('mine-refresh'),
       onRefresh: _refresh,
@@ -240,8 +264,27 @@ class _MinePageState extends ConsumerState<MinePage> {
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
         children: [
           const PageHeader(title: '我的', subtitle: '账号、下载、同步与本机偏好。'),
+          const GroupLabel('内容与同步'),
           InsetGroup(
             children: [
+              MergeSemantics(
+                child: Semantics(
+                  identifier: SemanticsIds.mineAccounts,
+                  child: ListTile(
+                    key: const Key('mine-account-entry'),
+                    title: const Text('账号与登录'),
+                    subtitle: Text(
+                      account.text,
+                      key: const Key('mine-account-status'),
+                      style: _toneStyle(context, account.tone),
+                    ),
+                    leading: const Icon(AppIcons.account),
+                    trailing: const Icon(AppIcons.chevronRight, size: 18),
+                    onTap: () =>
+                        openFeature(context, '账号', const AccountsBody()),
+                  ),
+                ),
+              ),
               MergeSemantics(
                 child: Semantics(
                   identifier: SemanticsIds.mineDownloads,
@@ -249,8 +292,9 @@ class _MinePageState extends ConsumerState<MinePage> {
                     key: const Key('mine-download-entry'),
                     title: const Text('下载管理'),
                     subtitle: Text(
-                      downloadSummary,
+                      download.text,
                       key: const Key('mine-download-status'),
+                      style: _toneStyle(context, download.tone),
                     ),
                     leading: const Icon(AppIcons.download),
                     trailing: const Icon(AppIcons.chevronRight, size: 18),
@@ -266,8 +310,9 @@ class _MinePageState extends ConsumerState<MinePage> {
                     key: const Key('mine-sync-entry'),
                     title: const Text('曲库同步'),
                     subtitle: Text(
-                      syncSummary,
+                      sync.text,
                       key: const Key('mine-sync-status'),
+                      style: _toneStyle(context, sync.tone),
                     ),
                     leading: const Icon(AppIcons.sync),
                     trailing: const Icon(AppIcons.chevronRight, size: 18),
@@ -276,23 +321,12 @@ class _MinePageState extends ConsumerState<MinePage> {
                   ),
                 ),
               ),
-              MergeSemantics(
-                child: Semantics(
-                  identifier: SemanticsIds.mineAccounts,
-                  child: ListTile(
-                    key: const Key('mine-account-entry'),
-                    title: const Text('账号与登录'),
-                    subtitle: Text(
-                      accountSummary,
-                      key: const Key('mine-account-status'),
-                    ),
-                    leading: const Icon(AppIcons.account),
-                    trailing: const Icon(AppIcons.chevronRight, size: 18),
-                    onTap: () =>
-                        openFeature(context, '账号', const AccountsBody()),
-                  ),
-                ),
-              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+          const GroupLabel('应用'),
+          InsetGroup(
+            children: [
               MergeSemantics(
                 child: Semantics(
                   identifier: SemanticsIds.mineSettings,
@@ -321,18 +355,11 @@ class _MinePageState extends ConsumerState<MinePage> {
               ),
             ],
           ),
-          if (!connected) ...[
-            const SizedBox(height: 20),
-            Text(
-              '与核心的连接已断开，正在自动重连',
-              key: const Key('connection-status'),
-              style: TextStyle(color: context.zero.warning),
-            ),
+          if (hello.error.isNotEmpty) ...[
             const SizedBox(height: 12),
-          ],
-          if (hello.error.isNotEmpty)
             Text(hello.error, style: TextStyle(color: context.zero.danger)),
-          if (showCoreNotice) ...[
+          ],
+          if (notice.isNotEmpty) ...[
             const SizedBox(height: 12),
             Text(
               notice,
@@ -340,8 +367,6 @@ class _MinePageState extends ConsumerState<MinePage> {
               style: TextStyle(color: context.zero.warning),
             ),
           ],
-          const SizedBox(height: 8),
-          PlayerNotices(suppressNotice: _dismissedPlayerNotice),
         ],
       ),
     );

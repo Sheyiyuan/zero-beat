@@ -66,13 +66,14 @@ flutter run --dart-define=ZERO_FORCE_SEMANTICS=true
 | `SemanticsIds.playerPrev` | `zb.player.prev` | 全屏页「上一首」按钮 |
 | `SemanticsIds.playerNext` | `zb.player.next` | 全屏页「下一首」按钮 |
 | `SemanticsIds.playerMode` | `zb.player.mode` | 播放模式按钮（`label: 播放模式`，`value` 为当前模式中文名：`顺序播放` / `列表循环` / `单曲循环` / `随机播放`） |
-| `SemanticsIds.playerQueue` | `zb.player.queue` | 迷你播放栏打开队列按钮 |
+| `SemanticsIds.playerQueue` | `zb.player.queue` | 播放队列入口按钮（迷你栏与全屏页底栏共用） |
 | `SemanticsIds.playerSeek` | `zb.player.seek` | 播放进度滑块（`label: 播放进度`，`value` 格式为 `mm:ss / mm:ss`） |
 | `SemanticsIds.playerVolume` | `zb.player.volume` | 媒体音量滑块（`label: 媒体音量`，系统音量模式 `value` 为 `NN% (level/max)`，核心音量模式为 `NN%` 或 `静音，NN%`） |
 | `SemanticsIds.playerVolumeMute` | `zb.player.volume_mute` | 静音 / 取消静音按钮 |
-| `SemanticsIds.playerLyrics` | `zb.player.lyrics` | 全屏页「歌词」入口按钮 |
-| `SemanticsIds.playerContent` | `zb.player.content` | 全屏页「作者」入口按钮 |
-| `SemanticsIds.playerClip` | `zb.player.clip` | 全屏页「片段」入口按钮 |
+| `SemanticsIds.playerVolumeToggle` | `zb.player.volume_toggle` | 全屏页底栏音量浮层开关按钮（展开/收起音量滑块浮层） |
+| `SemanticsIds.playerLyrics` | `zb.player.lyrics` | 全屏页「歌词」舞台切换按钮 |
+| `SemanticsIds.playerContent` | `zb.player.content` | 全屏页「评论 · 相关」弹窗入口按钮 |
+| `SemanticsIds.playerClip` | `zb.player.clip` | 全屏页「片段」入口按钮（或当前生效片段胶囊） |
 | `SemanticsIds.playerMore` | `zb.player.more` | 全屏页歌曲更多操作菜单按钮 |
 
 ### 3.4 播放队列弹窗
@@ -108,8 +109,11 @@ flutter run --dart-define=ZERO_FORCE_SEMANTICS=true
 | 常量 / 方法 | 稳定 ID | 所在控件 / 说明 |
 | --- | --- | --- |
 | `SemanticsIds.lyricsSearch` | `zb.lyrics.search` | 歌词候选搜索输入框容器 |
-| `SemanticsIds.lyricsBind` | `zb.lyrics.bind` | 歌词页「更换来源」按钮 |
-| `SemanticsIds.lyricsLine(index)` | `zb.lyrics.line.<index>` | 第 `index` 行歌词；当前高亮行 `selected=true`，其余为 `false`，点击可跳转至该句时间点 |
+| `SemanticsIds.lyricsBind` | `zb.lyrics.bind` | 歌词页 / 调校面板「更换来源」按钮 |
+| `SemanticsIds.lyricsTranslate` | `zb.lyrics.translate` | 歌词页「译」翻译显示开关按钮（仅当前歌词含译文时显示） |
+| `SemanticsIds.lyricsCopy` | `zb.lyrics.copy` | 歌词页多选态「复制歌词」按钮 |
+| `SemanticsIds.lyricsTune` | `zb.lyrics.tune` | 歌词页调校与来源面板按钮（打开偏移与换源浮层） |
+| `SemanticsIds.lyricsLine(index)` | `zb.lyrics.line.<index>` | 第 `index` 行歌词；当前高亮行 `selected=true`，其余为 `false`，点击可跳转至该句时间点，长按进入多选复制 |
 
 ### 3.8 我的与功能入口
 
@@ -153,7 +157,7 @@ flutter run --dart-define=ZERO_FORCE_SEMANTICS=true
 | 全屏封面切歌 | 全屏页封面 `SwipeToSkip`（`label: "<歌名> 封面"`） | `上一首`、`下一首` | 点击 `zb.player.prev` / `zb.player.next` |
 | 歌单更多操作 | `zb.library.playlist.<playlistId>` | `更多操作`（打开歌单底部菜单，含播放/刷新/重命名/移除） | 进入歌单详情后点击顶栏 `zb.library.tools` |
 | 歌单内歌曲移除与操作 | `zb.song.<songId>`（在歌单详情内） | `更多操作`、`从歌单移除` | 点击行尾「歌曲操作」菜单中的「从当前歌单移除」 |
-| 队列曲目移除 | `zb.queue.item.<songId>` | `从队列移除` | 点击行尾关闭按钮（「从队列移除」）或「歌曲操作」菜单 |
+| 队列曲目移除 | `zb.queue.item.<songId>` | `从队列移除` | 横滑行项（支持撤销）或点击行尾「歌曲操作」菜单中的「从队列移除」 |
 
 ### 滑块无障碍调节机制（`SeekBar` 与 `VolumeControl`）
 

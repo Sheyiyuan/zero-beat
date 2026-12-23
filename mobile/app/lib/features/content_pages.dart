@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
-import '../app/icons.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:zero_beat_core/zero_beat_core.dart';
+import 'package:zero_beat_core/zero_beat_core.dart' hide Clip;
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
+
+import '../app/icons.dart';
 import '../app/providers.dart';
+import '../app/theme.dart';
+import '../shared/cover_art.dart';
 import '../shared/playback.dart';
 import 'navigation.dart';
+import 'session.dart';
 import 'song_selection.dart';
 
 TrackRef songRef(Song song) => TrackRef(
@@ -14,146 +19,644 @@ TrackRef songRef(Song song) => TrackRef(
   page: song.page < 1 ? 1 : song.page,
   cid: song.cid,
 );
+
+bool _openingAuthors = false;
+
 Future<void> openAuthors(
   BuildContext context,
   CoreApi api,
   Song song, {
   bool authorsOnly = true,
 }) async {
-  await perform(context, () async {
-    final profiles = await api.profiles(
-      songRef(song),
-      authorsOnly: authorsOnly,
+  if (_openingAuthors) return;
+  _openingAuthors = true;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  messenger?.showSnackBar(
+    const SnackBar(
+      content: Text('正在读取作者信息…'),
+      duration: Duration(seconds: 2),
+    ),
+  );
+  try {
+    await perform(context, () async {
+      final profiles = await api.profiles(
+        songRef(song),
+        authorsOnly: authorsOnly,
+      );
+      messenger?.hideCurrentSnackBar();
+      if (!context.mounted) return;
+      if (profiles.entries.isEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('没有可用的作者主页')));
+        return;
+      }
+      BrowseEntry? chosen;
+      if (profiles.entries.length == 1) {
+        chosen = profiles.entries.first;
+      } else {
+        chosen = await showModalBottomSheet<BrowseEntry>(
+          context: context,
+          useRootNavigator: false,
+          showDragHandle: true,
+          builder: (sheetContext) => SafeArea(
+            top: false,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final e in profiles.entries)
+                  ListTile(
+                    title: Text(e.title),
+                    subtitle: e.subtitle.isEmpty ? null : Text(e.subtitle),
+                    trailing: const Icon(AppIcons.chevronRight, size: 18),
+                    onTap: () => Navigator.pop(sheetContext, e),
+                  ),
+              ],
+            ),
+          ),
+        );
+      }
+      if (context.mounted && chosen?.ref != null) {
+        await openFeature(context, chosen!.title, BrowseBody(ref: chosen.ref!));
+      }
+    });
+  } finally {
+    messenger?.hideCurrentSnackBar();
+    _openingAuthors = false;
+  }
+}
+
+Future<void> showContentSheet(
+  BuildContext context, {
+  Song? song,
+  int initialTab = 0,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    useRootNavigator: false,
+    isScrollControlled: true,
+    showDragHandle: false,
+    backgroundColor: Colors.transparent,
+    builder: (sheetContext) => _ContentSheet(
+      song: song,
+      initialTab: initialTab.clamp(0, 1),
+    ),
+  );
+}
+
+class _ContentSheet extends ConsumerStatefulWidget {
+  const _ContentSheet({this.song, this.initialTab = 0});
+
+  final Song? song;
+  final int initialTab;
+
+  @override
+  ConsumerState<_ContentSheet> createState() => _ContentSheetState();
+}
+
+class _ContentSheetState extends ConsumerState<_ContentSheet> {
+  late int _tab = widget.initialTab;
+
+  @override
+  Widget build(BuildContext context) {
+    final current = ref.watch(
+      playerProvider.select((view) => view.snapshot.current),
     );
-    if (!context.mounted) return;
-    if (profiles.entries.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('没有可用的作者主页')));
-      return;
-    }
-    BrowseEntry? chosen;
-    if (profiles.entries.length == 1) {
-      chosen = profiles.entries.first;
-    } else {
-      chosen = await showModalBottomSheet<BrowseEntry>(
-        context: context,
-        showDragHandle: true,
-        builder: (context) => SafeArea(
-          child: ListView(
-            shrinkWrap: true,
+    final effectiveSong = widget.song ?? current;
+    final scheme = Theme.of(context).colorScheme;
+
+    return DraggableScrollableSheet(
+      initialChildSize: 0.72,
+      minChildSize: 0.5,
+      maxChildSize: 0.94,
+      expand: false,
+      builder: (context, scrollController) => Material(
+        color: context.zero.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        clipBehavior: Clip.antiAlias,
+        child: SafeArea(
+          top: false,
+          child: Column(
             children: [
-              for (final e in profiles.entries)
-                ListTile(
-                  title: Text(e.title),
-                  subtitle: Text(e.subtitle),
-                  trailing: const Icon(AppIcons.chevronRight, size: 18),
-                  onTap: () => Navigator.pop(context, e),
+              const SizedBox(height: 10),
+              Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: scheme.outlineVariant,
+                  borderRadius: BorderRadius.circular(2),
                 ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: SegmentedButton<int>(
+                        showSelectedIcon: false,
+                        segments: const [
+                          ButtonSegment<int>(value: 0, label: Text('评论')),
+                          ButtonSegment<int>(value: 1, label: Text('相关推荐')),
+                        ],
+                        selected: {_tab},
+                        onSelectionChanged: (next) {
+                          if (next.isNotEmpty) {
+                            setState(() => _tab = next.first);
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      tooltip: '关闭',
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(AppIcons.close, size: 20),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: effectiveSong == null
+                    ? Center(
+                        child: Text(
+                          '暂无正在播放的歌曲',
+                          style: TextStyle(color: context.zero.muted),
+                        ),
+                      )
+                    : _tab == 0
+                    ? _CommentsPane(
+                        key: ValueKey('sheet-comments-${effectiveSong.id}'),
+                        song: effectiveSong,
+                        scrollController: scrollController,
+                      )
+                    : _RelatedPane(
+                        key: ValueKey('sheet-related-${effectiveSong.id}'),
+                        song: effectiveSong,
+                        scrollController: scrollController,
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class ContentBody extends StatelessWidget {
+  const ContentBody({required this.song, this.related = false, super.key});
+
+  final Song song;
+  final bool related;
+
+  @override
+  Widget build(BuildContext context) {
+    return related ? _RelatedPane(song: song) : _CommentsPane(song: song);
+  }
+}
+
+class _RelatedPane extends ConsumerWidget {
+  const _RelatedPane({required this.song, this.scrollController, super.key});
+
+  final Song song;
+  final ScrollController? scrollController;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final api = ref.watch(coreApiProvider);
+    return SongSelectionScope(
+      target: song.id,
+      child: AsyncFeature<RelatedPage>(
+        target: song.id,
+        load: () => api.related(songRef(song)),
+        builder: (context, data, reload) => data.candidates.isEmpty
+            ? const Center(child: Text('暂无相关推荐'))
+            : ListView.builder(
+                controller: scrollController,
+                padding: const EdgeInsets.only(bottom: 16),
+                itemCount: data.candidates.length + 1,
+                itemBuilder: (context, index) {
+                  if (index == 0) return const SongSelectionBar();
+                  return FeatureSong(
+                    song: songFromTrack(data.candidates[index - 1].track),
+                  );
+                },
+              ),
+      ),
+    );
+  }
+}
+
+class _CommentsPane extends ConsumerStatefulWidget {
+  const _CommentsPane({required this.song, this.scrollController, super.key});
+
+  final Song song;
+  final ScrollController? scrollController;
+
+  @override
+  ConsumerState<_CommentsPane> createState() => _CommentsPaneState();
+}
+
+class _CommentsPaneState extends ConsumerState<_CommentsPane> {
+  final ScrollController _ownedController = ScrollController();
+  final ScrollController _threadController = ScrollController();
+
+  final List<Comment> _comments = <Comment>[];
+  String _notice = '';
+  int _page = 0;
+  bool _hasMore = true;
+  bool _loading = false;
+  Object? _error;
+  int _generation = 0;
+
+  // In-sheet second-level reply thread state.
+  Comment? _threadRoot;
+  Comment? _threadRootLoaded;
+  final List<Comment> _threadReplies = <Comment>[];
+  String _threadNotice = '';
+  int _threadPage = 0;
+  bool _threadHasMore = true;
+  bool _threadLoading = false;
+  Object? _threadError;
+  int _threadGen = 0;
+  double _savedMainOffset = 0;
+
+  ScrollController get _controller =>
+      widget.scrollController ?? _ownedController;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadNextMainPage(reset: true);
+  }
+
+  @override
+  void didUpdateWidget(_CommentsPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.song.id != widget.song.id) {
+      _threadRoot = null;
+      _loadNextMainPage(reset: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ownedController.dispose();
+    _threadController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadNextMainPage({bool reset = false}) async {
+    if (_loading && !reset) return;
+    if (!reset && !_hasMore) return;
+    final gen = reset ? ++_generation : _generation;
+    final nextPage = reset ? 1 : _page + 1;
+    setState(() {
+      _loading = true;
+      _error = null;
+      if (reset) {
+        _comments.clear();
+        _notice = '';
+        _page = 0;
+        _hasMore = true;
+      }
+    });
+    try {
+      final res = await ref
+          .read(coreApiProvider)
+          .comments(songRef(widget.song), nextPage);
+      if (!mounted || gen != _generation) return;
+      final existingIds = {for (final c in _comments) c.id};
+      setState(() {
+        _page = res.page > 0 ? res.page : nextPage;
+        _hasMore = res.hasMore;
+        if (res.notice.isNotEmpty) _notice = res.notice;
+        for (final item in res.comments) {
+          if (item.id.isEmpty || existingIds.add(item.id)) {
+            _comments.add(item);
+          }
+        }
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted || gen != _generation) return;
+      setState(() {
+        _error = error;
+        _loading = false;
+      });
+    }
+  }
+
+  void _openThread(Comment root) {
+    if (_controller.hasClients) {
+      _savedMainOffset = _controller.offset;
+    }
+    setState(() {
+      _threadRoot = root;
+      _threadRootLoaded = null;
+      _threadReplies.clear();
+      _threadNotice = '';
+      _threadPage = 0;
+      _threadHasMore = true;
+      _threadError = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _controller.hasClients) {
+        _controller.jumpTo(0);
+      }
+    });
+    _loadNextThreadPage(reset: true);
+  }
+
+  void _closeThread() {
+    _threadGen++;
+    setState(() {
+      _threadRoot = null;
+      _threadLoading = false;
+      _threadError = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_controller.hasClients) return;
+      final target = _savedMainOffset.clamp(
+        0.0,
+        _controller.position.maxScrollExtent,
+      );
+      _controller.jumpTo(target);
+    });
+  }
+
+  Future<void> _loadNextThreadPage({bool reset = false}) async {
+    final root = _threadRoot;
+    if (root == null) return;
+    if (_threadLoading && !reset) return;
+    if (!reset && !_threadHasMore) return;
+    final gen = reset ? ++_threadGen : _threadGen;
+    final nextPage = reset ? 1 : _threadPage + 1;
+    final rootId = root.rootId.isNotEmpty ? root.rootId : root.id;
+    setState(() {
+      _threadLoading = true;
+      _threadError = null;
+      if (reset) {
+        _threadReplies.clear();
+        _threadPage = 0;
+        _threadHasMore = true;
+      }
+    });
+    try {
+      final res = await ref
+          .read(coreApiProvider)
+          .comments(songRef(widget.song), nextPage, commentId: rootId);
+      if (!mounted || gen != _threadGen) return;
+      final existingIds = {for (final c in _threadReplies) c.id};
+      setState(() {
+        _threadPage = res.page > 0 ? res.page : nextPage;
+        _threadHasMore = res.hasMore;
+        if (res.notice.isNotEmpty) _threadNotice = res.notice;
+        if (res.root != null) _threadRootLoaded = res.root;
+        for (final item in res.comments) {
+          if (item.id.isEmpty || existingIds.add(item.id)) {
+            _threadReplies.add(item);
+          }
+        }
+        _threadLoading = false;
+      });
+    } catch (error) {
+      if (!mounted || gen != _threadGen) return;
+      setState(() {
+        _threadError = error;
+        _threadLoading = false;
+      });
+    }
+  }
+
+  bool _onScroll(ScrollNotification notification) {
+    if (notification.metrics.extentAfter < 240) {
+      if (_threadRoot != null) {
+        if (!_threadLoading && _threadHasMore && _threadError == null) {
+          _loadNextThreadPage();
+        }
+      } else {
+        if (!_loading && _hasMore && _error == null) {
+          _loadNextMainPage();
+        }
+      }
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final activeThread = _threadRoot;
+    return PopScope(
+      canPop: activeThread == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _threadRoot != null) {
+          _closeThread();
+        }
+      },
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 220),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0.06, 0),
+              end: Offset.zero,
+            ).animate(animation),
+            child: child,
+          ),
+        ),
+        child: activeThread != null
+            ? _buildThreadView(context, activeThread)
+            : _buildMainView(context),
+      ),
+    );
+  }
+
+  Widget _buildMainView(BuildContext context) {
+    if (_loading && _comments.isEmpty) {
+      return const Center(
+        key: ValueKey('comments-main-loading'),
+        child: CircularProgressIndicator(),
+      );
+    }
+    if (_error != null && _comments.isEmpty) {
+      return Center(
+        key: const ValueKey('comments-main-error'),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '加载失败：${errorText(_error!)}',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: () => _loadNextMainPage(reset: true),
+                child: const Text('重试'),
+              ),
             ],
           ),
         ),
       );
     }
-    if (context.mounted && chosen?.ref != null) {
-      await openFeature(context, chosen!.title, BrowseBody(ref: chosen.ref!));
-    }
-  });
-}
-
-class ContentBody extends ConsumerStatefulWidget {
-  const ContentBody({required this.song, this.related = false, super.key});
-  final Song song;
-  final bool related;
-  @override
-  ConsumerState<ContentBody> createState() => _ContentBodyState();
-}
-
-class _ContentBodyState extends ConsumerState<ContentBody> {
-  int page = 1;
-  @override
-  Widget build(BuildContext context) {
-    final api = ref.watch(coreApiProvider);
-    if (widget.related) {
-      return SongSelectionScope(
-        target: widget.song.id,
-        child: AsyncFeature<RelatedPage>(
-          target: widget.song.id,
-          load: () => api.related(songRef(widget.song)),
-          builder: (context, data, reload) => data.candidates.isEmpty
-              ? const Center(child: Text('暂无相关推荐'))
-              : ListView(
-                  children: [
-                    const SongSelectionBar(),
-                    for (final c in data.candidates)
-                      FeatureSong(song: songFromTrack(c.track)),
-                  ],
-                ),
-        ),
-      );
-    }
-    return AsyncFeature<CommentPage>(
-      target: '${widget.song.id}:$page',
-      load: () => api.comments(songRef(widget.song), page),
-      builder: (context, data, reload) => Column(
+    return NotificationListener<ScrollNotification>(
+      key: const ValueKey('comments-main'),
+      onNotification: _onScroll,
+      child: Column(
         children: [
-          if (data.notice.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(data.notice),
-            ),
+          if (_notice.isNotEmpty) _NoticeBanner(text: _notice),
           Expanded(
-            child: data.comments.isEmpty
+            child: _comments.isEmpty
                 ? const Center(child: Text('暂无评论'))
-                : ListView.builder(
-                    itemCount: data.comments.length,
+                : ListView.separated(
+                    controller: _controller,
+                    padding: const EdgeInsets.fromLTRB(0, 4, 0, 20),
+                    itemCount: _comments.length + 1,
+                    separatorBuilder: (context, index) => index < _comments.length - 1
+                        ? const Divider(height: 1, indent: 60, endIndent: 16)
+                        : const SizedBox.shrink(),
                     itemBuilder: (context, index) {
-                      final c = data.comments[index];
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 24,
-                          vertical: 12,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            InkWell(
-                              onTap: c.authorRef == null
-                                  ? null
-                                  : () => openFeature(
-                                      context,
-                                      c.author,
-                                      BrowseBody(ref: c.authorRef!),
-                                    ),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 12,
-                                ),
-                                child: Text(
-                                  c.author,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            SelectableText(c.content),
-                            const SizedBox(height: 8),
-                            Text(
-                              '${c.likes} 赞 · ${c.createdAt?.toLocal().toString().split('.').first ?? ''}',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                            const Divider(),
-                          ],
-                        ),
+                      if (index == _comments.length) {
+                        return _ListLoadFooter(
+                          loading: _loading,
+                          hasMore: _hasMore,
+                          error: _error,
+                          onRetry: () => _loadNextMainPage(),
+                        );
+                      }
+                      final comment = _comments[index];
+                      return _CommentCard(
+                        comment: comment,
+                        onOpenThread: comment.id.isNotEmpty
+                            ? () => _openThread(comment)
+                            : null,
                       );
                     },
                   ),
           ),
-          PageControls(
-            page: data.page,
-            hasNext: data.hasMore,
-            onPage: (p) => setState(() => page = p),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildThreadView(BuildContext context, Comment root) {
+    final displayRoot = _threadRootLoaded ?? root;
+    final replyTotal = displayRoot.replyCount > _threadReplies.length
+        ? displayRoot.replyCount
+        : (_threadReplies.isNotEmpty
+              ? _threadReplies.length
+              : displayRoot.replies.length);
+    final replies = _threadReplies.isNotEmpty
+        ? _threadReplies
+        : (_threadError != null ? displayRoot.replies : const <Comment>[]);
+
+    return NotificationListener<ScrollNotification>(
+      key: ValueKey('comments-thread-${root.id}'),
+      onNotification: _onScroll,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 4, 16, 4),
+            child: Row(
+              children: [
+                IconButton(
+                  tooltip: '返回评论列表',
+                  onPressed: _closeThread,
+                  icon: const Icon(Icons.arrow_back_rounded),
+                ),
+                Expanded(
+                  child: Text(
+                    replyTotal > 0 ? '回复详情 ($replyTotal)' : '回复详情',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          if (_threadNotice.isNotEmpty) _NoticeBanner(text: _threadNotice),
+          Expanded(
+            child: ListView.builder(
+              controller: _threadController,
+              padding: const EdgeInsets.only(bottom: 20),
+              itemCount: replies.length + 2,
+              itemBuilder: (context, index) {
+                if (index == 0) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _CommentCard(comment: displayRoot, showReplyPreview: false),
+                      Container(
+                        height: 8,
+                        color: context.zero.surfaceMuted.withValues(alpha: 0.7),
+                      ),
+                    ],
+                  );
+                }
+                if (index == replies.length + 1) {
+                  if (_threadError != null && _threadReplies.isEmpty) {
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+                      child: Column(
+                        children: [
+                          Text(
+                            '无法加载更多回复：${errorText(_threadError!)}',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: context.zero.muted,
+                              fontSize: 13,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextButton(
+                            onPressed: () => _loadNextThreadPage(reset: true),
+                            child: const Text('重试'),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+                  if (!_threadLoading && replies.isEmpty && _threadError == null) {
+                    return Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Center(
+                        child: Text(
+                          '暂无更多回复',
+                          style: TextStyle(
+                            color: context.zero.muted,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+                  return _ListLoadFooter(
+                    loading: _threadLoading,
+                    hasMore: _threadHasMore,
+                    error: _threadError,
+                    onRetry: () => _loadNextThreadPage(),
+                  );
+                }
+                final reply = replies[index - 1];
+                return Column(
+                  children: [
+                    _CommentCard(
+                      comment: reply,
+                      showReplyPreview: false,
+                      showQuoted: true,
+                    ),
+                    if (index < replies.length)
+                      const Divider(height: 1, indent: 60, endIndent: 16),
+                  ],
+                );
+              },
+            ),
           ),
         ],
       ),
@@ -161,81 +664,620 @@ class _ContentBodyState extends ConsumerState<ContentBody> {
   }
 }
 
+class _NoticeBanner extends StatelessWidget {
+  const _NoticeBanner({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      color: context.zero.surfaceMuted,
+      child: Text(
+        text,
+        style: TextStyle(color: context.zero.muted, fontSize: 12),
+      ),
+    );
+  }
+}
+
+class _ListLoadFooter extends StatelessWidget {
+  const _ListLoadFooter({
+    required this.loading,
+    required this.hasMore,
+    required this.error,
+    required this.onRetry,
+  });
+
+  final bool loading;
+  final bool hasMore;
+  final Object? error;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    if (loading) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 18),
+        child: Center(
+          child: SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
+      );
+    }
+    if (error != null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Flexible(
+              child: Text(
+                '加载失败：${errorText(error!)}',
+                style: TextStyle(color: context.zero.danger, fontSize: 12),
+              ),
+            ),
+            const SizedBox(width: 8),
+            TextButton(onPressed: onRetry, child: const Text('重试')),
+          ],
+        ),
+      );
+    }
+    if (hasMore) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Center(
+          child: TextButton(onPressed: onRetry, child: const Text('加载更多')),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 16),
+      child: Center(
+        child: Text(
+          '没有更多内容了',
+          style: TextStyle(color: context.zero.muted, fontSize: 12),
+        ),
+      ),
+    );
+  }
+}
+
+String _formatLikes(BigInt count) {
+  if (count >= BigInt.from(10000)) {
+    final val = count.toDouble() / 10000.0;
+    return '${val.toStringAsFixed(val >= 100 ? 0 : 1)}万';
+  }
+  return count.toString();
+}
+
+String _formatRelativeTime(DateTime? dt) {
+  if (dt == null) return '';
+  final local = dt.toLocal();
+  final now = DateTime.now();
+  final diff = now.difference(local);
+  if (diff.isNegative || diff.inMinutes < 1) return '刚刚';
+  if (diff.inHours < 1) return '${diff.inMinutes}分钟前';
+  if (diff.inHours < 24) return '${diff.inHours}小时前';
+  if (diff.inDays < 7) return '${diff.inDays}天前';
+  final m = local.month.toString().padLeft(2, '0');
+  final d = local.day.toString().padLeft(2, '0');
+  return '${local.year}-$m-$d';
+}
+
+class _CommentCard extends StatelessWidget {
+  const _CommentCard({
+    required this.comment,
+    this.onOpenThread,
+    this.showReplyPreview = true,
+    this.showQuoted = false,
+  });
+
+  final Comment comment;
+  final VoidCallback? onOpenThread;
+  final bool showReplyPreview;
+  final bool showQuoted;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final badges = <({String label, bool accent})>[
+      for (final b in comment.authorBadges.where((e) => e.trim().isNotEmpty).take(2))
+        (label: b.trim(), accent: true),
+      if (comment.authorBadges.where((e) => e.trim().isNotEmpty).length < 2 &&
+          comment.authorLevel > 0)
+        (label: 'LV${comment.authorLevel}', accent: false),
+    ];
+
+    final timeText = _formatRelativeTime(comment.createdAt);
+    final metaText = <String>[
+      if (timeText.isNotEmpty) timeText,
+      if (comment.location.trim().isNotEmpty) comment.location.trim(),
+    ].join(' · ');
+
+    final hasReplies =
+        showReplyPreview &&
+        (comment.replies.isNotEmpty || comment.replyCount > 0);
+    final totalReplies = comment.replyCount > comment.replies.length
+        ? comment.replyCount
+        : comment.replies.length;
+
+    void openAuthor() {
+      final ref = comment.authorRef;
+      if (ref == null) return;
+      openFeature(context, comment.author, BrowseBody(ref: ref));
+    }
+
+    Future<void> copyContent() async {
+      await Clipboard.setData(ClipboardData(text: comment.content));
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('已复制评论内容')));
+    }
+
+    return InkWell(
+      onLongPress: copyContent,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            GestureDetector(
+              onTap: comment.authorRef != null ? openAuthor : null,
+              child: _CommentAvatar(avatar: comment.avatar),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: comment.authorRef != null ? openAuthor : null,
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                comment.author,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13.5,
+                                  color: context.zero.text,
+                                ),
+                              ),
+                              for (final badge in badges)
+                                _MicroBadge(
+                                  text: badge.label,
+                                  color: badge.accent
+                                      ? context.zero.accent
+                                      : context.zero.muted,
+                                  background: badge.accent
+                                      ? context.zero.accentSoft
+                                      : context.zero.surfaceMuted,
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (comment.likes > BigInt.zero) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          '${_formatLikes(comment.likes)} 赞',
+                          style: TextStyle(
+                            color: context.zero.muted,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  if (showQuoted && comment.quoted != null) ...[
+                    const SizedBox(height: 6),
+                    _QuotedBlock(quoted: comment.quoted!),
+                  ],
+                  const SizedBox(height: 6),
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        if (comment.pinned)
+                          WidgetSpan(
+                            alignment: PlaceholderAlignment.middle,
+                            child: Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: _MicroBadge(
+                                text: '置顶',
+                                color: context.zero.accent,
+                                background: context.zero.accentSoft,
+                              ),
+                            ),
+                          ),
+                        if (comment.hot)
+                          WidgetSpan(
+                            alignment: PlaceholderAlignment.middle,
+                            child: Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: _MicroBadge(
+                                text: '热评',
+                                color: context.zero.warning,
+                                background: context.zero.warning.withValues(
+                                  alpha: 0.14,
+                                ),
+                              ),
+                            ),
+                          ),
+                        TextSpan(text: comment.content),
+                      ],
+                    ),
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      height: 1.48,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                  if (metaText.isNotEmpty || comment.upLiked) ...[
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (metaText.isNotEmpty)
+                          Text(
+                            metaText,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: context.zero.muted,
+                            ),
+                          ),
+                        if (comment.upLiked)
+                          _MicroBadge(
+                            text: 'UP主觉得很赞',
+                            color: context.zero.accent,
+                            background: context.zero.accentSoft,
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (hasReplies) ...[
+                    const SizedBox(height: 8),
+                    Material(
+                      color: context.zero.surfaceMuted,
+                      borderRadius: BorderRadius.circular(10),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: onOpenThread,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (final reply in comment.replies.take(2))
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 4),
+                                  child: Text.rich(
+                                    TextSpan(
+                                      children: [
+                                        TextSpan(
+                                          text: '${reply.author}：',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            color: context.zero.text,
+                                          ),
+                                        ),
+                                        TextSpan(
+                                          text: reply.content,
+                                          style: TextStyle(
+                                            color: context.zero.muted,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      height: 1.35,
+                                    ),
+                                  ),
+                                ),
+                              if (onOpenThread != null)
+                                Text(
+                                  '共 $totalReplies 条回复 ›',
+                                  style: TextStyle(
+                                    color: context.zero.accent,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CommentAvatar extends StatelessWidget {
+  const _CommentAvatar({required this.avatar});
+
+  final String avatar;
+
+  @override
+  Widget build(BuildContext context) {
+    if (avatar.trim().isNotEmpty) {
+      return CoverArt(cover: avatar, size: 32, radius: 16);
+    }
+    return Container(
+      width: 32,
+      height: 32,
+      decoration: BoxDecoration(
+        color: context.zero.surfaceMuted,
+        shape: BoxShape.circle,
+      ),
+      child: Icon(AppIcons.person, size: 16, color: context.zero.muted),
+    );
+  }
+}
+
+class _MicroBadge extends StatelessWidget {
+  const _MicroBadge({
+    required this.text,
+    required this.color,
+    required this.background,
+  });
+
+  final String text;
+  final Color color;
+  final Color background;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+        child: Text(
+          text,
+          style: TextStyle(
+            color: color,
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+            height: 1.3,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _QuotedBlock extends StatelessWidget {
+  const _QuotedBlock({required this.quoted});
+
+  final CommentQuote quoted;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.only(left: 8),
+      decoration: BoxDecoration(
+        border: Border(
+          left: BorderSide(color: context.zero.line, width: 2),
+        ),
+      ),
+      child: Text(
+        quoted.deleted
+            ? '该评论已删除'
+            : '${quoted.author.isEmpty ? '' : '${quoted.author}：'}${quoted.content}',
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 12.5,
+          height: 1.35,
+          fontStyle: quoted.deleted ? FontStyle.italic : FontStyle.normal,
+          color: context.zero.muted,
+        ),
+      ),
+    );
+  }
+}
+
 class BrowseBody extends ConsumerStatefulWidget {
   const BrowseBody({required this.ref, super.key});
+
   final BrowseRef ref;
+
   @override
   ConsumerState<BrowseBody> createState() => _BrowseBodyState();
 }
 
 class _BrowseBodyState extends ConsumerState<BrowseBody> {
-  int page = 1;
+  final List<BrowseEntry> _entries = <BrowseEntry>[];
+  String _title = '';
+  String _description = '';
+  String _notice = '';
+  int _page = 0;
+  bool _hasMore = true;
+  bool _loading = false;
+  Object? _error;
+  int _generation = 0;
+
   @override
-  Widget build(BuildContext context) => SongSelectionScope(
-    target: (widget.ref.source, widget.ref.kind, widget.ref.id),
-    child: AsyncFeature<BrowsePage>(
-      target: '${widget.ref.source}:${widget.ref.kind}:${widget.ref.id}:$page',
-      load: () => ref.read(coreApiProvider).browse(widget.ref, page),
-      builder: (context, data, reload) => Column(
-        children: [
-          Expanded(
-            child: ListView(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        data.title,
-                        style: Theme.of(context).textTheme.headlineSmall,
-                      ),
-                      if (data.description.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: Text(data.description),
-                        ),
-                      if (data.notice.isNotEmpty) Text(data.notice),
-                    ],
-                  ),
-                ),
-                if (data.entries.any((e) => e.track != null))
-                  const SongSelectionBar(),
-                for (final e in data.entries)
-                  if (e.track != null)
-                    FeatureSong(song: songFromTrack(e.track!))
-                  else if (e.ref != null)
-                    ListTile(
-                      title: Text(e.title),
-                      subtitle: Text(e.subtitle),
-                      trailing: const Icon(AppIcons.chevronRight, size: 18),
-                      onTap: () => openFeature(
-                        context,
-                        e.title,
-                        BrowseBody(ref: e.ref!),
+  void initState() {
+    super.initState();
+    _loadNext(reset: true);
+  }
+
+  @override
+  void didUpdateWidget(BrowseBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.ref.source != widget.ref.source ||
+        oldWidget.ref.kind != widget.ref.kind ||
+        oldWidget.ref.id != widget.ref.id) {
+      _loadNext(reset: true);
+    }
+  }
+
+  Future<void> _loadNext({bool reset = false}) async {
+    if (_loading && !reset) return;
+    if (!reset && !_hasMore) return;
+    final gen = reset ? ++_generation : _generation;
+    final nextPage = reset ? 1 : _page + 1;
+    setState(() {
+      _loading = true;
+      _error = null;
+      if (reset) {
+        _entries.clear();
+        _title = '';
+        _description = '';
+        _notice = '';
+        _page = 0;
+        _hasMore = true;
+      }
+    });
+    try {
+      final data = await ref.read(coreApiProvider).browse(widget.ref, nextPage);
+      if (!mounted || gen != _generation) return;
+      setState(() {
+        _page = data.page > 0 ? data.page : nextPage;
+        _hasMore = data.hasMore;
+        if (data.title.isNotEmpty) _title = data.title;
+        if (data.description.isNotEmpty) _description = data.description;
+        if (data.notice.isNotEmpty) _notice = data.notice;
+        _entries.addAll(data.entries);
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted || gen != _generation) return;
+      setState(() {
+        _error = error;
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading && _entries.isEmpty && _title.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_error != null && _entries.isEmpty && _title.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('加载失败：${errorText(_error!)}', textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: () => _loadNext(reset: true),
+                child: const Text('重试'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    final hasTracks = _entries.any((e) => e.track != null);
+    return SongSelectionScope(
+      target: (widget.ref.source, widget.ref.kind, widget.ref.id),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (n) {
+          if (n.metrics.extentAfter < 240 &&
+              !_loading &&
+              _hasMore &&
+              _error == null) {
+            _loadNext();
+          }
+          return false;
+        },
+        child: ListView(
+          padding: const EdgeInsets.only(bottom: 20),
+          children: [
+            if (_notice.isNotEmpty) _NoticeBanner(text: _notice),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (_title.isNotEmpty)
+                    Text(
+                      _title,
+                      style: Theme.of(context).textTheme.headlineSmall,
+                    ),
+                  if (_description.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Text(
+                        _description,
+                        style: TextStyle(color: context.zero.muted),
                       ),
                     ),
-                if (data.entries.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text('暂无公开内容'),
-                  ),
-              ],
+                ],
+              ),
             ),
-          ),
-          PageControls(
-            page: data.page,
-            hasNext: data.hasMore,
-            onPage: (p) => setState(() => page = p),
-          ),
-        ],
+            if (hasTracks) const SongSelectionBar(),
+            for (final e in _entries)
+              if (e.track != null)
+                FeatureSong(song: songFromTrack(e.track!))
+              else if (e.ref != null)
+                ListTile(
+                  title: Text(e.title),
+                  subtitle: e.subtitle.isEmpty ? null : Text(e.subtitle),
+                  trailing: const Icon(AppIcons.chevronRight, size: 18),
+                  onTap: () => openFeature(
+                    context,
+                    e.title,
+                    BrowseBody(ref: e.ref!),
+                  ),
+                ),
+            if (_entries.isEmpty && !_loading)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: Text('暂无公开内容')),
+              )
+            else
+              _ListLoadFooter(
+                loading: _loading,
+                hasMore: _hasMore,
+                error: _error,
+                onRetry: () => _loadNext(),
+              ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class BrowseRootsBody extends ConsumerWidget {
   const BrowseRootsBody({super.key});
+
   @override
   Widget build(BuildContext context, WidgetRef ref) =>
       AsyncFeature<ProfileList>(
@@ -246,7 +1288,7 @@ class BrowseRootsBody extends ConsumerWidget {
               ListTile(
                 leading: const Icon(AppIcons.podcast),
                 title: Text(e.title),
-                subtitle: Text(e.subtitle),
+                subtitle: e.subtitle.isEmpty ? null : Text(e.subtitle),
                 trailing: const Icon(AppIcons.chevronRight, size: 18),
                 onTap: e.ref == null
                     ? null
@@ -268,9 +1310,11 @@ class PageControls extends StatelessWidget {
     required this.onPage,
     super.key,
   });
+
   final int page;
   final bool hasNext;
   final ValueChanged<int> onPage;
+
   @override
   Widget build(BuildContext context) => SafeArea(
     top: false,
@@ -293,7 +1337,9 @@ class PageControls extends StatelessWidget {
 
 class FeatureSong extends StatelessWidget {
   const FeatureSong({required this.song, super.key});
+
   final Song song;
+
   @override
   Widget build(BuildContext context) => SelectableSong(song: song);
 }

@@ -30,6 +30,7 @@ abstract final class SemanticsIds {
   static const playerSeek = 'zb.player.seek';
   static const playerVolume = 'zb.player.volume';
   static const playerVolumeMute = 'zb.player.volume_mute';
+  static const playerVolumeToggle = 'zb.player.volume_toggle';
   static const playerLyrics = 'zb.player.lyrics';
   static const playerContent = 'zb.player.content';
   static const playerClip = 'zb.player.clip';
@@ -58,6 +59,9 @@ abstract final class SemanticsIds {
   // Lyrics
   static const lyricsSearch = 'zb.lyrics.search';
   static const lyricsBind = 'zb.lyrics.bind';
+  static const lyricsTranslate = 'zb.lyrics.translate';
+  static const lyricsCopy = 'zb.lyrics.copy';
+  static const lyricsTune = 'zb.lyrics.tune';
   static String lyricsLine(int index) => 'zb.lyrics.line.$index';
 
   // Mine & feature entries

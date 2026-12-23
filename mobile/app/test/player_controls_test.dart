@@ -52,15 +52,15 @@ void main() {
       tester.widget<PlayProgressRing>(ringFinder).progress,
       closeTo(0.25, 0.0001),
     );
-    // The compact bar uses a lighter 38px control than the detail page.
-    expect(tester.getSize(ringFinder), const Size(32, 32));
-    expect(tester.getSize(buttonFinder), const Size(32, 32));
+    // The compact bar gives play/pause a 44dp touch target wrapped in the ring.
+    expect(tester.getSize(ringFinder), const Size(44, 44));
+    expect(tester.getSize(buttonFinder), const Size(44, 44));
     expect(tester.getCenter(buttonFinder), tester.getCenter(ringFinder));
     expect(find.byTooltip('暂停'), findsOneWidget);
+    final play = tester.getCenter(buttonFinder);
     final restart = tester.getCenter(
       find.byKey(const Key('player-bar-restart')),
     );
-    final play = tester.getCenter(buttonFinder);
     final queue = tester.getCenter(find.byKey(const Key('queue-button')));
     expect(restart.dx, lessThan(play.dx));
     expect(play.dx, lessThan(queue.dx));
@@ -161,7 +161,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('now playing puts restart before previous and mode after next', (
+  testWidgets('now playing puts mode before previous and restart after next', (
     tester,
   ) async {
     final song = sampleSong();
@@ -603,8 +603,8 @@ List<Song> sampleQueue() => [
   sampleSong(id: 'song-c', title: '歌曲 C'),
 ];
 
-/// The shared [NowPlayingBody] order: restart, previous, play/pause, next,
-/// playback mode. Uses the rendered x positions so a relayout that produces
+/// The shared [NowPlayingBody] order: playback mode, previous, play/pause,
+/// next, restart. Uses the rendered x positions so a relayout that produces
 /// overflow is still caught.
 Future<void> expectNowPlayingControlOrder(WidgetTester tester) async {
   final body = find.byType(NowPlayingBody);
@@ -616,16 +616,16 @@ Future<void> expectNowPlayingControlOrder(WidgetTester tester) async {
   await tester.pumpAndSettle();
   expect(mode, findsOneWidget);
 
-  final restart = tester.getCenter(
-    inBody(find.byKey(const Key('now-playing-restart'))),
-  );
+  final modeCenter = tester.getCenter(mode);
   final previous = tester.getCenter(inBody(find.byTooltip('上一首')));
   final play = tester.getCenter(inBody(find.byKey(const Key('play-pause'))));
   final next = tester.getCenter(inBody(find.byTooltip('下一首')));
-  final modeCenter = tester.getCenter(mode);
+  final restart = tester.getCenter(
+    inBody(find.byKey(const Key('now-playing-restart'))),
+  );
 
-  expect(restart.dx, lessThan(previous.dx));
+  expect(modeCenter.dx, lessThan(previous.dx));
   expect(previous.dx, lessThan(play.dx));
   expect(play.dx, lessThan(next.dx));
-  expect(next.dx, lessThan(modeCenter.dx));
+  expect(next.dx, lessThan(restart.dx));
 }

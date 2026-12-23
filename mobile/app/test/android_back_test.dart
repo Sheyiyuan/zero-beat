@@ -1,14 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:zero_beat_gui/shared/playback.dart';
 
 import 'support/fake_core.dart';
 import 'support/pump_app.dart';
+import 'support/samples.dart';
 
 void main() {
   testWidgets('system back closes the queue sheet before leaving the page', (
     tester,
   ) async {
-    final api = FakeCoreApi();
+    final song = sampleSong();
+    final api = FakeCoreApi(
+      view: playerView(
+        current: song,
+        queue: [song],
+        durationMs: song.durationMs,
+      ),
+    );
     addTearDown(api.closeControllers);
     await pumpApp(
       tester,
@@ -18,11 +27,11 @@ void main() {
 
     await tester.tap(find.byKey(const Key('queue-button')));
     await tester.pumpAndSettle();
-    expect(find.text('播放队列'), findsOneWidget);
+    expect(find.text('待播队列 (1)'), findsOneWidget);
 
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('播放队列'), findsNothing);
+    expect(find.text('待播队列 (1)'), findsNothing);
     expect(find.text('曲库'), findsWidgets);
     expect(api.pauses, 0);
     expect(api.toggles, 0);

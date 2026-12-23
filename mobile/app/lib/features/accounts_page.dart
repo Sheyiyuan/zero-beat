@@ -103,19 +103,9 @@ class _AccountsBodyState extends ConsumerState<AccountsBody> {
         InsetGroup(
           children: [
             for (final s in data)
-              ListTile(
-                leading: PlatformSourceIcon(source: s.id, size: 36),
-                title: Text(accountDisplayName(s.id.value, s.name)),
-                subtitle: Text(
-                  accountLoginStatus(
-                    loggedIn: s.user.loggedIn,
-                    name: s.user.name,
-                    expired:
-                        !s.user.loggedIn && _seenLoggedIn[s.id.value] == true,
-                  ),
-                ),
-                trailing: TextButton(
-                  onPressed: () => perform(context, () async {
+              Builder(
+                builder: (context) {
+                  Future<void> handleAccountTap() => perform(context, () async {
                     final api = ref.read(coreApiProvider);
                     final title = accountDisplayName(s.id.value, s.name);
                     if (s.user.loggedIn) {
@@ -128,16 +118,36 @@ class _AccountsBodyState extends ConsumerState<AccountsBody> {
                       }
                       await api.logout(s.id.value);
                     } else {
-                      await openFeature(
+                      await openFeature<bool>(
                         context,
                         '登录 $title',
                         LoginOptions(source: s.id.value, title: title),
                       );
                     }
                     if (context.mounted) reload();
-                  }),
-                  child: Text(s.user.loggedIn ? '退出登录' : '登录'),
-                ),
+                  });
+                  final expired =
+                      !s.user.loggedIn && _seenLoggedIn[s.id.value] == true;
+                  return ListTile(
+                    leading: PlatformSourceIcon(source: s.id, size: 36),
+                    title: Text(accountDisplayName(s.id.value, s.name)),
+                    subtitle: Text(
+                      accountLoginStatus(
+                        loggedIn: s.user.loggedIn,
+                        name: s.user.name,
+                        expired: expired,
+                      ),
+                      style: expired
+                          ? TextStyle(color: context.zero.warning)
+                          : null,
+                    ),
+                    onTap: handleAccountTap,
+                    trailing: TextButton(
+                      onPressed: handleAccountTap,
+                      child: Text(s.user.loggedIn ? '退出登录' : '登录'),
+                    ),
+                  );
+                },
               ),
           ],
         ),
@@ -171,9 +181,9 @@ class LoginOptions extends StatelessWidget {
       title: '在本机登录',
       detail: '在$title官方页面登录，无需另一台设备。',
       filled: onDevice,
-      onPressed: () {
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(
+      onPressed: () async {
+        final loggedIn = await Navigator.of(context).push<bool>(
+          MaterialPageRoute<bool>(
             builder: (context) => WebLoginPage(
               source: source,
               title: title,
@@ -182,6 +192,9 @@ class LoginOptions extends StatelessWidget {
             ),
           ),
         );
+        if (loggedIn == true && context.mounted) {
+          Navigator.of(context).pop(true);
+        }
       },
     );
     final qr = _LoginChoice(
@@ -190,9 +203,9 @@ class LoginOptions extends StatelessWidget {
       title: '扫码登录',
       detail: '使用另一台设备上的$title App 扫描二维码。',
       filled: !onDevice,
-      onPressed: () {
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(
+      onPressed: () async {
+        final loggedIn = await Navigator.of(context).push<bool>(
+          MaterialPageRoute<bool>(
             builder: (context) => Scaffold(
               backgroundColor: context.zero.canvas,
               appBar: AppBar(
@@ -213,6 +226,9 @@ class LoginOptions extends StatelessWidget {
             ),
           ),
         );
+        if (loggedIn == true && context.mounted) {
+          Navigator.of(context).pop(true);
+        }
       },
     );
     final choices = onDevice ? [device, qr] : [qr, device];
@@ -362,7 +378,7 @@ class _QRLoginBodyState extends ConsumerState<QRLoginBody> {
           .pollLogin(widget.source, qr!.key);
       if (!mounted || g != generation) return;
       if (status.loggedIn) {
-        Navigator.pop(context);
+        Navigator.pop(context, true);
         return;
       }
       setState(() {

@@ -42,6 +42,15 @@ class MainActivity : AudioServiceActivity() {
         systemVolume = SystemVolumeChannel(this).also {
             it.register(engine.dartExecutor.binaryMessenger)
         }
+        MethodChannel(engine.dartExecutor.binaryMessenger, "zero_beat/app").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "moveToBack" -> {
+                    moveTaskToBack(true)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(engine.dartExecutor.binaryMessenger, "zero_beat/storage").setMethodCallHandler { call, result ->
             when (call.method) {
                 "pickDirectory" -> {

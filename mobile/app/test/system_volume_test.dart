@@ -37,6 +37,11 @@ Future<void> _openFullPlayer(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _openVolumeOverlay(WidgetTester tester) async {
+  await tester.tap(find.text('音量'));
+  await tester.pumpAndSettle();
+}
+
 HelloResult _helloWithVolume(double volume) {
   final base = sampleHello();
   return HelloResult(
@@ -85,7 +90,10 @@ void main() {
       systemVolume: system,
     );
     await _openFullPlayer(tester);
+    expect(find.byKey(const Key('volume-slider')), findsNothing);
+    expect(system.listeners, 0);
 
+    await _openVolumeOverlay(tester);
     expect(system.listeners, 1);
     expect(find.text('5%'), findsOneWidget);
 
@@ -121,6 +129,7 @@ void main() {
       systemVolume: system,
     );
     await _openFullPlayer(tester);
+    await _openVolumeOverlay(tester);
 
     expect(find.text('40%'), findsOneWidget);
 
@@ -130,18 +139,28 @@ void main() {
     expect(find.text('60%'), findsOneWidget);
     expect(api.volumes, isEmpty);
 
-    await tester.tap(find.byKey(const Key('volume-mute')));
+    final muteButton = find.byKey(const Key('volume-mute'));
+    await tester.tap(muteButton);
     await tester.pumpAndSettle();
     expect(system.writes.last, 0);
     expect(system.state.volume, 0);
     expect(find.text('静音'), findsOneWidget);
-    expect(find.byIcon(AppIcons.volumeOff), findsOneWidget);
+    expect(
+      find.descendant(
+        of: muteButton,
+        matching: find.byIcon(AppIcons.volumeOff),
+      ),
+      findsOneWidget,
+    );
 
-    await tester.tap(find.byKey(const Key('volume-mute')));
+    await tester.tap(muteButton);
     await tester.pumpAndSettle();
     expect(system.writes.last, 12);
     expect(find.text('60%'), findsOneWidget);
-    expect(find.byIcon(AppIcons.volume), findsOneWidget);
+    expect(
+      find.descendant(of: muteButton, matching: find.byIcon(AppIcons.volume)),
+      findsOneWidget,
+    );
 
     expect(api.volumes, isEmpty);
     expect(api.settings, isEmpty);
@@ -169,9 +188,11 @@ void main() {
     );
     expect(system.listeners, 0);
     await _openFullPlayer(tester);
+    expect(system.listeners, 0);
+    await _openVolumeOverlay(tester);
     expect(system.listeners, 1);
 
-    await tester.pageBack();
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(system.listeners, 0);
     expect(tester.takeException(), isNull);

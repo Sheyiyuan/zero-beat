@@ -1,30 +1,35 @@
 import 'dart:async';
+import 'dart:math' as math;
 
-import '../features/song_actions.dart';
-import '../features/content_pages.dart';
-import '../features/lyrics_page.dart';
-import '../features/navigation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
-import '../app/icons.dart';
-import '../app/semantics_ids.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zero_beat_core/zero_beat_core.dart' hide Clip;
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
+import '../app/icons.dart';
 import '../app/providers.dart';
-import '../engine/playback_host.dart';
+import '../app/semantics_ids.dart';
 import '../app/theme.dart';
+import '../engine/playback_host.dart';
+import '../features/content_pages.dart';
+import '../features/library_actions.dart';
+import '../features/lyrics_page.dart';
+import '../features/navigation.dart';
 import '../features/playback_clip.dart';
 import '../features/session.dart';
+import '../features/song_actions.dart';
 import '../platform/system_volume.dart';
-import 'playback.dart';
 import 'cover_art.dart';
+import 'playback.dart';
 import 'progress_ring.dart';
+import 'queue_panel.dart';
 import 'seek_bar.dart';
 import 'song_tile.dart';
 import 'swipe_to_skip.dart';
 import 'track_swipe_card.dart';
+
+enum PlayerStage { cover, lyrics, queue }
 
 class _CompactNotice extends ConsumerWidget {
   const _CompactNotice();
@@ -69,6 +74,7 @@ class PlayPauseButton extends ConsumerWidget {
     final label = playing ? '暂停' : '播放';
     final icon = Icon(playing ? AppIcons.pause : AppIcons.play);
     final constraints = BoxConstraints.tightFor(width: size, height: size);
+    final minSize = Size(size, size);
     void toggle() => ref.read(transportProvider).toggle();
     if (filled) {
       final scheme = Theme.of(context).colorScheme;
@@ -82,6 +88,8 @@ class PlayPauseButton extends ConsumerWidget {
             padding: EdgeInsets.zero,
             iconSize: iconSize ?? size * 0.4,
             style: IconButton.styleFrom(
+              minimumSize: minSize,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               backgroundColor: scheme.primary,
               foregroundColor: scheme.onPrimary,
             ),
@@ -103,6 +111,10 @@ class PlayPauseButton extends ConsumerWidget {
           constraints: constraints,
           padding: EdgeInsets.zero,
           iconSize: iconSize ?? size * 0.55,
+          style: IconButton.styleFrom(
+            minimumSize: minSize,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
           onPressed: toggle,
           icon: icon,
         ),
@@ -118,8 +130,8 @@ class PlayPauseButton extends ConsumerWidget {
 /// shift layout or squeeze the neighbouring restart/queue controls.
 class ProgressRingPlayButton extends ConsumerWidget {
   const ProgressRingPlayButton({
-    this.size = 42,
-    this.strokeWidth = 2.5,
+    this.size = 44,
+    this.strokeWidth = 2.2,
     this.iconSize,
     super.key,
   });
@@ -153,20 +165,38 @@ class ProgressRingPlayButton extends ConsumerWidget {
 
 /// Restarts the current track from the beginning.
 class RestartButton extends ConsumerWidget {
-  const RestartButton({this.iconSize, super.key});
+  const RestartButton({
+    this.iconSize,
+    this.color,
+    this.constraints,
+    this.padding,
+    super.key,
+  });
 
   final double? iconSize;
+  final Color? color;
+  final BoxConstraints? constraints;
+  final EdgeInsetsGeometry? padding;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final style = constraints == null
+        ? null
+        : IconButton.styleFrom(
+            minimumSize: Size(constraints!.minWidth, constraints!.minHeight),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          );
     return MergeSemantics(
       child: Semantics(
         identifier: SemanticsIds.playerRestart,
         child: IconButton(
           tooltip: '从头播放',
           iconSize: iconSize,
+          constraints: constraints,
+          padding: padding,
+          style: style,
           onPressed: () => ref.read(transportProvider).seek(0),
-          icon: const Icon(AppIcons.restart),
+          icon: Icon(AppIcons.restart, color: color),
         ),
       ),
     );
@@ -280,18 +310,32 @@ class PlayerNotices extends ConsumerWidget {
 /// [systemVolumeProvider]. Platforms without the channel (and widget tests
 /// without a fake) fall back to core-backed volume.
 class VolumeControl extends ConsumerWidget {
-  const VolumeControl({this.expanded = false, super.key});
+  const VolumeControl({
+    this.expanded = false,
+    this.onInteraction,
+    super.key,
+  });
 
   /// Stretch the slider to the available width instead of a fixed 112px.
   final bool expanded;
+
+  /// Fired on mute toggles and slider edits so callers can reset auto-hide timers.
+  final VoidCallback? onInteraction;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final system = ref.watch(systemVolumeProvider);
     if (system != null) {
-      return _SystemVolumeControl(source: system, expanded: expanded);
+      return _SystemVolumeControl(
+        source: system,
+        expanded: expanded,
+        onInteraction: onInteraction,
+      );
     }
-    return _CoreVolumeControl(expanded: expanded);
+    return _CoreVolumeControl(
+      expanded: expanded,
+      onInteraction: onInteraction,
+    );
   }
 }
 
@@ -299,9 +343,10 @@ Widget _volumeSlider({required bool expanded, required Widget slider}) =>
     expanded ? Expanded(child: slider) : SizedBox(width: 112, child: slider);
 
 class _CoreVolumeControl extends ConsumerStatefulWidget {
-  const _CoreVolumeControl({this.expanded = false});
+  const _CoreVolumeControl({this.expanded = false, this.onInteraction});
 
   final bool expanded;
+  final VoidCallback? onInteraction;
 
   @override
   ConsumerState<_CoreVolumeControl> createState() => _CoreVolumeControlState();
@@ -326,12 +371,15 @@ class _CoreVolumeControlState extends ConsumerState<_CoreVolumeControl> {
             child: IconButton(
               tooltip: muted ? '取消静音' : '静音',
               visualDensity: VisualDensity.compact,
-              onPressed: () => perform(
-                context,
-                () => ref
-                    .read(coreApiProvider)
-                    .playbackSetting('mute', muted ? 0 : 1),
-              ),
+              onPressed: () {
+                widget.onInteraction?.call();
+                perform(
+                  context,
+                  () => ref
+                      .read(coreApiProvider)
+                      .playbackSetting('mute', muted ? 0 : 1),
+                );
+              },
               icon: Icon(muted ? AppIcons.volumeOff : AppIcons.volume),
             ),
           ),
@@ -348,8 +396,12 @@ class _CoreVolumeControlState extends ConsumerState<_CoreVolumeControl> {
                 semanticFormatterCallback: (value) => muted
                     ? '静音，${(value * 100).round()}%'
                     : '${(value * 100).round()}%',
-                onChangeStart: (_) => _dragging = true,
+                onChangeStart: (_) {
+                  _dragging = true;
+                  widget.onInteraction?.call();
+                },
                 onChanged: (value) {
+                  widget.onInteraction?.call();
                   if (_dragging) {
                     ref
                         .read(playerProvider.notifier)
@@ -362,6 +414,7 @@ class _CoreVolumeControlState extends ConsumerState<_CoreVolumeControl> {
                 },
                 onChangeEnd: (value) {
                   _dragging = false;
+                  widget.onInteraction?.call();
                   unawaited(transport.setVolume(value));
                 },
               ),
@@ -391,10 +444,15 @@ class _CoreVolumeControlState extends ConsumerState<_CoreVolumeControl> {
 /// stream volume in the system mixer, and writing core volume here would both
 /// double-attenuate playback and persist an unrelated preference.
 class _SystemVolumeControl extends StatefulWidget {
-  const _SystemVolumeControl({required this.source, this.expanded = false});
+  const _SystemVolumeControl({
+    required this.source,
+    this.expanded = false,
+    this.onInteraction,
+  });
 
   final SystemVolume source;
   final bool expanded;
+  final VoidCallback? onInteraction;
 
   @override
   State<_SystemVolumeControl> createState() => _SystemVolumeControlState();
@@ -467,6 +525,7 @@ class _SystemVolumeControlState extends State<_SystemVolumeControl> {
   }
 
   Future<void> _toggleMute() async {
+    widget.onInteraction?.call();
     final state = _state;
     if (state == null) return;
     if (state.volume > 0) {
@@ -484,7 +543,12 @@ class _SystemVolumeControlState extends State<_SystemVolumeControl> {
 
   @override
   Widget build(BuildContext context) {
-    if (_unavailable) return _CoreVolumeControl(expanded: widget.expanded);
+    if (_unavailable) {
+      return _CoreVolumeControl(
+        expanded: widget.expanded,
+        onInteraction: widget.onInteraction,
+      );
+    }
     final state = _state;
     final muted = state != null && state.volume == 0;
     final percent = state == null ? '--%' : '${state.percent}%';
@@ -521,9 +585,13 @@ class _SystemVolumeControlState extends State<_SystemVolumeControl> {
                   }
                   return '${(value * 100).round()}%';
                 },
+                onChangeStart: state == null
+                    ? null
+                    : (_) => widget.onInteraction?.call(),
                 onChanged: state == null
                     ? null
                     : (value) {
+                        widget.onInteraction?.call();
                         final index = _indexFor(value, state.max);
                         setState(
                           () => _state = SystemVolumeState(
@@ -537,7 +605,10 @@ class _SystemVolumeControlState extends State<_SystemVolumeControl> {
                       },
                 onChangeEnd: state == null
                     ? null
-                    : (value) => _write(_indexFor(value, state.max)),
+                    : (value) {
+                        widget.onInteraction?.call();
+                        _write(_indexFor(value, state.max));
+                      },
               ),
             ),
           ),
@@ -560,19 +631,50 @@ class _SystemVolumeControlState extends State<_SystemVolumeControl> {
   }
 }
 
-class PlayerBar extends ConsumerWidget {
+class PlayerBar extends ConsumerStatefulWidget {
   const PlayerBar({this.onOpen, this.onQueue, super.key});
 
   final VoidCallback? onOpen;
   final VoidCallback? onQueue;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<PlayerBar> createState() => _PlayerBarState();
+}
+
+class _PlayerBarState extends ConsumerState<PlayerBar> {
+  double _verticalDragDy = 0;
+
+  void _onVerticalDragStart(DragStartDetails details) {
+    _verticalDragDy = 0;
+  }
+
+  void _onVerticalDragUpdate(DragUpdateDetails details) {
+    _verticalDragDy += details.delta.dy;
+  }
+
+  void _onVerticalDragEnd(DragEndDetails details) {
+    final dy = _verticalDragDy;
+    _verticalDragDy = 0;
+    final velocity = details.primaryVelocity ?? 0;
+    if (widget.onOpen != null && (dy <= -36 || velocity <= -300)) {
+      widget.onOpen!();
+    }
+  }
+
+  void _onVerticalDragCancel() {
+    _verticalDragDy = 0;
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final view = ref.watch(playerProvider);
     final snapshot = view.snapshot;
+    final hasTrack = snapshot.current != null || snapshot.queue.isNotEmpty;
+    if (!hasTrack) {
+      return const SizedBox.shrink();
+    }
     final clip = ref.watch(displayedClipProvider);
     final transport = ref.read(transportProvider);
-    final hasTrack = snapshot.current != null || snapshot.queue.isNotEmpty;
     final buffering = snapshot.state == PlaybackStatus.valueBuffering;
     final notice = _inlineNotice(view);
     final openStatus = buffering
@@ -628,103 +730,129 @@ class PlayerBar extends ConsumerWidget {
       identifier: SemanticsIds.playerMiniBar,
       container: true,
       explicitChildNodes: true,
-      customSemanticsActions: hasTrack
-          ? {
-              const CustomSemanticsAction(label: '上一首'): transport.previous,
-              const CustomSemanticsAction(label: '下一首'): transport.next,
-            }
-          : null,
+      customSemanticsActions: {
+        const CustomSemanticsAction(label: '上一首'): transport.previous,
+        const CustomSemanticsAction(label: '下一首'): transport.next,
+      },
       child: PlayerCard(
         child: SizedBox(
           height: 64,
-          child: SwipeToSkip(
-            key: const Key('player-bar-swipe'),
-            exposeSemanticsActions: false,
-            onNext: transport.next,
-            onPrevious: transport.previous,
-            travelExtent: 200,
-            builder: (context, frame) {
-              final magnitude = frame.magnitude;
-              // The old track drifts out with the finger and fades; the new
-              // one arrives from the side the swipe was heading towards.
-              final follow =
-                  frame.progress * 56 -
-                  frame.switchDirection * 56 * (1 - frame.entrance);
-              final opacity = ((1 - magnitude) * frame.entrance).clamp(
-                0.0,
-                1.0,
-              );
-              return Row(
-                children: [
-                  Expanded(
-                    child: Semantics(
-                      identifier: SemanticsIds.playerOpen,
-                      container: true,
-                      button: true,
-                      enabled: onOpen != null,
-                      label: openLabel(frame.current),
-                      value: openStatus,
-                      hint: onOpen == null ? null : '打开正在播放',
-                      onTap: onOpen,
-                      excludeSemantics: true,
-                      child: InkWell(
-                        key: const Key('open-player'),
-                        excludeFromSemantics: true,
-                        onTap: onOpen,
-                        child: ClipRect(
-                          child: Transform.translate(
-                            offset: Offset(follow, 0),
-                            child: Opacity(
-                              opacity: opacity,
-                              child: Row(
-                                key: const Key('player-bar-track'),
-                                children: [
-                                  const SizedBox(width: 10),
-                                  CoverArt(
-                                    cover: frame.current?.cover ?? '',
-                                    size: 44,
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        titleFor(frame.current),
-                                        const _CompactNotice(),
-                                      ],
+          child: Row(
+            children: [
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onVerticalDragStart: _onVerticalDragStart,
+                  onVerticalDragUpdate: _onVerticalDragUpdate,
+                  onVerticalDragEnd: _onVerticalDragEnd,
+                  onVerticalDragCancel: _onVerticalDragCancel,
+                  child: SwipeToSkip(
+                    key: const Key('player-bar-swipe'),
+                    exposeSemanticsActions: false,
+                    onNext: transport.next,
+                    onPrevious: transport.previous,
+                    travelExtent: 200,
+                    builder: (context, frame) {
+                      final magnitude = frame.magnitude;
+                      // The old track drifts out with the finger and fades; the
+                      // new one arrives from the side the swipe was heading
+                      // towards.
+                      final follow =
+                          frame.progress * 56 -
+                          frame.switchDirection * 56 * (1 - frame.entrance);
+                      final opacity = ((1 - magnitude) * frame.entrance).clamp(
+                        0.0,
+                        1.0,
+                      );
+                      return Semantics(
+                        identifier: SemanticsIds.playerOpen,
+                        container: true,
+                        button: true,
+                        enabled: widget.onOpen != null,
+                        label: openLabel(frame.current),
+                        value: openStatus,
+                        hint: widget.onOpen == null ? null : '打开正在播放',
+                        onTap: widget.onOpen,
+                        excludeSemantics: true,
+                        child: InkWell(
+                          key: const Key('open-player'),
+                          excludeFromSemantics: true,
+                          onTap: widget.onOpen,
+                          child: ClipRect(
+                            child: Transform.translate(
+                              offset: Offset(follow, 0),
+                              child: Opacity(
+                                opacity: opacity,
+                                child: Row(
+                                  key: const Key('player-bar-track'),
+                                  children: [
+                                    const SizedBox(width: 10),
+                                    CoverArt(
+                                      cover: frame.current?.cover ?? '',
+                                      size: 44,
                                     ),
-                                  ),
-                                ],
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          titleFor(frame.current),
+                                          const _CompactNotice(),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              RestartButton(
+                key: const Key('player-bar-restart'),
+                iconSize: 18,
+                color: context.zero.muted,
+                constraints: const BoxConstraints.tightFor(
+                  width: 40,
+                  height: 44,
+                ),
+                padding: EdgeInsets.zero,
+              ),
+              const ProgressRingPlayButton(
+                size: 44,
+                strokeWidth: 2.2,
+                iconSize: 22,
+              ),
+              MergeSemantics(
+                child: Semantics(
+                  identifier: SemanticsIds.playerQueue,
+                  child: IconButton(
+                    key: const Key('queue-button'),
+                    tooltip: '队列',
+                    iconSize: 20,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 40,
+                      height: 44,
                     ),
-                  ),
-                  const RestartButton(key: Key('player-bar-restart')),
-                  const ProgressRingPlayButton(
-                    size: 32,
-                    strokeWidth: 1.8,
-                    iconSize: 18,
-                  ),
-                  MergeSemantics(
-                    child: Semantics(
-                      identifier: SemanticsIds.playerQueue,
-                      child: IconButton(
-                        key: const Key('queue-button'),
-                        tooltip: '队列',
-                        onPressed: onQueue,
-                        icon: const Icon(AppIcons.queue),
-                      ),
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(40, 44),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
+                    onPressed: widget.onQueue,
+                    icon: const Icon(AppIcons.queue),
                   ),
-                ],
-              );
-            },
+                ),
+              ),
+              const SizedBox(width: 4),
+            ],
           ),
         ),
       ),
@@ -777,184 +905,507 @@ class PlayerCard extends StatelessWidget {
   }
 }
 
-class NowPlayingBody extends ConsumerWidget {
-  const NowPlayingBody({super.key});
+String _shortClipRange(int startMs, int endMs) {
+  final start = formatClock(startMs);
+  if (endMs <= 0) return '$start–结尾';
+  return '$start–${formatClock(endMs)}';
+}
+
+class NowPlayingBody extends ConsumerStatefulWidget {
+  const NowPlayingBody({
+    this.onClose,
+    this.onDismissDragStart,
+    this.onDismissDragUpdate,
+    this.onDismissDragEnd,
+    this.onDismissDragCancel,
+    super.key,
+  });
+
+  final VoidCallback? onClose;
+  final GestureDragStartCallback? onDismissDragStart;
+  final GestureDragUpdateCallback? onDismissDragUpdate;
+  final GestureDragEndCallback? onDismissDragEnd;
+  final GestureDragCancelCallback? onDismissDragCancel;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final view = ref.watch(playerProvider);
-    final song = view.snapshot.current;
-    final clip = ref.watch(displayedClipProvider);
-    final transport = ref.read(transportProvider);
-    final screen = MediaQuery.sizeOf(context);
-    final cover = [
-      screen.width - 56,
-      screen.height * 0.44,
-      380.0,
-    ].reduce((a, b) => a < b ? a : b).clamp(180.0, 380.0);
-    final actionStyle = TextButton.styleFrom(
-      foregroundColor: context.zero.text,
-      backgroundColor: context.zero.surface.withValues(alpha: 0.72),
-      visualDensity: VisualDensity.compact,
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+  ConsumerState<NowPlayingBody> createState() => _NowPlayingBodyState();
+}
+
+class _NowPlayingBodyState extends ConsumerState<NowPlayingBody> {
+  static const _volumeAutoHide = Duration(seconds: 3);
+
+  PlayerStage _stage = PlayerStage.cover;
+  bool _volumeOpen = false;
+  Timer? _volumeTimer;
+
+  @override
+  void dispose() {
+    _volumeTimer?.cancel();
+    super.dispose();
+  }
+
+  void _close() {
+    if (widget.onClose != null) {
+      widget.onClose!();
+      return;
+    }
+    Navigator.of(context).maybePop();
+  }
+
+  void _setStage(PlayerStage next) {
+    if (_stage == next && !_volumeOpen) return;
+    _volumeTimer?.cancel();
+    setState(() {
+      _volumeOpen = false;
+      _stage = next;
+    });
+  }
+
+  void _toggleStage(PlayerStage target) {
+    _setStage(_stage == target ? PlayerStage.cover : target);
+  }
+
+  void _toggleVolume() {
+    if (_volumeOpen) {
+      _closeVolume();
+      return;
+    }
+    setState(() => _volumeOpen = true);
+    _resetVolumeTimer();
+  }
+
+  void _resetVolumeTimer() {
+    _volumeTimer?.cancel();
+    if (!_volumeOpen) return;
+    _volumeTimer = Timer(_volumeAutoHide, _closeVolume);
+  }
+
+  void _closeVolume() {
+    _volumeTimer?.cancel();
+    _volumeTimer = null;
+    if (!mounted || !_volumeOpen) return;
+    setState(() => _volumeOpen = false);
+  }
+
+  Widget _wrapDismissDrag(Widget child) {
+    if (widget.onDismissDragUpdate == null) return child;
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onVerticalDragStart: widget.onDismissDragStart,
+      onVerticalDragUpdate: widget.onDismissDragUpdate,
+      onVerticalDragEnd: widget.onDismissDragEnd,
+      onVerticalDragCancel: widget.onDismissDragCancel,
+      child: child,
     );
+  }
+
+  String? _contextLabel(Song? song) {
+    if (song == null) return null;
+    final library = ref.watch(
+      libraryProvider.select((state) {
+        final id = state.selectedPlaylistId;
+        if (id == null) return null;
+        if (!state.songs.any((item) => item.id == song.id)) return null;
+        for (final playlist in state.playlists) {
+          if (playlist.id == id) return playlist.title;
+        }
+        return null;
+      }),
+    );
+    return library ?? sourceLabel(song.source);
+  }
+
+  Widget _buildGrabber(BuildContext context) {
     return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 520),
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(28, 8, 28, 28),
+      child: Padding(
+        padding: const EdgeInsets.only(top: 6, bottom: 2),
+        child: Container(
+          width: 36,
+          height: 4,
+          decoration: BoxDecoration(
+            color: context.zero.muted.withValues(alpha: 0.35),
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCoverTopBar(BuildContext context, Song? song) {
+    final contextLabel = _contextLabel(song);
+    return SizedBox(
+      height: 44,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Row(
           children: [
-            Center(
-              child: SwipeToSkip(
-                key: const Key('now-playing-swipe'),
-                onNext: transport.next,
-                onPrevious: transport.previous,
-                semanticsLabel: song == null ? '未在播放' : '${song.title} 封面',
-                travelExtent: cover + 32,
-                builder: (context, frame) => TrackSwipeCard(
-                  frame: frame,
-                  size: cover,
-                  gap: 32,
-                  coverBuilder: (context, cover, size) =>
-                      CoverArt(cover: cover, size: size),
+            IconButton(
+              key: const Key('now-playing-collapse'),
+              tooltip: '收起',
+              iconSize: 22,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+              style: IconButton.styleFrom(
+                minimumSize: const Size(44, 44),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: _close,
+              icon: const Icon(AppIcons.expand),
+            ),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    '正在播放',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: contextLabel == null ? 14 : 11,
+                      fontWeight: contextLabel == null
+                          ? FontWeight.w600
+                          : FontWeight.w500,
+                      color: contextLabel == null
+                          ? context.zero.text
+                          : context.zero.muted,
+                      height: 1.2,
+                    ),
+                  ),
+                  if (contextLabel != null)
+                    Text(
+                      contextLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: context.zero.text,
+                        height: 1.25,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (song != null)
+              MergeSemantics(
+                child: Semantics(
+                  identifier: SemanticsIds.playerMore,
+                  child: SizedBox(
+                    width: 44,
+                    height: 44,
+                    child: SongActions(song: song, currentPlaying: true),
+                  ),
+                ),
+              )
+            else
+              const SizedBox(width: 44, height: 44),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMiniHeader(BuildContext context, Song? song) {
+    return SizedBox(
+      height: 52,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: InkWell(
+                key: const Key('now-playing-mini-header'),
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => _setStage(PlayerStage.cover),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    children: [
+                      CoverArt(cover: song?.cover ?? '', size: 36),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              song?.title.isNotEmpty == true
+                                  ? song!.title
+                                  : '未在播放',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: context.zero.text,
+                              ),
+                            ),
+                            if (song != null && song.artist.isNotEmpty)
+                              Text(
+                                song.artist,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: context.zero.muted,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-            const SizedBox(height: 28),
-            // The core confirms a swiped track a beat after the cover lands;
-            // cross-fading the text hides that hand-off.
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 220),
-              switchInCurve: Curves.easeOut,
-              switchOutCurve: Curves.easeIn,
-              layoutBuilder: (current, previous) => Stack(
-                alignment: Alignment.topLeft,
-                children: [...previous, ?current],
-              ),
-              child: Column(
-                key: ValueKey(song?.id),
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _NowPlayingTitle(
-                    title: song?.title.isNotEmpty == true
-                        ? song!.title
-                        : '未在播放',
+            if (song != null)
+              MergeSemantics(
+                child: Semantics(
+                  identifier: SemanticsIds.playerMore,
+                  child: SizedBox(
+                    width: 44,
+                    height: 44,
+                    child: SongActions(song: song, currentPlaying: true),
                   ),
-                  const SizedBox(height: 6),
-                  if (song != null)
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        if (song.artist.isNotEmpty)
-                          Text(
-                            song.artist,
-                            style: TextStyle(
-                              fontSize: 16,
-                              color: context.zero.muted,
+                ),
+              )
+            else
+              const SizedBox(width: 44, height: 44),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCoverStage(
+    BuildContext context,
+    PlayerView view,
+    Song? song,
+    DisplayedClip? clip,
+    Transport transport,
+  ) {
+    return Column(
+      key: const ValueKey(PlayerStage.cover),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildGrabber(context),
+        _buildCoverTopBar(context, song),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final showPreview = song != null && constraints.maxHeight >= 180;
+              final previewReserve = showPreview ? 32.0 : 0.0;
+              final availableW = math.max(0.0, constraints.maxWidth - 48);
+              final availableH = math.max(
+                0.0,
+                constraints.maxHeight - previewReserve - 12,
+              );
+              final coverSize = math.min(
+                math.min(availableW, availableH),
+                360.0,
+              );
+              return Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  SwipeToSkip(
+                    key: const Key('now-playing-swipe'),
+                    onNext: transport.next,
+                    onPrevious: transport.previous,
+                    semanticsLabel: song == null
+                        ? '未在播放'
+                        : '${song.title} 封面',
+                    travelExtent: coverSize + 32,
+                    builder: (context, frame) => GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: song == null
+                          ? null
+                          : () => _setStage(PlayerStage.lyrics),
+                      child: TrackSwipeCard(
+                        frame: frame,
+                        size: coverSize,
+                        gap: 32,
+                        coverBuilder: (context, cover, size) =>
+                            CoverArt(cover: cover, size: size),
+                      ),
+                    ),
+                  ),
+                  if (showPreview) ...[
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      height: 22,
+                      child: _LiveLyricPreview(
+                        song: song,
+                        onTap: () => _setStage(PlayerStage.lyrics),
+                      ),
+                    ),
+                  ],
+                ],
+              );
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 6, 16, 4),
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            switchInCurve: Curves.easeOut,
+            switchOutCurve: Curves.easeIn,
+            layoutBuilder: (current, previous) => Stack(
+              alignment: Alignment.topLeft,
+              children: [...previous, ?current],
+            ),
+            child: Column(
+              key: ValueKey(song?.id),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: _NowPlayingTitle(
+                        title: song?.title.isNotEmpty == true
+                            ? song!.title
+                            : '未在播放',
+                      ),
+                    ),
+                    if (song != null)
+                      IconButton(
+                        key: const Key('now-playing-add-playlist'),
+                        tooltip: '加入歌单',
+                        onPressed: () => perform(
+                          context,
+                          () => addSongs(
+                            context,
+                            ref.read(coreApiProvider),
+                            [song],
+                          ),
+                        ),
+                        icon: const Icon(AppIcons.addToPlaylist),
+                      ),
+                  ],
+                ),
+                if (song != null) ...[
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      if (song.artist.isNotEmpty) ...[
+                        Flexible(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(6),
+                            onTap: song.source.value == 'local'
+                                ? null
+                                : () => openAuthors(
+                                      context,
+                                      ref.read(coreApiProvider),
+                                      song,
+                                    ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 2),
+                              child: Text(
+                                song.artist,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  color: context.zero.muted,
+                                ),
+                              ),
                             ),
                           ),
-                        SourcePill(
-                          key: const Key('now-playing-source'),
-                          source: song.source,
-                          label: sourceLabel(song.source),
-                          fontSize: 12,
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      SourcePill(
+                        key: const Key('now-playing-source'),
+                        source: song.source,
+                        label: sourceLabel(song.source),
+                        fontSize: 11,
+                      ),
+                      if (clip != null) ...[
+                        const SizedBox(width: 6),
+                        MergeSemantics(
+                          child: Semantics(
+                            identifier: SemanticsIds.playerClip,
+                            button: true,
+                            label: formatClipRangeLabel(
+                              clip.startMs,
+                              clip.endMs,
+                            ),
+                            child: InkWell(
+                              key: const Key('now-playing-clip-pill'),
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () => showClipEditorSheet(context, song),
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: context.zero.accentSoft,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 3,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        AppIcons.clip,
+                                        size: 12,
+                                        color: context.zero.accent,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        _shortClipRange(
+                                          clip.startMs,
+                                          clip.endMs,
+                                        ),
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: context.zero.accent,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
                       ],
-                    ),
+                    ],
+                  ),
                 ],
-              ),
+              ],
             ),
-            if (clip != null) ...[
-              const SizedBox(height: 8),
-              LiveClipSubtitle(
-                clipStartMs: clip.startMs,
-                clipEndMs: clip.endMs,
-                style: TextStyle(color: context.zero.accent, fontSize: 14),
-              ),
-            ],
-            if (song != null) ...[
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  MergeSemantics(
-                    child: Semantics(
-                      identifier: SemanticsIds.playerContent,
-                      child: TextButton.icon(
-                        style: actionStyle,
-                        onPressed: () => openAuthors(
-                          context,
-                          ref.read(coreApiProvider),
-                          song,
-                        ),
-                        icon: const Icon(AppIcons.person, size: 16),
-                        label: const Text('作者'),
-                      ),
-                    ),
-                  ),
-                  MergeSemantics(
-                    child: Semantics(
-                      identifier: SemanticsIds.playerLyrics,
-                      child: TextButton.icon(
-                        style: actionStyle,
-                        onPressed: () => openFeature(
-                          context,
-                          '${song.title} · 歌词',
-                          LyricsBody(song: song),
-                        ),
-                        icon: const Icon(AppIcons.lyrics, size: 16),
-                        label: const Text('歌词'),
-                      ),
-                    ),
-                  ),
-                  MergeSemantics(
-                    child: Semantics(
-                      identifier: SemanticsIds.playerClip,
-                      child: TextButton.icon(
-                        style: actionStyle,
-                        onPressed: () => openFeature(
-                          context,
-                          '片段编辑',
-                          ClipEditor(song: song),
-                        ),
-                        icon: const Icon(AppIcons.clip, size: 16),
-                        label: const Text('片段'),
-                      ),
-                    ),
-                  ),
-                  MergeSemantics(
-                    child: Semantics(
-                      identifier: SemanticsIds.playerMore,
-                      child: SongActions(song: song),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-            const SizedBox(height: 16),
-            PlayerNotices(),
-            LiveSeekBar(stacked: true, onSeek: transport.seek),
-            const SizedBox(height: 4),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                // Phones keep both ends of the row as plain icons so the play
-                // disc stays centred; wider screens can afford the mode label.
-                final compactMode = constraints.maxWidth < 440;
-                return Row(
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const PlayerNotices(),
+              LiveSeekBar(stacked: true, onSeek: transport.seek),
+              const SizedBox(height: 4),
+              SizedBox(
+                height: 68,
+                child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const RestartButton(key: Key('now-playing-restart')),
+                    PlaybackModeButton(
+                      mode: view.snapshot.mode.value,
+                      compact: true,
+                    ),
                     MergeSemantics(
                       child: Semantics(
                         identifier: SemanticsIds.playerPrev,
                         child: IconButton(
                           tooltip: '上一首',
-                          iconSize: 30,
+                          iconSize: 28,
                           onPressed: transport.previous,
                           icon: const Icon(AppIcons.previous),
                         ),
@@ -966,25 +1417,376 @@ class NowPlayingBody extends ConsumerWidget {
                         identifier: SemanticsIds.playerNext,
                         child: IconButton(
                           tooltip: '下一首',
-                          iconSize: 30,
+                          iconSize: 28,
                           onPressed: transport.next,
                           icon: const Icon(AppIcons.next),
                         ),
                       ),
                     ),
-                    Flexible(
-                      child: PlaybackModeButton(
-                        mode: view.snapshot.mode.value,
-                        compact: compactMode,
+                    const RestartButton(key: Key('now-playing-restart')),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 4),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLyricsStage(
+    BuildContext context,
+    Song? song,
+    Transport transport,
+  ) {
+    return Column(
+      key: const ValueKey(PlayerStage.lyrics),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _wrapDismissDrag(
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _buildGrabber(context),
+              _buildMiniHeader(context, song),
+            ],
+          ),
+        ),
+        const Expanded(child: LyricsBody(embedded: true)),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: LiveSeekBar(onSeek: transport.seek),
+        ),
+        SizedBox(
+          height: 56,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              MergeSemantics(
+                child: Semantics(
+                  identifier: SemanticsIds.playerPrev,
+                  child: IconButton(
+                    tooltip: '上一首',
+                    iconSize: 24,
+                    onPressed: transport.previous,
+                    icon: const Icon(AppIcons.previous),
+                  ),
+                ),
+              ),
+              const PlayPauseButton(size: 52, filled: true),
+              MergeSemantics(
+                child: Semantics(
+                  identifier: SemanticsIds.playerNext,
+                  child: IconButton(
+                    tooltip: '下一首',
+                    iconSize: 24,
+                    onPressed: transport.next,
+                    icon: const Icon(AppIcons.next),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildQueueStage(BuildContext context, Song? song) {
+    return Column(
+      key: const ValueKey(PlayerStage.queue),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _wrapDismissDrag(
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _buildGrabber(context),
+              _buildMiniHeader(context, song),
+            ],
+          ),
+        ),
+        const Expanded(child: QueuePanel(embedded: true)),
+      ],
+    );
+  }
+
+  Widget _buildBottomAnchors(BuildContext context, Song? song, bool muted) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+      child: SizedBox(
+        height: 48,
+        child: Row(
+          children: [
+            _BottomAnchor(
+              identifier: SemanticsIds.playerLyrics,
+              icon: AppIcons.lyrics,
+              label: '歌词',
+              active: _stage == PlayerStage.lyrics,
+              onTap: () => _toggleStage(PlayerStage.lyrics),
+            ),
+            _BottomAnchor(
+              identifier: SemanticsIds.playerContent,
+              icon: AppIcons.comments,
+              label: '评论·相关',
+              active: false,
+              onTap: song == null
+                  ? null
+                  : () {
+                      _closeVolume();
+                      showContentSheet(context, song: song);
+                    },
+            ),
+            _BottomAnchor(
+              identifier: SemanticsIds.playerVolumeToggle,
+              icon: muted ? AppIcons.volumeOff : AppIcons.volume,
+              label: '音量',
+              active: _volumeOpen,
+              onTap: _toggleVolume,
+            ),
+            _BottomAnchor(
+              identifier: SemanticsIds.playerQueue,
+              icon: AppIcons.queue,
+              label: '队列',
+              active: _stage == PlayerStage.queue,
+              onTap: () => _toggleStage(PlayerStage.queue),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final view = ref.watch(playerProvider);
+    final song = view.snapshot.current;
+    final clip = ref.watch(displayedClipProvider);
+    final transport = ref.read(transportProvider);
+    final muted = view.snapshot.muted;
+
+    final stageBody = switch (_stage) {
+      PlayerStage.cover => _wrapDismissDrag(
+        _buildCoverStage(context, view, song, clip, transport),
+      ),
+      PlayerStage.lyrics => _buildLyricsStage(context, song, transport),
+      PlayerStage.queue => _buildQueueStage(context, song),
+    };
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: Stack(
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 200),
+                    switchInCurve: Curves.easeOut,
+                    switchOutCurve: Curves.easeIn,
+                    child: KeyedSubtree(
+                      key: ValueKey(_stage),
+                      child: stageBody,
+                    ),
+                  ),
+                ),
+                _buildBottomAnchors(context, song, muted),
+              ],
+            ),
+            if (_volumeOpen) ...[
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                bottom: 56,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: _closeVolume,
+                ),
+              ),
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 58,
+                child: Listener(
+                  onPointerDown: (_) => _resetVolumeTimer(),
+                  onPointerMove: (_) => _resetVolumeTimer(),
+                  child: Material(
+                    key: const Key('volume-overlay'),
+                    color: context.zero.raised,
+                    elevation: 4,
+                    shadowColor: Colors.black.withValues(alpha: 0.2),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(24),
+                      side: BorderSide(
+                        color: context.zero.line.withValues(alpha: 0.6),
                       ),
                     ),
-                  ],
-                );
-              },
-            ),
-            const SizedBox(height: 8),
-            const VolumeControl(expanded: true),
+                    child: SizedBox(
+                      height: 48,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: VolumeControl(
+                          expanded: true,
+                          onInteraction: _resetVolumeTimer,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BottomAnchor extends StatelessWidget {
+  const _BottomAnchor({
+    required this.identifier,
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  final String identifier;
+  final IconData icon;
+  final String label;
+  final bool active;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = onTap == null
+        ? context.zero.muted.withValues(alpha: 0.45)
+        : active
+        ? context.zero.accent
+        : context.zero.muted;
+    return Expanded(
+      child: MergeSemantics(
+        child: Semantics(
+          identifier: identifier,
+          button: true,
+          selected: active,
+          enabled: onTap != null,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: onTap,
+            child: SizedBox(
+              height: 48,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(icon, size: 19, color: color),
+                  const SizedBox(height: 2),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                      color: color,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LiveLyricPreview extends ConsumerStatefulWidget {
+  const _LiveLyricPreview({required this.song, required this.onTap});
+
+  final Song song;
+  final VoidCallback onTap;
+
+  @override
+  ConsumerState<_LiveLyricPreview> createState() => _LiveLyricPreviewState();
+}
+
+class _LiveLyricPreviewState extends ConsumerState<_LiveLyricPreview> {
+  LyricsResult? _lyrics;
+  int _generation = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _LiveLyricPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.song.id != widget.song.id) {
+      _lyrics = null;
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    final gen = ++_generation;
+    final api = ref.read(coreApiProvider);
+    try {
+      final result = await api.lyrics(widget.song);
+      if (!mounted || gen != _generation) return;
+      setState(() => _lyrics = result);
+    } catch (_) {
+      if (!mounted || gen != _generation) return;
+      setState(() => _lyrics = null);
+    }
+  }
+
+  String _activeLine(int positionMs) {
+    final result = _lyrics;
+    if (result == null || result.lines.isEmpty) return '';
+    final lines = result.lines;
+    final offsetMs = result.offsetMs;
+    var index = -1;
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i].startMs + offsetMs <= positionMs) {
+        index = i;
+      } else {
+        break;
+      }
+    }
+    if (index < 0) return '';
+    return lines[index].text.trim();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = ref.watch(
+      playbackClockProvider.select((clock) => _activeLine(clock.positionMs)),
+    );
+    if (text.isEmpty) return const SizedBox.shrink();
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: widget.onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Center(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            child: Text(
+              text,
+              key: ValueKey(text),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13, color: context.zero.muted),
+            ),
+          ),
         ),
       ),
     );
@@ -1002,7 +1804,7 @@ class _NowPlayingTitle extends StatefulWidget {
 
 class _NowPlayingTitleState extends State<_NowPlayingTitle> {
   static const _collapsedLines = 2;
-  static const _expandedMaxHeight = 160.0;
+  static const _expandedMaxHeight = 104.0;
 
   final _titleScroll = ScrollController();
   bool _expanded = false;
@@ -1020,7 +1822,7 @@ class _NowPlayingTitleState extends State<_NowPlayingTitle> {
   }
 
   TextStyle _style(BuildContext context) => TextStyle(
-    fontSize: 26,
+    fontSize: 22,
     height: 1.2,
     fontWeight: FontWeight.w700,
     color: context.zero.text,

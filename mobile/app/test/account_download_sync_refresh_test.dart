@@ -86,7 +86,7 @@ void main() {
     await tester.tap(find.text('下载管理'));
     await tester.pumpAndSettle();
 
-    expect(find.text('已下载'), findsOneWidget);
+    expect(find.text('已下载（1）'), findsOneWidget);
     expect(find.text('示例歌曲'), findsWidgets);
     final taskCalls = api.downloadTasksCalls;
     final listCalls = api.downloadsCalls;

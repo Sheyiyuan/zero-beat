@@ -134,6 +134,9 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('open-player')));
     await tester.pumpAndSettle();
+    expect(find.byKey(const Key('volume-label')), findsNothing);
+    await tester.tap(find.text('音量'));
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('volume-label')), findsOneWidget);
     expect(find.text('5%'), findsOneWidget);
     await tester.drag(

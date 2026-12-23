@@ -1,17 +1,158 @@
-import 'package:zero_beat_rpc/zero_beat_rpc.dart';
-import '../features/navigation.dart';
-import '../features/content_pages.dart';
-import '../features/song_selection.dart';
 import 'package:flutter/material.dart';
-import '../app/icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:zero_beat_core/zero_beat_core.dart';
+import 'package:zero_beat_core/zero_beat_core.dart' hide Clip;
+import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
+import '../app/icons.dart';
 import '../app/providers.dart';
-import 'brand_mark.dart';
 import '../app/theme.dart';
+import '../features/content_pages.dart';
+import '../features/navigation.dart';
 import '../features/session.dart';
+import '../features/song_selection.dart';
+import 'brand_mark.dart';
 import 'playback.dart';
+
+class _LocalSearchState {
+  const _LocalSearchState({
+    this.active = false,
+    this.query = '',
+    this.results = const <Song>[],
+    this.loading = false,
+    this.submitted = false,
+    this.error = '',
+  });
+
+  final bool active;
+  final String query;
+  final List<Song> results;
+  final bool loading;
+  final bool submitted;
+  final String error;
+
+  _LocalSearchState copyWith({
+    bool? active,
+    String? query,
+    List<Song>? results,
+    bool? loading,
+    bool? submitted,
+    String? error,
+  }) => _LocalSearchState(
+    active: active ?? this.active,
+    query: query ?? this.query,
+    results: results ?? this.results,
+    loading: loading ?? this.loading,
+    submitted: submitted ?? this.submitted,
+    error: error ?? this.error,
+  );
+}
+
+class _LocalSearchController extends Notifier<_LocalSearchState> {
+  int _generation = 0;
+
+  @override
+  _LocalSearchState build() {
+    ref.watch(coreApiProvider);
+    ref.onDispose(() => _generation++);
+    return const _LocalSearchState();
+  }
+
+  void setActive(bool active, {String? keyword}) {
+    if (state.active == active) return;
+    state = state.copyWith(active: active);
+    final q = (keyword ?? '').trim();
+    if (active && q.isNotEmpty) {
+      submit(q);
+    }
+  }
+
+  void clear() {
+    _generation++;
+    state = state.copyWith(
+      query: '',
+      results: const <Song>[],
+      loading: false,
+      submitted: false,
+      error: '',
+    );
+  }
+
+  Future<void> submit(String keyword) async {
+    final trimmed = keyword.trim();
+    if (trimmed.isEmpty) {
+      state = state.copyWith(
+        query: '',
+        results: const <Song>[],
+        loading: false,
+        submitted: true,
+        error: '请输入歌曲名、歌手或关键词',
+      );
+      return;
+    }
+    final gen = ++_generation;
+    state = state.copyWith(
+      query: trimmed,
+      loading: true,
+      submitted: true,
+      error: '',
+    );
+    try {
+      final songs = await ref.read(coreApiProvider).localSearch(trimmed);
+      if (gen != _generation) return;
+      state = state.copyWith(
+        results: songs,
+        loading: false,
+        submitted: true,
+        error: '',
+      );
+    } catch (error) {
+      if (gen != _generation) return;
+      state = state.copyWith(
+        loading: false,
+        submitted: true,
+        error: errorText(error),
+      );
+    }
+  }
+}
+
+final _localSearchProvider =
+    NotifierProvider<_LocalSearchController, _LocalSearchState>(
+      _LocalSearchController.new,
+    );
+
+class _DraftKeywordController extends Notifier<String> {
+  @override
+  String build() => '';
+
+  void set(String value) => state = value;
+}
+
+final _draftKeywordProvider = NotifierProvider<_DraftKeywordController, String>(
+  _DraftKeywordController.new,
+);
+
+bool _looksLikeLink(String text) {
+  final trimmed = text.trim();
+  if (trimmed.isEmpty) return false;
+  return RegExp(
+    r'^(https?://|b23\.tv/|www\.bilibili\.com/|m\.bilibili\.com/|bilibili\.com/|music\.163\.com/|y\.music\.163\.com/|BV[0-9A-Za-z]{10}\b)',
+    caseSensitive: false,
+  ).hasMatch(trimmed);
+}
+
+/// Triggers loading the next page of online search results if available.
+void loadMoreSearchResultsIfNeeded(WidgetRef ref) {
+  final local = ref.read(_localSearchProvider);
+  if (local.active) return;
+  final search = ref.read(searchProvider);
+  if (search.submitted &&
+      !search.loading &&
+      search.error.isEmpty &&
+      search.page < search.pages) {
+    ref.read(searchProvider.notifier).goToPage(search.page + 1);
+  }
+}
 
 class SearchBox extends ConsumerStatefulWidget {
   const SearchBox({this.semanticIdentifier, super.key});
@@ -28,6 +169,18 @@ class _SearchBoxState extends ConsumerState<SearchBox> {
   late final TextEditingController _link = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    final initial = ref.read(_draftKeywordProvider);
+    if (initial.isNotEmpty) {
+      _keyword.text = initial;
+    } else {
+      final existing = ref.read(searchProvider).keyword;
+      if (existing.isNotEmpty) _keyword.text = existing;
+    }
+  }
+
+  @override
   void dispose() {
     _keyword.dispose();
     _link.dispose();
@@ -36,48 +189,107 @@ class _SearchBoxState extends ConsumerState<SearchBox> {
 
   Future<void> _openLink(String value) => openSearchLink(context, ref, value);
 
+  Future<void> _submit([String? raw]) async {
+    final text = (raw ?? _keyword.text).trim();
+    if (_looksLikeLink(text)) {
+      await _openLink(text);
+      return;
+    }
+    final localActive = ref.read(_localSearchProvider).active;
+    if (localActive) {
+      await ref.read(_localSearchProvider.notifier).submit(text);
+      return;
+    }
+    final notifier = ref.read(searchProvider.notifier);
+    if (text != ref.read(searchProvider).keyword) {
+      notifier.setKeyword(text);
+    }
+    await notifier.submit();
+  }
+
+  void _clear() {
+    _keyword.clear();
+    ref.read(_draftKeywordProvider.notifier).set('');
+    ref.read(searchProvider.notifier).clearResults();
+    ref.read(_localSearchProvider.notifier).clear();
+    setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
     final search = ref.watch(searchProvider);
-    final notifier = ref.read(searchProvider.notifier);
-    if (_keyword.text != search.keyword) {
-      _keyword.value = TextEditingValue(
-        text: search.keyword,
-        selection: TextSelection.collapsed(offset: search.keyword.length),
-      );
-    }
+    final isLinkDraft = _looksLikeLink(_keyword.text);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Semantics(
-                identifier: widget.semanticIdentifier,
-                container: widget.semanticIdentifier != null,
-                child: TextField(
-                  key: Key('search-field'),
-                  focusNode: ref.watch(searchFocusProvider),
-                  controller: _keyword,
-                  decoration: InputDecoration(
-                    hintText: '搜索歌曲',
-                    prefixIcon: const Icon(AppIcons.search, size: 20),
+        Semantics(
+          identifier: widget.semanticIdentifier,
+          container: widget.semanticIdentifier != null,
+          child: TextField(
+            key: const Key('search-field'),
+            focusNode: ref.watch(searchFocusProvider),
+            controller: _keyword,
+            decoration: InputDecoration(
+              hintText: '搜索歌曲、歌手或粘贴链接',
+              prefixIcon: const Icon(AppIcons.search, size: 20),
+              suffixIcon: _keyword.text.isEmpty
+                  ? null
+                  : IconButton(
+                      key: const Key('search-clear'),
+                      tooltip: '清空',
+                      onPressed: _clear,
+                      icon: const Icon(AppIcons.close, size: 18),
+                    ),
+            ),
+            textInputAction: TextInputAction.search,
+            onChanged: (value) {
+              ref.read(_draftKeywordProvider.notifier).set(value);
+              setState(() {});
+            },
+            onSubmitted: _submit,
+          ),
+        ),
+        if (isLinkDraft)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Material(
+              color: context.zero.accentSoft,
+              borderRadius: BorderRadius.circular(12),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => _openLink(_keyword.text),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
                   ),
-                  textInputAction: TextInputAction.search,
-                  onChanged: notifier.setKeyword,
-                  onSubmitted: (_) => notifier.submit(),
+                  child: Row(
+                    children: [
+                      Icon(AppIcons.link, size: 16, color: context.zero.accent),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '识别到链接，点击直接打开',
+                          style: TextStyle(
+                            color: context.zero.accent,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        AppIcons.chevronRight,
+                        size: 16,
+                        color: context.zero.accent,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-            const SizedBox(width: 8),
-            FilledButton(
-              style: FilledButton.styleFrom(minimumSize: const Size(0, 52)),
-              onPressed: search.loading ? null : notifier.submit,
-              child: Text('搜索'),
-            ),
-          ],
-        ),
-        SizedBox(height: 10),
+          ),
+        const SizedBox(height: 10),
         Row(
           children: [
             const Expanded(child: SearchSourceChips()),
@@ -118,7 +330,7 @@ class _SearchBoxState extends ConsumerState<SearchBox> {
             padding: const EdgeInsets.only(top: 8),
             child: Text(
               search.linkMessage,
-              key: Key('link-message'),
+              key: const Key('link-message'),
               style: TextStyle(color: context.zero.warning),
             ),
           ),
@@ -155,8 +367,37 @@ class SearchSourceChips extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final source = ref.watch(searchProvider.select((s) => s.source));
-    final notifier = ref.read(searchProvider.notifier);
+    final onlineSource = ref.watch(searchProvider.select((s) => s.source));
+    final localActive = ref.watch(_localSearchProvider.select((s) => s.active));
+    final selected = localActive ? 'local' : onlineSource;
+
+    void onSelected(String value) {
+      final draft = ref.read(_draftKeywordProvider).trim();
+      final fallbackKeyword = draft.isNotEmpty
+          ? draft
+          : ref.read(searchProvider).keyword.trim();
+      if (value == 'local') {
+        ref
+            .read(_localSearchProvider.notifier)
+            .setActive(true, keyword: fallbackKeyword);
+        return;
+      }
+      final wasLocal = ref.read(_localSearchProvider).active;
+      ref.read(_localSearchProvider.notifier).setActive(false);
+      final notifier = ref.read(searchProvider.notifier);
+      if (wasLocal) {
+        notifier.setSource(value);
+        if (fallbackKeyword.isNotEmpty) {
+          if (fallbackKeyword != ref.read(searchProvider).keyword) {
+            notifier.setKeyword(fallbackKeyword);
+          }
+          notifier.submit();
+        }
+      } else {
+        notifier.setSource(value);
+      }
+    }
+
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
@@ -166,12 +407,13 @@ class SearchSourceChips extends ConsumerWidget {
             ('全部', ''),
             ('哔哩哔哩', 'bilibili'),
             ('网易云', 'netease'),
+            ('本机曲库', 'local'),
           ])
             _SourceChip(
               label: label,
               value: value,
-              selected: source,
-              onSelected: notifier.setSource,
+              selected: selected,
+              onSelected: onSelected,
             ),
         ],
       ),
@@ -195,10 +437,12 @@ class _SourceChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ConstrainedBox(
-      constraints: BoxConstraints(minHeight: 48),
+      constraints: const BoxConstraints(minHeight: 48),
       child: ChoiceChip(
         avatar: BrandMark.supports(value)
             ? BrandMark(source: value, size: 16)
+            : value == 'local'
+            ? Icon(AppIcons.local, size: 15, color: context.zero.muted)
             : null,
         labelPadding: const EdgeInsets.symmetric(horizontal: 4),
         padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -211,44 +455,85 @@ class _SourceChip extends StatelessWidget {
   }
 }
 
-class SearchBody extends ConsumerWidget {
+class SearchBody extends ConsumerStatefulWidget {
   const SearchBody({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SearchBody> createState() => _SearchBodyState();
+}
+
+class _SearchBodyState extends ConsumerState<SearchBody> {
+  (String, String)? _accumulatedKey;
+  int _accumulatedPage = 0;
+  final List<Candidate> _accumulated = <Candidate>[];
+
+  void _syncAccumulated(SearchState search) {
+    final key = (search.keyword, search.source);
+    if (!search.submitted) {
+      _accumulatedKey = null;
+      _accumulatedPage = 0;
+      _accumulated.clear();
+      return;
+    }
+    if (_accumulatedKey != key) {
+      _accumulatedKey = key;
+      _accumulatedPage = 0;
+      _accumulated.clear();
+    }
+    if (!search.loading && search.error.isEmpty) {
+      if (search.page <= 1) {
+        _accumulated
+          ..clear()
+          ..addAll(search.results);
+        _accumulatedPage = search.page;
+      } else if (search.page > _accumulatedPage) {
+        final seen = {for (final item in _accumulated) item.track.id};
+        for (final item in search.results) {
+          if (seen.add(item.track.id)) {
+            _accumulated.add(item);
+          }
+        }
+        _accumulatedPage = search.page;
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final local = ref.watch(_localSearchProvider);
+    if (local.active) {
+      return _buildLocalBody(context, local);
+    }
+
     final search = ref.watch(searchProvider);
+    _syncAccumulated(search);
     if (!search.submitted && !search.loading) return const SizedBox.shrink();
+
+    final displayResults = _accumulated.isNotEmpty
+        ? _accumulated
+        : search.results;
+    final hasMore = search.page < search.pages;
+
     return SongSelectionScope(
       target: (search.keyword, search.source),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (search.pages > 1)
-            Row(
-              children: [
-                TextButton(
-                  key: Key('search-prev'),
-                  onPressed: search.loading || search.page <= 1
-                      ? null
-                      : () => ref
-                            .read(searchProvider.notifier)
-                            .goToPage(search.page - 1),
-                  child: Text('上一页'),
-                ),
-                Text('${search.page} / ${search.pages}'),
-                TextButton(
-                  key: Key('search-next'),
-                  onPressed: search.loading || search.page >= search.pages
-                      ? null
-                      : () => ref
-                            .read(searchProvider.notifier)
-                            .goToPage(search.page + 1),
-                  child: Text('下一页'),
-                ),
-              ],
+          if (search.loading && displayResults.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  SizedBox(width: 10),
+                  Text('正在搜索…'),
+                ],
+              ),
             ),
-          if (search.loading)
-            Padding(padding: EdgeInsets.only(bottom: 8), child: Text('正在搜索')),
           if (search.error.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -257,14 +542,14 @@ class SearchBody extends ConsumerWidget {
                   Expanded(
                     child: Text(
                       search.error,
-                      key: Key('search-error'),
+                      key: const Key('search-error'),
                       style: TextStyle(color: context.zero.danger),
                     ),
                   ),
                   TextButton(
-                    key: Key('search-retry'),
+                    key: const Key('search-retry'),
                     onPressed: ref.read(searchProvider.notifier).retry,
-                    child: Text('重试'),
+                    child: const Text('重试'),
                   ),
                 ],
               ),
@@ -274,17 +559,112 @@ class SearchBody extends ConsumerWidget {
               padding: const EdgeInsets.only(bottom: 8),
               child: Text(
                 search.warning,
-                key: Key('search-warning'),
+                key: const Key('search-warning'),
                 style: TextStyle(color: context.zero.warning),
               ),
             ),
-          if (search.results.isNotEmpty) const SongSelectionBar(),
-          for (var index = 0; index < search.results.length; index++)
+          if (displayResults.isEmpty &&
+              !search.loading &&
+              search.error.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 28),
+              child: Center(
+                child: Text(
+                  '未找到匹配歌曲',
+                  key: const Key('search-empty'),
+                  style: TextStyle(color: context.zero.muted),
+                ),
+              ),
+            ),
+          if (displayResults.isNotEmpty) const SongSelectionBar(),
+          for (var index = 0; index < displayResults.length; index++)
             _ResultRow(
-              candidate: search.results[index],
+              candidate: displayResults[index],
               selected: index == search.selectedIndex,
               index: index,
+              queue: [for (final item in displayResults) songFromTrack(item.track)],
             ),
+          if (displayResults.isNotEmpty && hasMore)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Center(
+                child: search.loading
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : TextButton(
+                        key: const Key('search-next'),
+                        onPressed: () => ref
+                            .read(searchProvider.notifier)
+                            .goToPage(search.page + 1),
+                        child: const Text('加载更多'),
+                      ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLocalBody(BuildContext context, _LocalSearchState local) {
+    if (!local.submitted && !local.loading) return const SizedBox.shrink();
+    return SongSelectionScope(
+      target: ('local', local.query),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (local.loading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  SizedBox(width: 10),
+                  Text('正在搜索本机曲库…'),
+                ],
+              ),
+            ),
+          if (local.error.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      local.error,
+                      key: const Key('search-error'),
+                      style: TextStyle(color: context.zero.danger),
+                    ),
+                  ),
+                  TextButton(
+                    key: const Key('search-retry'),
+                    onPressed: () =>
+                        ref.read(_localSearchProvider.notifier).submit(local.query),
+                    child: const Text('重试'),
+                  ),
+                ],
+              ),
+            ),
+          if (!local.loading && local.error.isEmpty && local.results.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 28),
+              child: Center(
+                child: Text(
+                  '未找到匹配歌曲',
+                  key: const Key('search-empty'),
+                  style: TextStyle(color: context.zero.muted),
+                ),
+              ),
+            ),
+          if (local.results.isNotEmpty) const SongSelectionBar(),
+          for (final song in local.results)
+            SelectableSong(song: song, queue: local.results),
         ],
       ),
     );
@@ -296,11 +676,13 @@ class _ResultRow extends ConsumerWidget {
     required this.candidate,
     required this.selected,
     required this.index,
+    required this.queue,
   });
 
   final Candidate candidate;
   final bool selected;
   final int index;
+  final List<Song> queue;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -309,10 +691,7 @@ class _ResultRow extends ConsumerWidget {
       song: song,
       selected: selected,
       onSelect: () => ref.read(searchProvider.notifier).select(index),
-      queue: [
-        for (final item in ref.watch(searchProvider).results)
-          songFromTrack(item.track),
-      ],
+      queue: queue,
     );
   }
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
@@ -108,11 +110,15 @@ class LibraryController extends Notifier<LibraryState> {
   int _generation = 0;
   bool _alive = true;
   Future<void>? _refreshInFlight;
+  final Set<String> _autoHydratedRemoteIds = <String>{};
+  bool _hydratingRemote = false;
 
   @override
   LibraryState build() {
     final api = ref.watch(coreApiProvider);
     _alive = true;
+    _autoHydratedRemoteIds.clear();
+    _hydratingRemote = false;
     final generation = ++_generation;
     ref.onDispose(() {
       _alive = false;
@@ -210,6 +216,9 @@ class LibraryController extends Notifier<LibraryState> {
         loadingMore: false,
       );
       await _loadSongs(api, selected, generation);
+      if (_valid(generation)) {
+        unawaited(_hydrateUnloadedRemotePlaylists(api, playlists));
+      }
     } catch (error) {
       if (_valid(generation)) {
         final message = errorText(error);
@@ -312,7 +321,9 @@ class LibraryController extends Notifier<LibraryState> {
       if (songs.length > libraryWindowSongs) {
         start += songs.length - libraryWindowSongs;
       }
+      final updatedPlaylists = _withPlaylistCount(state.playlists, id, page.total);
       state = state.copy(
+        playlists: updatedPlaylists,
         songs: kept,
         windowStart: start,
         keepWindow: false,
@@ -349,6 +360,70 @@ class LibraryController extends Notifier<LibraryState> {
         windowStart: 0,
         keepWindow: false,
       );
+    }
+  }
+
+  List<Playlist>? _withPlaylistCount(
+    List<Playlist> playlists,
+    String id,
+    int count,
+  ) {
+    final index = playlists.indexWhere((p) => p.id == id);
+    if (index < 0 || playlists[index].count == count) return null;
+    final p = playlists[index];
+    final next = List<Playlist>.of(playlists);
+    next[index] = Playlist(
+      id: p.id,
+      source: p.source,
+      title: p.title,
+      kind: p.kind,
+      remoteId: p.remoteId,
+      count: count,
+      frozen: p.frozen,
+      syncExcluded: p.syncExcluded,
+      rootPath: p.rootPath,
+      scanStatus: p.scanStatus,
+      hasScanError: p.hasScanError,
+      scannedAt: p.scannedAt,
+      createdAt: p.createdAt,
+    );
+    return next;
+  }
+
+  Future<void> _hydrateUnloadedRemotePlaylists(
+    CoreApi api,
+    List<Playlist> playlists,
+  ) async {
+    if (_hydratingRemote || api is! CoreFeatureTransport) return;
+    final unloaded = [
+      for (final p in playlists)
+        if (p.kind.value == 'remote' &&
+            !p.frozen &&
+            p.count == 0 &&
+            !_autoHydratedRemoteIds.contains(p.id))
+          p,
+    ];
+    if (unloaded.isEmpty) return;
+    _hydratingRemote = true;
+    for (final p in unloaded) {
+      _autoHydratedRemoteIds.add(p.id);
+    }
+    var refreshedAny = false;
+    try {
+      await Future.wait([
+        for (final p in unloaded)
+          api
+              .editPlaylist('refresh', p.id)
+              .then((_) {
+                refreshedAny = true;
+              })
+              .catchError((Object _) {}),
+      ]);
+    } finally {
+      _hydratingRemote = false;
+    }
+    if (refreshedAny && _alive) {
+      await refresh();
     }
   }
 }

@@ -317,58 +317,81 @@ class _Artwork extends StatelessWidget {
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: [Colors.white, Colors.white, Colors.transparent],
-        stops: [0, 0.72, 0.97],
+        stops: [0, 0.72, 0.95],
       ).createShader(rect),
-      child: Transform.scale(
-        scale: 1 + 0.06 * exit,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            if (ripple < 1)
-              Positioned.fill(
-                child: CustomPaint(
-                  painter: _RipplePainter(progress: ripple, scale: scale),
+      // Trim 2 logical px off the bottom (already alpha=0 past stop 0.95) so
+      // fractional saveLayer rounding on high-DPI displays cannot leave an
+      // unmasked 1px bright fringe along rect.bottom.
+      child: ClipRect(
+        clipper: const _BottomTrimClipper(trim: 2),
+        child: Transform.scale(
+          scale: 1 + 0.06 * exit,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              if (ripple < 1)
+                Positioned.fill(
+                  child: CustomPaint(
+                    painter: _RipplePainter(progress: ripple, scale: scale),
+                  ),
                 ),
+              _layer('body', opacity: _span(t, 0, 600), offset: body),
+              _layer(
+                'eyes',
+                opacity: _span(t, 0, 600),
+                offset: body,
+                origin: const Offset(502, 640),
+                scaleY: blink,
               ),
-            _layer('body', opacity: _span(t, 0, 600), offset: body),
-            _layer(
-              'eyes',
-              opacity: _span(t, 0, 600),
-              offset: body,
-              origin: const Offset(502, 640),
-              scaleY: blink,
-            ),
-            _layer(
-              'halo',
-              opacity: _span(t, 250, 500) * (1 - exit),
-              offset: Offset(0, (1 - drop) * -90 - 60 * exit),
-              origin: _haloCenter,
-              scaleX: halo,
-              scaleY: halo,
-            ),
-            _layer(
-              'note_left',
-              opacity: _span(t, 550, 750),
-              offset: Offset(0, sway * 10),
-              origin: const Offset(159, 166),
-              scaleX: 0.3 + 0.7 * leftPop,
-              scaleY: 0.3 + 0.7 * leftPop,
-              rotation: sway * 0.06,
-            ),
-            _layer(
-              'note_right',
-              opacity: _span(t, 700, 900),
-              offset: Offset(0, -sway * 10),
-              origin: const Offset(876, 168),
-              scaleX: 0.3 + 0.7 * rightPop,
-              scaleY: 0.3 + 0.7 * rightPop,
-              rotation: -sway * 0.06,
-            ),
-          ],
+              _layer(
+                'halo',
+                opacity: _span(t, 250, 500) * (1 - exit),
+                offset: Offset(0, (1 - drop) * -90 - 60 * exit),
+                origin: _haloCenter,
+                scaleX: halo,
+                scaleY: halo,
+              ),
+              _layer(
+                'note_left',
+                opacity: _span(t, 550, 750),
+                offset: Offset(0, sway * 10),
+                origin: const Offset(159, 166),
+                scaleX: 0.3 + 0.7 * leftPop,
+                scaleY: 0.3 + 0.7 * leftPop,
+                rotation: sway * 0.06,
+              ),
+              _layer(
+                'note_right',
+                opacity: _span(t, 700, 900),
+                offset: Offset(0, -sway * 10),
+                origin: const Offset(876, 168),
+                scaleX: 0.3 + 0.7 * rightPop,
+                scaleY: 0.3 + 0.7 * rightPop,
+                rotation: -sway * 0.06,
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
+}
+
+class _BottomTrimClipper extends CustomClipper<Rect> {
+  const _BottomTrimClipper({required this.trim});
+
+  final double trim;
+
+  @override
+  Rect getClip(Size size) => Rect.fromLTRB(
+    -size.width,
+    -size.height,
+    size.width * 2,
+    math.max(0, size.height - trim),
+  );
+
+  @override
+  bool shouldReclip(_BottomTrimClipper old) => old.trim != trim;
 }
 
 /// A sound-wave ring that leaves the halo on each downbeat.

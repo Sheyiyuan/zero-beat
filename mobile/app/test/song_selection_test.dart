@@ -26,12 +26,20 @@ void main() {
       await tester.pumpAndSettle();
       expect(api.calls.where((c) => c.$1 == 'library.batch'), hasLength(1));
 
-      await tester.tap(find.text('多选'));
+      await tester.tap(find.byTooltip('多选'));
       await tester.pumpAndSettle();
+      expect(find.text('完成'), findsOneWidget);
       await tester.tap(title);
       await tester.pumpAndSettle();
       expect(find.text('已选 1 首'), findsOneWidget);
+      expect(find.text('加入歌单'), findsOneWidget);
+      expect(find.byTooltip('更多批量操作'), findsOneWidget);
       expect(api.calls.where((c) => c.$1 == 'library.batch'), hasLength(1));
+
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('多选'), findsOneWidget);
+      expect(find.text('已选 1 首'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -78,12 +86,12 @@ void main() {
     );
     await tester.tap(find.text('多选此曲'));
     await tester.pumpAndSettle();
-    expect(find.text('已选 1 首 · 可跨页选择'), findsOneWidget);
+    expect(find.text('已选 1 首'), findsOneWidget);
     change(() => page = 2);
     await tester.pumpAndSettle();
     await tester.tap(find.byType(Checkbox));
     await tester.pumpAndSettle();
-    expect(find.text('已选 2 首 · 可跨页选择'), findsOneWidget);
+    expect(find.text('已选 2 首'), findsOneWidget);
     await tester.tap(find.byTooltip('批量操作'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('加入队列'));
@@ -150,6 +158,6 @@ void main() {
     );
     await tester.tap(find.text('多选此曲'));
     await tester.pumpAndSettle();
-    expect(find.text('已选 1 首 · 可跨页选择'), findsOneWidget);
+    expect(find.text('已选 1 首'), findsOneWidget);
   });
 }

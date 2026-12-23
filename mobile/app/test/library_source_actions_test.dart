@@ -136,9 +136,17 @@ void main() {
     expect(find.byKey(const ValueKey('playlist-menu-play')), findsNothing);
     expect(api.featureCalls, contains('library.refresh'));
 
+    await tester.tap(find.byTooltip('添加或导入歌单'));
+    await tester.pumpAndSettle();
+    expect(find.text('添加到曲库'), findsOneWidget);
+    expect(find.byKey(const ValueKey('library-add-create')), findsOneWidget);
+    expect(find.byKey(const ValueKey('library-add-import')), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
     await tester.tap(find.text('平台歌单'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('管理曲库'));
+    await tester.tap(find.byTooltip('更多歌单操作'));
     await tester.pumpAndSettle();
     expect(find.text('播放歌单'), findsOneWidget);
     expect(find.text('移除歌单'), findsOneWidget);

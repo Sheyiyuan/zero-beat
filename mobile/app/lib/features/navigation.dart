@@ -18,7 +18,13 @@ class FeatureNavigation extends InheritedWidget {
       navigatorKey != oldWidget.navigatorKey;
 }
 
-Future<T?> openFeature<T>(BuildContext context, String title, Widget body) {
+Future<T?> openFeature<T>(
+  BuildContext context,
+  String title,
+  Widget body, {
+  List<Widget>? actions,
+  bool showMiniPlayer = true,
+}) {
   final host = context.dependOnInheritedWidgetOfExactType<FeatureNavigation>();
   final navigator = host?.navigatorKey.currentState ?? Navigator.of(context);
   final hostContext = host?.navigatorKey.currentContext;
@@ -30,22 +36,35 @@ Future<T?> openFeature<T>(BuildContext context, String title, Widget body) {
   return navigator.push<T>(
     MaterialPageRoute(
       builder: (context) => Scaffold(
-        appBar: AppBar(title: Text(title)),
+        appBar: AppBar(title: Text(title), actions: actions),
         body: SafeArea(child: body),
-        bottomNavigationBar: host != null
+        bottomNavigationBar: host != null || !showMiniPlayer
             ? null
             : SafeArea(
                 top: false,
                 child: PlayerBar(
                   onQueue: () => showQueueSheet(context),
-                  onOpen: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const FullPlayerPage()),
-                  ),
+                  onOpen: () => _returnToPlayer(context),
                 ),
               ),
       ),
     ),
   );
+}
+
+void _returnToPlayer(BuildContext context) {
+  final nav = Navigator.of(context);
+  var reachedPlayer = false;
+  nav.popUntil((route) {
+    if (route.settings.name == fullPlayerRouteName) {
+      reachedPlayer = true;
+      return true;
+    }
+    return route.isFirst;
+  });
+  if (!reachedPlayer) {
+    showFullPlayerSheet(nav.context);
+  }
 }
 
 Future<void> perform(

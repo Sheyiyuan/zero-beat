@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_gui/shared/playback.dart';
+import 'package:zero_beat_gui/shared/player_bar.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
 import 'support/fake_core.dart';
@@ -49,10 +50,17 @@ void main() {
   });
 
   testWidgets(
-    'refreshing mine dismisses stale errors and keeps the player bar',
+    'refreshing mine dismisses core notices while playback notices stay on player bar',
     (tester) async {
       const stale = '播放失败：无法打开音频';
-      final api = FakeCoreApi();
+      final song = sampleSong();
+      final api = FakeCoreApi(
+        view: playerView(
+          current: song,
+          queue: [song],
+          durationMs: song.durationMs,
+        ),
+      );
       addTearDown(api.closeControllers);
       await pumpApp(
         tester,
@@ -63,11 +71,18 @@ void main() {
       await tester.pumpAndSettle();
 
       api.notify(stale);
-      api.emit(playerView(notice: stale));
+      api.emit(
+        playerView(
+          current: song,
+          queue: [song],
+          durationMs: song.durationMs,
+          notice: stale,
+        ),
+      );
       await tester.pumpAndSettle();
 
-      expect(_onMine(stale), findsWidgets);
-      expect(find.text(stale), findsWidgets);
+      expect(_onMine(stale), findsOneWidget);
+      expect(_onPlayerBar(stale), findsOneWidget);
 
       await tester.fling(
         find.descendant(
@@ -82,47 +97,86 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(_onMine(stale), findsNothing);
-      expect(find.text(stale), findsOneWidget);
+      expect(_onPlayerBar(stale), findsOneWidget);
 
       api.notify('同步已恢复');
-      api.emit(playerView(notice: '正在重试…'));
+      api.emit(
+        playerView(
+          current: song,
+          queue: [song],
+          durationMs: song.durationMs,
+          notice: '正在重试…',
+        ),
+      );
       await tester.pumpAndSettle();
 
       expect(_onMine('同步已恢复'), findsOneWidget);
-      expect(_onMine('正在重试…'), findsOneWidget);
+      expect(_onMine('正在重试…'), findsNothing);
+      expect(_onPlayerBar('正在重试…'), findsOneWidget);
     },
   );
 
-  testWidgets('transient buffering notice clears naturally when playback is ready', (
-    tester,
-  ) async {
-    const buffering = '正在缓冲，请稍候';
-    final api = FakeCoreApi();
-    addTearDown(api.closeControllers);
-    await pumpApp(
-      tester,
-      api: api,
-      size: const Size(800, 900),
-    );
-    await tester.tap(find.text('我的'));
-    await tester.pumpAndSettle();
+  testWidgets(
+    'transient buffering notice clears naturally when playback is ready',
+    (tester) async {
+      const buffering = '正在缓冲，请稍候';
+      final song = sampleSong();
+      final api = FakeCoreApi(
+        view: playerView(
+          current: song,
+          queue: [song],
+          durationMs: song.durationMs,
+        ),
+      );
+      addTearDown(api.closeControllers);
+      await pumpApp(
+        tester,
+        api: api,
+        size: const Size(800, 900),
+      );
+      await tester.tap(find.text('我的'));
+      await tester.pumpAndSettle();
 
-    api.notify(buffering);
-    api.emit(playerView(notice: buffering, noticeLevel: 'info'));
-    await tester.pumpAndSettle();
+      api.notify(buffering);
+      api.emit(
+        playerView(
+          current: song,
+          queue: [song],
+          durationMs: song.durationMs,
+          notice: buffering,
+          noticeLevel: 'info',
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    expect(_onMine(buffering), findsOneWidget);
-    expect(find.byKey(const Key('core-notice')), findsNothing);
+      expect(_onMine(buffering), findsOneWidget);
+      expect(find.byKey(const Key('core-notice')), findsOneWidget);
+      expect(_onPlayerBar(buffering), findsOneWidget);
 
-    api.emit(playerView(state: PlaybackStatus.valuePlaying, notice: ''));
-    await tester.pumpAndSettle();
+      api.emit(
+        playerView(
+          current: song,
+          queue: [song],
+          durationMs: song.durationMs,
+          state: PlaybackStatus.valuePlaying,
+          notice: '',
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    expect(_onMine(buffering), findsNothing);
-    expect(find.text(buffering), findsNothing);
-  });
+      expect(_onMine(buffering), findsNothing);
+      expect(find.byKey(const Key('core-notice')), findsNothing);
+      expect(find.text(buffering), findsNothing);
+    },
+  );
 }
 
 Finder _onMine(String text) => find.descendant(
   of: find.byKey(const Key('mine-refresh')),
+  matching: find.text(text),
+);
+
+Finder _onPlayerBar(String text) => find.descendant(
+  of: find.byType(PlayerBar),
   matching: find.text(text),
 );

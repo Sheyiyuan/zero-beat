@@ -211,6 +211,11 @@ class SongTile extends StatelessWidget {
       if (song.durationMs > 0) formatClock(song.durationMs),
     ];
     final label = parts.join('，');
+    final subtitleParts = <String>[
+      if (song.artist.trim().isNotEmpty) song.artist.trim(),
+      if (song.durationMs > 0) formatClock(song.durationMs),
+    ];
+    final subtitleText = subtitleParts.join(' · ');
     return Semantics(
       container: true,
       explicitChildNodes: true,
@@ -226,6 +231,7 @@ class SongTile extends StatelessWidget {
         child: InkWell(
           excludeFromSemantics: true,
           onTap: onTap,
+          onDoubleTap: doubleTapToPlay ? onPlay : null,
           onLongPress: onLongPress,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 64),
@@ -236,40 +242,38 @@ class SongTile extends StatelessWidget {
                   _SongCover(song: song, current: current),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: InkWell(
-                      excludeFromSemantics: true,
-                      onDoubleTap: doubleTapToPlay ? onPlay : null,
-                      child: ExcludeSemantics(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              song.title,
-                              key: ValueKey('title-${song.id}'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: current
-                                    ? context.zero.accent
-                                    : context.zero.text,
-                                fontSize: 15,
-                                fontWeight: current
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                              ),
+                    child: ExcludeSemantics(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            song.title,
+                            key: ValueKey('title-${song.id}'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: current
+                                  ? context.zero.accent
+                                  : context.zero.text,
+                              fontSize: 15,
+                              fontWeight: current
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
                             ),
-                            const SizedBox(height: 4),
-                            Row(
-                              children: [
-                                PlatformSourceIcon(
-                                  key: ValueKey('song-source-${song.id}'),
-                                  source: song.source,
-                                  size: 16,
-                                ),
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              PlatformSourceIcon(
+                                key: ValueKey('song-source-${song.id}'),
+                                source: song.source,
+                                size: 16,
+                              ),
+                              if (subtitleText.isNotEmpty) ...[
                                 const SizedBox(width: 6),
                                 Expanded(
                                   child: Text(
-                                    '${song.artist} · ${formatClock(song.durationMs)}',
+                                    subtitleText,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
@@ -279,9 +283,9 @@ class SongTile extends StatelessWidget {
                                   ),
                                 ),
                               ],
-                            ),
-                          ],
-                        ),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
                   ),

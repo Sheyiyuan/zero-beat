@@ -1,11 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import '../app/icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
+import '../app/icons.dart';
 import '../app/providers.dart';
 import '../app/theme.dart';
 import 'content_pages.dart';
@@ -25,6 +25,13 @@ class SongAction {
   final IconData icon;
 }
 
+class _SongActionGroup {
+  const _SongActionGroup({required this.title, required this.items});
+
+  final String title;
+  final List<SongAction> items;
+}
+
 List<SongAction> songActionsFor(Song song) => [
   const SongAction(id: 'play', label: '播放', icon: AppIcons.play),
   if (song.source.value != 'local')
@@ -39,6 +46,57 @@ List<SongAction> songActionsFor(Song song) => [
     const SongAction(id: 'authors', label: '作者／所属电台', icon: AppIcons.person),
   ],
 ];
+
+List<_SongActionGroup> _currentPlayingGroups(
+  Song song,
+  List<SongAction> extra,
+) {
+  final remote = song.source.value != 'local';
+  return [
+    _SongActionGroup(
+      title: '曲库',
+      items: [
+        const SongAction(
+          id: 'save',
+          label: '加入歌单',
+          icon: AppIcons.addToPlaylist,
+        ),
+        if (remote)
+          const SongAction(
+            id: 'download',
+            label: '下载',
+            icon: AppIcons.download,
+          ),
+      ],
+    ),
+    _SongActionGroup(
+      title: '播放工具',
+      items: [
+        const SongAction(id: 'clip', label: '片段编辑', icon: AppIcons.clip),
+        const SongAction(id: 'restart', label: '从头播放', icon: AppIcons.restart),
+        if (remote)
+          const SongAction(
+            id: 'content',
+            label: '查看评论与相关',
+            icon: AppIcons.comments,
+          ),
+        const SongAction(
+          id: 'lyric-source',
+          label: '更换歌词来源',
+          icon: AppIcons.lyrics,
+        ),
+      ],
+    ),
+    if (remote)
+      const _SongActionGroup(
+        title: '探索',
+        items: [
+          SongAction(id: 'authors', label: '作者／所属电台', icon: AppIcons.person),
+        ],
+      ),
+    if (extra.isNotEmpty) _SongActionGroup(title: '更多', items: extra),
+  ];
+}
 
 Future<void> runSongAction(
   BuildContext context,
@@ -56,10 +114,34 @@ Future<void> runSongAction(
       if (context.mounted) showBatchResult(context, result);
     case 'next':
       await api.insertNext(song);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(const SnackBar(content: Text('已设为下一首播放')));
+      }
     case 'enqueue':
       await api.enqueue(song);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(const SnackBar(content: Text('已加入播放队列')));
+      }
     case 'save':
       await addSongs(context, api, [song]);
+    case 'clip':
+      if (context.mounted) {
+        await showClipEditorSheet(context, song);
+      }
+    case 'restart':
+      ref.read(transportProvider).seek(0);
+    case 'content':
+      if (context.mounted) {
+        await showContentSheet(context, song: song, initialTab: 0);
+      }
+    case 'lyric-source':
+      if (context.mounted) {
+        await openFeature(context, '歌词来源', LyricBindingBody(song: song));
+      }
     case 'lyrics':
       if (context.mounted) {
         await openFeature(
@@ -70,19 +152,11 @@ Future<void> runSongAction(
       }
     case 'comments':
       if (context.mounted) {
-        await openFeature(
-          context,
-          '${song.title} · 评论',
-          ContentBody(song: song),
-        );
+        await showContentSheet(context, song: song, initialTab: 0);
       }
     case 'related':
       if (context.mounted) {
-        await openFeature(
-          context,
-          '${song.title} · 推荐',
-          ContentBody(song: song, related: true),
-        );
+        await showContentSheet(context, song: song, initialTab: 1);
       }
     case 'authors':
       if (context.mounted) {
@@ -104,8 +178,12 @@ Future<void> showSongMenu(
   Song song, {
   List<SongAction> extra = const <SongAction>[],
   FutureOr<void> Function(String action)? onExtra,
+  bool currentPlaying = false,
 }) async {
-  final actions = <SongAction>[...songActionsFor(song), ...extra];
+  final groups = currentPlaying ? _currentPlayingGroups(song, extra) : null;
+  final actions = currentPlaying
+      ? const <SongAction>[]
+      : <SongAction>[...songActionsFor(song), ...extra];
   final action = await showModalBottomSheet<String>(
     context: context,
     // Stay on the route's own navigator. Attaching the sheet to the root
@@ -128,24 +206,64 @@ Future<void> showSongMenu(
             child: Semantics(
               header: true,
               container: true,
-              child: Text(
-                song.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: context.zero.text,
-                  fontWeight: FontWeight.w700,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    song.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: context.zero.text,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (song.artist.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      song.artist,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: context.zero.muted,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
           ),
-          for (final item in actions)
-            ListTile(
-              key: ValueKey('song-menu-${item.id}'),
-              leading: Icon(item.icon),
-              title: Text(item.label),
-              onTap: () => Navigator.pop(sheetContext, item.id),
-            ),
+          if (groups != null)
+            for (var i = 0; i < groups.length; i++) ...[
+              if (i > 0) const Divider(indent: 20, endIndent: 20),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 2),
+                child: Text(
+                  groups[i].title,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: context.zero.muted,
+                  ),
+                ),
+              ),
+              for (final item in groups[i].items)
+                ListTile(
+                  key: ValueKey('song-menu-${item.id}'),
+                  leading: Icon(item.icon),
+                  title: Text(item.label),
+                  onTap: () => Navigator.pop(sheetContext, item.id),
+                ),
+            ]
+          else
+            for (final item in actions)
+              ListTile(
+                key: ValueKey('song-menu-${item.id}'),
+                leading: Icon(item.icon),
+                title: Text(item.label),
+                onTap: () => Navigator.pop(sheetContext, item.id),
+              ),
         ],
       ),
     ),
@@ -165,38 +283,26 @@ class SongActions extends ConsumerWidget {
     required this.song,
     this.extra = const <SongAction>[],
     this.onExtra,
+    this.currentPlaying = false,
     super.key,
   });
 
   final Song song;
   final List<SongAction> extra;
   final FutureOr<void> Function(String action)? onExtra;
+  final bool currentPlaying;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => PopupMenuButton<String>(
+  Widget build(BuildContext context, WidgetRef ref) => IconButton(
     tooltip: '歌曲操作',
     icon: const Icon(AppIcons.more),
-    onSelected: (action) async {
-      final handler = onExtra;
-      if (_extraId(extra, action) != null && handler != null) {
-        await handler(action);
-        return;
-      }
-      await perform(context, () => runSongAction(context, ref, song, action));
-    },
-    itemBuilder: (context) => [
-      for (final item in [...songActionsFor(song), ...extra])
-        PopupMenuItem(
-          key: ValueKey('song-menu-${item.id}'),
-          value: item.id,
-          child: Row(
-            children: [
-              Icon(item.icon, size: 18),
-              const SizedBox(width: 12),
-              Text(item.label),
-            ],
-          ),
-        ),
-    ],
+    onPressed: () => showSongMenu(
+      context,
+      ref,
+      song,
+      extra: extra,
+      onExtra: onExtra,
+      currentPlaying: currentPlaying,
+    ),
   );
 }

@@ -1,19 +1,74 @@
 import 'package:flutter/material.dart';
-import '../app/icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zero_beat_core/zero_beat_core.dart';
 
 import '../app/chrome.dart';
+import '../app/icons.dart';
 import '../app/semantics_ids.dart';
 import '../app/theme.dart';
 import '../features/library_actions.dart';
 import '../features/navigation.dart';
 import '../features/session.dart';
 import '../shared/library_pane.dart';
-import '../shared/song_tile.dart';
 
 /// A real nested route preserves the playlist list and its scroll offset.
 class MobileLibraryPage extends ConsumerWidget {
   const MobileLibraryPage({super.key});
+
+  void _openPlaylist(BuildContext context, WidgetRef ref, Playlist playlist) {
+    final library = ref.read(libraryProvider);
+    if (library.selectedPlaylistId != playlist.id || !library.loaded) {
+      ref.read(libraryProvider.notifier).selectPlaylist(playlist.id);
+    }
+    final selectionMode = ValueNotifier<bool>(false);
+    openFeature(
+      context,
+      playlist.title,
+      Column(
+        children: [
+          PlaylistDetailHeader(playlist: playlist, showTitle: false),
+          Expanded(
+            child: LibraryPane(
+              tapToPlay: true,
+              showPlaylistHeader: false,
+              selectionMode: selectionMode,
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        IconButton(
+          tooltip: '搜本歌单',
+          icon: const Icon(AppIcons.search),
+          onPressed: () => openFeature(
+            context,
+            '搜索「${playlist.title}」',
+            LocalSearchBody(playlistId: playlist.id),
+          ),
+        ),
+        ValueListenableBuilder<bool>(
+          valueListenable: selectionMode,
+          builder: (context, selecting, _) => MergeSemantics(
+            child: Semantics(
+              identifier: SemanticsIds.librarySelectMode,
+              child: selecting
+                  ? TextButton(
+                      onPressed: () => selectionMode.value = false,
+                      child: const Text('完成'),
+                    )
+                  : IconButton(
+                      tooltip: '多选',
+                      icon: const Icon(AppIcons.select),
+                      onPressed: () => selectionMode.value = true,
+                    ),
+            ),
+          ),
+        ),
+        _PlaylistOverflowAction(playlist: playlist),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final library = ref.watch(libraryProvider);
@@ -29,14 +84,81 @@ class MobileLibraryPage extends ConsumerWidget {
       }
       return Column(
         children: [
-          const Align(alignment: Alignment.centerRight, child: LibraryTools()),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 12, 8, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: PageHeader(title: '曲库', subtitle: '本地音乐与导入的平台歌单。'),
+                ),
+                LibraryTools(),
+              ],
+            ),
+          ),
           Expanded(
             child: RefreshIndicator(
               key: const Key('mobile-library-refresh-empty'),
-              onRefresh: () => refreshPlaylistNow(context, ref),
+              onRefresh: () => refreshLibraryNow(context, ref),
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                children: const [SizedBox(height: 360, child: EmptyLibrary())],
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 28,
+                  vertical: 40,
+                ),
+                children: [
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        AppIcons.library,
+                        size: 48,
+                        color: context.zero.muted.withValues(alpha: 0.55),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        '这里还没有歌单',
+                        key: const Key('empty-library'),
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                          color: context.zero.text,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '导入网易云或哔哩哔哩歌单，或扫描本机音频文件夹，马上开始听歌。',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: context.zero.muted,
+                          height: 1.45,
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: () => openImportPlaylists(context, ref),
+                          icon: const Icon(AppIcons.download, size: 18),
+                          label: const Text('导入平台歌单'),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.tonalIcon(
+                          onPressed: () => addLocalFolderAction(context, ref),
+                          icon: const Icon(AppIcons.folderOpen, size: 18),
+                          label: const Text('添加本地文件夹'),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextButton(
+                        onPressed: () => showCreatePlaylistDialog(context, ref),
+                        child: const Text('新建歌单'),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
           ),
@@ -88,7 +210,7 @@ class MobileLibraryPage extends ConsumerWidget {
         Expanded(
           child: RefreshIndicator(
             key: const Key('mobile-library-refresh'),
-            onRefresh: () => refreshPlaylistNow(context, ref),
+            onRefresh: () => refreshLibraryNow(context, ref),
             child: ListView.builder(
               key: const PageStorageKey('mobile-playlists'),
               physics: const AlwaysScrollableScrollPhysics(),
@@ -105,45 +227,23 @@ class MobileLibraryPage extends ConsumerWidget {
                       key: ValueKey('playlist-item-${playlist.id}'),
                       playlist: playlist,
                       iconSize: 44,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                      ),
+                      contentPadding: const EdgeInsets.fromLTRB(20, 0, 8, 0),
                       subtitle: Text(
                         playlistMeta(playlist),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      trailing: Icon(
-                        AppIcons.chevronRight,
-                        size: 18,
-                        color: context.zero.muted.withValues(alpha: 0.6),
+                      trailing: IconButton(
+                        tooltip: '更多操作',
+                        icon: Icon(
+                          AppIcons.more,
+                          size: 20,
+                          color: context.zero.muted,
+                        ),
+                        onPressed: () =>
+                            showPlaylistMenu(context, ref, playlist),
                       ),
-                      onTap: () {
-                        if (library.selectedPlaylistId != playlist.id ||
-                            !library.loaded) {
-                          ref
-                              .read(libraryProvider.notifier)
-                              .selectPlaylist(playlist.id);
-                        }
-                        openFeature(
-                          context,
-                          playlist.title,
-                          Column(
-                            children: [
-                              PlaylistDetailHeader(
-                                playlist: playlist,
-                                showTitle: false,
-                              ),
-                              const Expanded(
-                                child: LibraryPane(
-                                  tapToPlay: true,
-                                  showPlaylistHeader: false,
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
+                      onTap: () => _openPlaylist(context, ref, playlist),
                     ),
                     if (last) const SizedBox(height: 8),
                   ],
@@ -153,6 +253,28 @@ class MobileLibraryPage extends ConsumerWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _PlaylistOverflowAction extends ConsumerWidget {
+  const _PlaylistOverflowAction({required this.playlist});
+
+  final Playlist playlist;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final latest =
+        ref
+            .watch(libraryProvider)
+            .playlists
+            .where((item) => item.id == playlist.id)
+            .firstOrNull ??
+        playlist;
+    return IconButton(
+      tooltip: '更多歌单操作',
+      icon: const Icon(AppIcons.more),
+      onPressed: () => showPlaylistMenu(context, ref, latest),
     );
   }
 }

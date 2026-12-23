@@ -12,6 +12,7 @@ import '../app/providers.dart';
 import '../app/theme.dart';
 import '../platform/storage.dart';
 import '../shared/song_tile.dart';
+import 'accounts_page.dart';
 import 'content_pages.dart';
 import 'folder_scan.dart';
 import 'navigation.dart';
@@ -191,6 +192,57 @@ Future<void> playPlaylist(
   );
 }
 
+/// Refreshes the full library home view: reloads the playlist list, syncs every
+/// non-frozen cloud and mixin playlist from its remote source so unloaded or
+/// updated cloud playlists appear without opening each one, then reloads counts.
+Future<void> refreshLibraryNow(BuildContext context, WidgetRef ref) {
+  return perform(context, () async {
+    final notifier = ref.read(libraryProvider.notifier);
+    await notifier.refresh();
+    final api = ref.read(coreApiProvider);
+    if (api is! CoreFeatureTransport) return;
+
+    final playlists = ref.read(libraryProvider).playlists;
+    final remotes = [
+      for (final p in playlists)
+        if (p.kind.value == 'remote' && !p.frozen) p,
+    ];
+    final mixins = [
+      for (final p in playlists)
+        if (p.kind.value == 'mixin') p,
+    ];
+    if (remotes.isEmpty && mixins.isEmpty) return;
+
+    final failed = <String>[];
+    if (remotes.isNotEmpty) {
+      await Future.wait([
+        for (final p in remotes)
+          api.editPlaylist('refresh', p.id).catchError((Object _) {
+            failed.add(p.title);
+          }),
+      ]);
+    }
+    if (mixins.isNotEmpty) {
+      await Future.wait([
+        for (final p in mixins)
+          api.editPlaylist('refresh', p.id).catchError((Object _) {
+            failed.add(p.title);
+          }),
+      ]);
+    }
+    await notifier.refresh();
+    if (failed.isNotEmpty && context.mounted) {
+      final preview = failed.take(2).join('、');
+      final suffix = failed.length > 2 ? ' 等 ${failed.length} 个歌单' : '';
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('部分云端歌单刷新失败：$preview$suffix')),
+        );
+    }
+  }, source: '刷新曲库');
+}
+
 /// Reloads the open playlist from its source. A plain library reload only
 /// rereads the local mirror, so a song just added to a cloud or folder
 /// playlist stays invisible until that mirror is considered stale.
@@ -202,10 +254,11 @@ Future<void> refreshPlaylistNow(BuildContext context, WidgetRef ref) {
         .where((item) => item.id == id)
         .firstOrNull;
     final kind = playlist?.kind.value;
+    final api = ref.read(coreApiProvider);
     if (id != null &&
+        api is CoreFeatureTransport &&
         (kind == 'remote' || kind == 'mixin' || kind == 'folder')) {
-      await ref.read(coreApiProvider).editPlaylist('refresh', id);
-      return;
+      await api.editPlaylist('refresh', id);
     }
     await ref.read(libraryProvider.notifier).refresh();
   }, source: '刷新歌单');
@@ -321,8 +374,8 @@ Future<void> showPlaylistMenu(
   );
 }
 
-/// Header for the selected playlist inside the detail route, keeping the
-/// source icon, play button, and overflow menu together.
+/// Header for the selected playlist inside the detail route: compact metadata
+/// row paired with Play All and Shuffle Play actions.
 class PlaylistDetailHeader extends ConsumerWidget {
   const PlaylistDetailHeader({
     required this.playlist,
@@ -336,85 +389,106 @@ class PlaylistDetailHeader extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final library = ref.watch(libraryProvider);
+    final current =
+        library.playlists.where((item) => item.id == playlist.id).firstOrNull ??
+        playlist;
     final canPlay = library.songs.isNotEmpty;
-    final compact = MediaQuery.sizeOf(context).width < 560;
-    void play() => playPlaylist(context, ref, playlist, songs: library.songs);
-    final playButton = compact
-        ? FilledButton.tonalIcon(
-            key: const Key('play-playlist'),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size(0, 40),
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              visualDensity: VisualDensity.compact,
-            ),
-            onPressed: canPlay ? play : null,
-            icon: const Icon(AppIcons.play, size: 16),
-            label: const Text('播放全部'),
-          )
-        : FilledButton.tonalIcon(
-            key: const Key('play-playlist'),
-            onPressed: canPlay ? play : null,
-            icon: const Icon(AppIcons.play),
-            label: const Text('播放歌单'),
-          );
+    Future<void> playAll() =>
+        playPlaylist(context, ref, current, songs: library.songs);
+    Future<void> playShuffled() async {
+      await perform(context, () async {
+        await ref
+            .read(transportProvider)
+            .setPlaybackMode(PlaybackMode.valueShuffle.value);
+      });
+      if (!context.mounted) return;
+      await playPlaylist(context, ref, current, songs: library.songs);
+    }
+
+    final windowNote = (library.hasEarlier || library.hasMore)
+        ? ' · ${libraryWindowLabel(library)}'
+        : '';
+
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 4, 8, 4),
-      child: Row(
+      padding: const EdgeInsets.fromLTRB(20, 6, 20, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: GestureDetector(
-              key: ValueKey('playlist-header-${playlist.id}'),
-              behavior: HitTestBehavior.opaque,
-              onLongPress: () => showPlaylistMenu(context, ref, playlist),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (showTitle) ...[
-                    Text(
-                      playlist.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: context.zero.text,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                      ),
+          GestureDetector(
+            key: ValueKey('playlist-header-${current.id}'),
+            behavior: HitTestBehavior.opaque,
+            onLongPress: () => showPlaylistMenu(context, ref, current),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (showTitle) ...[
+                  Text(
+                    current.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: context.zero.text,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
                     ),
-                    const SizedBox(height: 2),
-                  ],
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          playlistMeta(playlist),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: context.zero.muted,
-                            fontSize: 13,
-                          ),
+                  ),
+                  const SizedBox(height: 4),
+                ],
+                Row(
+                  children: [
+                    PlaylistSourceIcon(
+                      key: ValueKey('playlist-header-source-${current.id}'),
+                      playlist: current,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '${playlistMeta(current)}$windowNote',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: context.zero.muted,
+                          fontSize: 13,
                         ),
                       ),
-                      const SizedBox(width: 6),
-                      PlaylistSourceIcon(
-                        key: ValueKey('playlist-header-source-${playlist.id}'),
-                        playlist: playlist,
-                        size: 16,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: MergeSemantics(
+                  child: Semantics(
+                    identifier: SemanticsIds.libraryPlayAll,
+                    child: FilledButton.icon(
+                      key: const Key('play-playlist'),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 44),
                       ),
-                    ],
+                      onPressed: canPlay ? playAll : null,
+                      icon: const Icon(AppIcons.play, size: 17),
+                      label: const Text('播放全部'),
+                    ),
                   ),
-                ],
+                ),
               ),
-            ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  key: const Key('shuffle-playlist'),
+                  style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
+                  onPressed: canPlay ? playShuffled : null,
+                  icon: const Icon(AppIcons.shuffle, size: 17),
+                  label: const Text('随机播放'),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 4),
-          MergeSemantics(
-            child: Semantics(
-              identifier: SemanticsIds.libraryPlayAll,
-              child: playButton,
-            ),
-          ),
-          LibraryTools(playlist: playlist),
         ],
       ),
     );
@@ -525,6 +599,147 @@ class _PlaylistRowState extends ConsumerState<PlaylistRow> {
   }
 }
 
+Future<void> showCreatePlaylistDialog(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final controller = TextEditingController();
+  var localOnly = false;
+  final result = await showDialog<({String title, bool localOnly})>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (dialogContext, setDialogState) => AlertDialog(
+        title: const Text('新建歌单'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: controller,
+              autofocus: true,
+              decoration: const InputDecoration(hintText: '输入歌单名称'),
+              onSubmitted: (v) => Navigator.pop(
+                dialogContext,
+                (title: v.trim(), localOnly: localOnly),
+              ),
+            ),
+            const SizedBox(height: 8),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: localOnly,
+              onChanged: (v) => setDialogState(() => localOnly = v ?? false),
+              title: const Text('仅保存在本机'),
+              subtitle: const Text('不参与曲库同步，仅当前设备可见'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(
+              dialogContext,
+              (title: controller.text.trim(), localOnly: localOnly),
+            ),
+            child: const Text('创建'),
+          ),
+        ],
+      ),
+    ),
+  );
+  await Future<void>.delayed(const Duration(milliseconds: 250));
+  controller.dispose();
+  if (result == null || result.title.isEmpty || !context.mounted) return;
+  await perform(context, () async {
+    await ref
+        .read(coreApiProvider)
+        .createPlaylist(result.title, localOnly: result.localOnly);
+  });
+  if (context.mounted) ref.read(libraryProvider.notifier).reload();
+}
+
+Future<void> addLocalFolderAction(BuildContext context, WidgetRef ref) async {
+  await perform(context, () async {
+    if (!Platform.isAndroid) {
+      throw const FormatException('当前平台暂不支持添加本地文件夹');
+    }
+    await scanAndroidFolder(context, ref.read(coreApiProvider));
+  });
+  if (context.mounted) ref.read(libraryProvider.notifier).reload();
+}
+
+Future<void> openImportPlaylists(BuildContext context, WidgetRef ref) async {
+  await openFeature(context, '导入平台歌单', const ImportBody());
+  if (context.mounted) ref.read(libraryProvider.notifier).reload();
+}
+
+Future<void> showLibraryCreateSheet(BuildContext context, WidgetRef ref) async {
+  final action = await showModalBottomSheet<String>(
+    context: context,
+    useRootNavigator: false,
+    showDragHandle: true,
+    backgroundColor: context.zero.surface,
+    builder: (sheetContext) => SafeArea(
+      top: false,
+      child: ListView(
+        shrinkWrap: true,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: Text(
+              '添加到曲库',
+              style: Theme.of(sheetContext).textTheme.titleMedium,
+            ),
+          ),
+          ListTile(
+            key: const ValueKey('library-add-create'),
+            leading: const Icon(AppIcons.addToPlaylist),
+            title: const Text('新建歌单'),
+            subtitle: const Text('创建本地歌单，可选仅保存在本机'),
+            onTap: () => Navigator.pop(sheetContext, 'create'),
+          ),
+          ListTile(
+            key: const ValueKey('library-add-import'),
+            leading: const Icon(AppIcons.download),
+            title: const Text('导入平台歌单'),
+            subtitle: const Text('从已登录的网易云或哔哩哔哩导入歌单'),
+            onTap: () => Navigator.pop(sheetContext, 'import'),
+          ),
+          ListTile(
+            key: const ValueKey('library-add-folder'),
+            leading: const Icon(AppIcons.folderOpen),
+            title: const Text('添加本地文件夹'),
+            subtitle: const Text('扫描设备上的音频文件夹生成歌单'),
+            onTap: () => Navigator.pop(sheetContext, 'folder'),
+          ),
+          ListTile(
+            key: const ValueKey('library-add-mixin'),
+            leading: const Icon(AppIcons.mixed),
+            title: const Text('新建混合歌单'),
+            subtitle: const Text('合并多个歌单的曲目并随源歌单更新'),
+            onTap: () => Navigator.pop(sheetContext, 'mixin'),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (action == null || !context.mounted) return;
+  switch (action) {
+    case 'create':
+      await showCreatePlaylistDialog(context, ref);
+    case 'import':
+      await openImportPlaylists(context, ref);
+    case 'folder':
+      await addLocalFolderAction(context, ref);
+    case 'mixin':
+      await openFeature(context, '新建混合歌单', const MixinEditor());
+      if (context.mounted) ref.read(libraryProvider.notifier).reload();
+  }
+}
+
 class LibraryTools extends ConsumerWidget {
   const LibraryTools({this.playlist, super.key});
   final Playlist? playlist;
@@ -533,64 +748,17 @@ class LibraryTools extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) => MergeSemantics(
     child: Semantics(
       identifier: SemanticsIds.libraryTools,
-      child: PopupMenuButton<String>(
-        tooltip: '管理曲库',
-        icon: const Icon(AppIcons.add),
-        onSelected: (action) async {
+      child: IconButton(
+        tooltip: playlist == null ? '添加或导入歌单' : '更多歌单操作',
+        icon: Icon(playlist == null ? AppIcons.add : AppIcons.more),
+        onPressed: () {
           final p = playlist;
-          if (p != null &&
-              playlistActionsFor(p).any((item) => item.id == action)) {
-            await perform(
-              context,
-              () => runPlaylistAction(context, ref, p, action),
-            );
-            return;
+          if (p != null) {
+            showPlaylistMenu(context, ref, p);
+          } else {
+            showLibraryCreateSheet(context, ref);
           }
-          await perform(context, () async {
-            final api = ref.read(coreApiProvider);
-            switch (action) {
-              case 'create':
-              case 'local':
-                final title = await askText(
-                  context,
-                  '新建${action == 'local' ? '仅本机' : ''}歌单',
-                );
-                if (title == null || title.isEmpty) return;
-                await api.createPlaylist(title, localOnly: action == 'local');
-              case 'mixin':
-                await openFeature(context, '新建混合歌单', MixinEditor());
-              case 'folder':
-                if (!Platform.isAndroid) {
-                  throw const FormatException('当前平台暂不支持添加本地文件夹');
-                }
-                await scanAndroidFolder(context, api);
-              case 'import':
-                await openFeature(context, '导入平台歌单', const ImportBody());
-            }
-          });
-          if (context.mounted) ref.read(libraryProvider.notifier).reload();
         },
-        itemBuilder: (context) => [
-          const PopupMenuItem(value: 'create', child: Text('新建歌单')),
-          const PopupMenuItem(value: 'local', child: Text('新建仅本机歌单')),
-          const PopupMenuItem(value: 'mixin', child: Text('新建混合歌单')),
-          const PopupMenuItem(value: 'folder', child: Text('添加本地文件夹')),
-          const PopupMenuItem(value: 'import', child: Text('导入平台歌单')),
-          if (playlist != null) ...[
-            const PopupMenuDivider(),
-            for (final item in playlistActionsFor(playlist!))
-              PopupMenuItem(
-                value: item.id,
-                child: Row(
-                  children: [
-                    Icon(item.icon, size: 18),
-                    const SizedBox(width: 12),
-                    Text(item.label),
-                  ],
-                ),
-              ),
-          ],
-        ],
       ),
     ),
   );
@@ -696,20 +864,55 @@ class _ImportBodyState extends ConsumerState<ImportBody> {
   @override
   Widget build(BuildContext context) => Column(
     children: [
-      DropdownButton<String>(
-        value: source,
-        items: const [
-          DropdownMenuItem(value: 'netease', child: Text('网易云')),
-          DropdownMenuItem(value: 'bilibili', child: Text('哔哩哔哩')),
-        ],
-        onChanged: (v) => setState(() => source = v!),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+        child: SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<String>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment<String>(value: 'netease', label: Text('网易云')),
+              ButtonSegment<String>(value: 'bilibili', label: Text('哔哩哔哩')),
+            ],
+            selected: {source},
+            onSelectionChanged: (v) {
+              if (v.isNotEmpty) setState(() => source = v.first);
+            },
+          ),
+        ),
       ),
       Expanded(
         child: AsyncFeature<List<RemotePlaylist>>(
           target: source,
           load: () => ref.read(coreApiProvider).remotePlaylists(source),
           builder: (context, data, reload) => data.isEmpty
-              ? const Center(child: Text('暂无可导入的歌单。请确认已登录该平台，且账号中有歌单或收藏夹。'))
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '暂无可导入的歌单。请确认已登录该平台，且账号中有歌单或收藏夹。',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: context.zero.muted),
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.tonal(
+                          onPressed: () async {
+                            await openFeature(
+                              context,
+                              '账号',
+                              const AccountsBody(),
+                            );
+                            if (mounted) reload();
+                          },
+                          child: const Text('前往登录'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
               : ListView(
                   children: [
                     for (final p in data)
@@ -751,22 +954,43 @@ class LocalSearchBody extends ConsumerStatefulWidget {
 }
 
 class _LocalSearchBodyState extends ConsumerState<LocalSearchBody> {
+  final TextEditingController _controller = TextEditingController();
   String query = '';
   bool all = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => Column(
     children: [
       Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
         child: Semantics(
           identifier: SemanticsIds.librarySearch,
           container: true,
           child: TextField(
-            decoration: const InputDecoration(
-              labelText: '搜索本地曲库',
-              prefixIcon: Icon(AppIcons.search),
+            controller: _controller,
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              hintText: widget.playlistId.isEmpty ? '搜索本地曲库' : '搜索本歌单曲目',
+              prefixIcon: const Icon(AppIcons.search, size: 20),
+              suffixIcon: _controller.text.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: '清空',
+                      onPressed: () {
+                        _controller.clear();
+                        setState(() => query = '');
+                      },
+                      icon: const Icon(AppIcons.close, size: 18),
+                    ),
             ),
-            onSubmitted: (v) => setState(() => query = v),
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (v) => setState(() => query = v.trim()),
           ),
         ),
       ),
@@ -784,12 +1008,22 @@ class _LocalSearchBodyState extends ConsumerState<LocalSearchBody> {
             load: () => ref
                 .read(coreApiProvider)
                 .localSearch(query, playlistId: all ? '' : widget.playlistId),
-            builder: (context, data, reload) => ListView(
-              children: [
-                const SongSelectionBar(),
-                for (final song in data) FeatureSong(song: song),
-              ],
-            ),
+            builder: (context, data, reload) => data.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        query.isEmpty ? '暂无歌曲' : '未找到匹配歌曲',
+                        style: TextStyle(color: context.zero.muted),
+                      ),
+                    ),
+                  )
+                : ListView(
+                    children: [
+                      const SongSelectionBar(),
+                      for (final song in data) FeatureSong(song: song),
+                    ],
+                  ),
           ),
         ),
       ),

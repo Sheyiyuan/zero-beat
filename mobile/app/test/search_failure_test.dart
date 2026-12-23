@@ -19,8 +19,7 @@ void main() {
     await tester.tap(find.text('发现'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('search-field')), '夜航');
-    await tester.pump();
-    await tester.tap(find.text('搜索'));
+    await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('search-error')), findsOneWidget);

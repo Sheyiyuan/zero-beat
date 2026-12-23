@@ -161,11 +161,19 @@ class _WebLoginPageState extends ConsumerState<WebLoginPage> {
           .read(coreApiProvider)
           .commitWebLogin(widget.source, cookies);
       cookies.clear();
-      await _clear();
       if (!mounted) return;
-      _done = true;
-      _timer?.cancel();
-      Navigator.pop(context, result.loggedIn);
+      if (result.loggedIn) {
+        await _clear();
+        if (!mounted) return;
+        _done = true;
+        _timer?.cancel();
+        Navigator.pop(context, true);
+      } else {
+        setState(() {
+          _busy = false;
+          _hint = '尚未确认登录状态，请在官方页面完成登录后再试。';
+        });
+      }
     } catch (error) {
       cookies.clear();
       DeveloperLog.instance.error('登录', '网页登录失败：${errorText(error)}');

@@ -1,18 +1,31 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
-import '../app/icons.dart';
-import '../app/semantics_ids.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zero_beat_core/zero_beat_core.dart';
+import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
+import '../app/icons.dart';
 import '../app/providers.dart';
+import '../app/semantics_ids.dart';
 import '../app/theme.dart';
 import '../features/navigation.dart';
 import '../features/session.dart';
 import '../features/song_actions.dart';
+import 'playback.dart';
+import 'player_bar.dart';
 import 'song_tile.dart';
 
 class QueuePanel extends ConsumerStatefulWidget {
-  const QueuePanel({super.key});
+  const QueuePanel({
+    this.embedded = false,
+    this.scrollController,
+    super.key,
+  });
+
+  final bool embedded;
+  final ScrollController? scrollController;
 
   @override
   ConsumerState<QueuePanel> createState() => _QueuePanelState();
@@ -23,22 +36,41 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
   /// pass then snaps the exact current row into view.
   static const double _estimatedItemExtent = 68;
 
-  late final ScrollController _scroll;
+  ScrollController? _ownedScroll;
   final GlobalKey _currentTileKey = GlobalKey();
   bool _scheduledReveal = false;
+
+  ScrollController get _scroll => widget.scrollController ?? _ownedScroll!;
 
   @override
   void initState() {
     super.initState();
-    final snapshot = ref.read(playerProvider).snapshot;
-    _scroll = ScrollController(
-      initialScrollOffset: _offsetFor(snapshot.index, snapshot.queue.length),
-    );
+    if (widget.scrollController == null) {
+      final snapshot = ref.read(playerProvider).snapshot;
+      _ownedScroll = ScrollController(
+        initialScrollOffset: _offsetFor(snapshot.index, snapshot.queue.length),
+      );
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant QueuePanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scrollController == null && widget.scrollController != null) {
+      _ownedScroll?.dispose();
+      _ownedScroll = null;
+    } else if (oldWidget.scrollController != null &&
+        widget.scrollController == null) {
+      final snapshot = ref.read(playerProvider).snapshot;
+      _ownedScroll = ScrollController(
+        initialScrollOffset: _offsetFor(snapshot.index, snapshot.queue.length),
+      );
+    }
   }
 
   @override
   void dispose() {
-    _scroll.dispose();
+    _ownedScroll?.dispose();
     super.dispose();
   }
 
@@ -71,6 +103,79 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
     });
   }
 
+  Future<void> _clearQueue(int count) async {
+    if (count > 1) {
+      final confirmed = await confirmAction(
+        context,
+        '清空待播队列',
+        '确定清空当前队列中的 $count 首歌曲吗？',
+      );
+      if (!confirmed || !mounted) return;
+    }
+    if (!mounted) return;
+    await perform(context, () => ref.read(coreApiProvider).clearQueue());
+  }
+
+  Future<bool> _removeItem(int itemIndex, Song song) async {
+    final api = ref.read(coreApiProvider);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      await api.removeQueueAt(itemIndex);
+    } catch (error) {
+      if (mounted) {
+        final message = error is FormatException
+            ? error.message
+            : errorText(error);
+        messenger
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(message)));
+      }
+      return false;
+    }
+    messenger
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('已从队列移除'),
+          action: SnackBarAction(
+            label: '撤销',
+            onPressed: () {
+              unawaited(_undoRemove(api, song, itemIndex, messenger));
+            },
+          ),
+        ),
+      );
+    return true;
+  }
+
+  Future<void> _undoRemove(
+    CoreApi api,
+    Song song,
+    int removedIndex,
+    ScaffoldMessengerState messenger,
+  ) async {
+    try {
+      final inserted = await api.insertNext(song);
+      final target = mounted
+          ? removedIndex.clamp(
+              0,
+              ref.read(playerProvider).snapshot.queue.length,
+            )
+          : (removedIndex < 0 ? 0 : removedIndex);
+      final delta = target - inserted;
+      if (delta != 0) {
+        await api.moveQueue(inserted, delta);
+      }
+    } catch (error) {
+      final message = error is FormatException
+          ? error.message
+          : errorText(error);
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final view = ref.watch(playerProvider);
@@ -84,27 +189,43 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: Semantics(
-              header: true,
-              child: Text(
-                '播放队列',
-                style: TextStyle(fontSize: 18, color: context.zero.text),
-              ),
-            ),
-          ),
-          MergeSemantics(
-            child: Semantics(
-              identifier: SemanticsIds.queueClear,
-              child: TextButton(
-                onPressed: queue.isEmpty
-                    ? null
-                    : () => perform(
-                        context,
-                        () => ref.read(coreApiProvider).clearQueue(),
+          SizedBox(
+            height: 48,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(widget.embedded ? 20 : 16, 0, 8, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        '待播队列 (${queue.length})',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: context.zero.text,
+                        ),
                       ),
-                child: const Text('清空队列'),
+                    ),
+                  ),
+                  PlaybackModeButton(
+                    mode: view.snapshot.mode.value,
+                    compact: true,
+                  ),
+                  MergeSemantics(
+                    child: Semantics(
+                      identifier: SemanticsIds.queueClear,
+                      child: TextButton(
+                        onPressed: queue.isEmpty
+                            ? null
+                            : () => _clearQueue(queue.length),
+                        child: const Text('清空'),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -135,17 +256,11 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                       final isCurrent = itemIndex == index;
                       void play() =>
                           ref.read(transportProvider).playIndex(itemIndex);
-                      Future<void> remove() => perform(
-                        context,
-                        () =>
-                            ref.read(coreApiProvider).removeQueueAt(itemIndex),
-                      );
                       final tile = SongTile(
-                        key: ValueKey('$itemIndex:${song.id}'),
                         semanticIdentifier: SemanticsIds.queueItem(song.id),
                         customSemanticsActions: {
                           const CustomSemanticsAction(label: '从队列移除'): () {
-                            remove();
+                            unawaited(_removeItem(itemIndex, song));
                           },
                         },
                         trailing: Row(
@@ -157,7 +272,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                               child: Semantics(
                                 label: '拖动排序',
                                 child: SizedBox(
-                                  width: 40,
+                                  width: 44,
                                   height: 48,
                                   child: Icon(
                                     AppIcons.drag,
@@ -166,11 +281,6 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                                   ),
                                 ),
                               ),
-                            ),
-                            IconButton(
-                              tooltip: '从队列移除',
-                              onPressed: remove,
-                              icon: const Icon(AppIcons.close),
                             ),
                             SongActions(
                               song: song,
@@ -181,7 +291,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                                   icon: AppIcons.removeFromList,
                                 ),
                               ],
-                              onExtra: (_) => remove(),
+                              onExtra: (_) => _removeItem(itemIndex, song),
                             ),
                           ],
                         ),
@@ -189,8 +299,37 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                         current: isCurrent,
                         onTap: play,
                       );
-                      if (!isCurrent) return tile;
-                      return KeyedSubtree(key: _currentTileKey, child: tile);
+                      return Dismissible(
+                        key: ValueKey('$itemIndex:${song.id}'),
+                        direction: DismissDirection.endToStart,
+                        confirmDismiss: (_) => _removeItem(itemIndex, song),
+                        background: Container(
+                          alignment: Alignment.centerRight,
+                          padding: const EdgeInsets.only(right: 20),
+                          color: context.zero.danger.withValues(alpha: 0.14),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                AppIcons.delete,
+                                size: 20,
+                                color: context.zero.danger,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                '移除',
+                                style: TextStyle(
+                                  color: context.zero.danger,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        child: isCurrent
+                            ? KeyedSubtree(key: _currentTileKey, child: tile)
+                            : tile,
+                      );
                     },
                   ),
           ),
@@ -232,10 +371,20 @@ Future<void> showQueueSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
     useRootNavigator: true,
+    isScrollControlled: true,
     showDragHandle: true,
     backgroundColor: context.zero.surface,
     builder: (context) {
-      return SizedBox(height: 420, child: QueuePanel());
+      return DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.62,
+        minChildSize: 0.45,
+        maxChildSize: 0.92,
+        builder: (context, scrollController) => SafeArea(
+          top: false,
+          child: QueuePanel(scrollController: scrollController),
+        ),
+      );
     },
   );
 }

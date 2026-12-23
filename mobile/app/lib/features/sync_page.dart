@@ -50,12 +50,22 @@ class _SyncBodyState extends ConsumerState<SyncBody> {
     String action, {
     bool auto = false,
     String token = '',
+    String? success,
   }) async {
+    final feedback =
+        success ??
+        switch (action) {
+          'auto' => auto ? '已开启自动同步' : '已关闭自动同步',
+          'token' => token.isEmpty ? '已清除访问令牌' : '已保存访问令牌',
+          'now' => '已开始同步',
+          'probe' => '正在测试连接',
+          _ => '已开始，请在操作记录中查看结果',
+        };
     await _syncPerform(context, () async {
       await ref
           .read(coreApiProvider)
           .syncAction(action, auto: auto, token: token);
-    }, success: '已开始，请在操作记录中查看结果');
+    }, success: feedback);
     if (mounted) setState(() => version++);
   }
 
@@ -275,25 +285,41 @@ class _SyncLocationCard extends StatelessWidget {
             Wrap(
               spacing: 8,
               runSpacing: 8,
-              children: [
-                MergeSemantics(
-                  child: Semantics(
-                    identifier: SemanticsIds.syncNow,
-                    child: FilledButton(
-                      onPressed: busy ? null : onSync,
-                      child: const Text('立即同步'),
-                    ),
-                  ),
-                ),
-                OutlinedButton(
-                  onPressed: busy ? null : onProbe,
-                  child: const Text('测试连接'),
-                ),
-                TextButton(
-                  onPressed: busy ? null : onConfigure,
-                  child: Text(status.configured ? '更换同步位置' : '设置同步'),
-                ),
-              ],
+              children: status.configured
+                  ? [
+                      MergeSemantics(
+                        child: Semantics(
+                          identifier: SemanticsIds.syncNow,
+                          child: FilledButton(
+                            onPressed: busy ? null : onSync,
+                            child: const Text('立即同步'),
+                          ),
+                        ),
+                      ),
+                      OutlinedButton(
+                        onPressed: busy ? null : onProbe,
+                        child: const Text('测试连接'),
+                      ),
+                      TextButton(
+                        onPressed: busy ? null : onConfigure,
+                        child: const Text('更换同步位置'),
+                      ),
+                    ]
+                  : [
+                      FilledButton(
+                        onPressed: busy ? null : onConfigure,
+                        child: const Text('设置同步'),
+                      ),
+                      MergeSemantics(
+                        child: Semantics(
+                          identifier: SemanticsIds.syncNow,
+                          child: OutlinedButton(
+                            onPressed: null,
+                            child: const Text('立即同步'),
+                          ),
+                        ),
+                      ),
+                    ],
             ),
           ],
         ),
@@ -336,6 +362,7 @@ class _SyncConfigureState extends ConsumerState<SyncConfigure> {
       const SizedBox(height: 16),
       TextField(
         controller: remote,
+        onChanged: (_) => setState(() {}),
         decoration: const InputDecoration(
           labelText: '同步仓库地址',
           hintText: 'SSH 或 HTTPS Git 地址',
@@ -354,7 +381,7 @@ class _SyncConfigureState extends ConsumerState<SyncConfigure> {
       ),
       const SizedBox(height: 24),
       FilledButton(
-        onPressed: busy
+        onPressed: busy || remote.text.trim().isEmpty
             ? null
             : () => _syncPerform(context, () async {
                 setState(() => busy = true);

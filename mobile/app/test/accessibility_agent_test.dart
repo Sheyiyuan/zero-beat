@@ -2,13 +2,16 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 import 'package:zero_beat_gui/app/semantics_ids.dart';
 import 'package:zero_beat_gui/app/theme.dart';
+import 'package:zero_beat_gui/features/playback_clip.dart';
 import 'package:zero_beat_gui/features/settings_page.dart';
 import 'package:zero_beat_gui/shared/playback.dart';
+import 'package:zero_beat_gui/shared/player_bar.dart';
 import 'package:zero_beat_gui/shared/seek_bar.dart';
 import 'package:zero_beat_gui/shared/song_tile.dart';
 
@@ -295,14 +298,57 @@ void main() {
         );
         expect(modeNode.getSemanticsData().value, '列表循环');
         findSingleSemanticsNodeById(tester, SemanticsIds.playerSeek);
-        findSingleSemanticsNodeById(tester, SemanticsIds.playerVolume);
-        findSingleSemanticsNodeById(tester, SemanticsIds.playerVolumeMute);
+        findSingleSemanticsNodeById(tester, SemanticsIds.playerVolumeToggle);
+        expect(
+          findSemanticsNodesById(tester, SemanticsIds.playerVolume),
+          isEmpty,
+        );
+        expect(
+          findSemanticsNodesById(tester, SemanticsIds.playerVolumeMute),
+          isEmpty,
+        );
         findSingleSemanticsNodeById(tester, SemanticsIds.playerLyrics);
         findSingleSemanticsNodeById(tester, SemanticsIds.playerContent);
-        findSingleSemanticsNodeById(tester, SemanticsIds.playerClip);
+        findSingleSemanticsNodeById(tester, SemanticsIds.playerQueue);
         findSingleSemanticsNodeById(tester, SemanticsIds.playerMore);
+        // Without an active clip, the clip pill stays hidden and editing lives
+        // inside the More sheet.
+        expect(findSemanticsNodesById(tester, SemanticsIds.playerClip), isEmpty);
 
-        await tester.pageBack();
+        await tester.tap(find.text('音量'));
+        await tester.pumpAndSettle();
+        findSingleSemanticsNodeById(tester, SemanticsIds.playerVolume);
+        findSingleSemanticsNodeById(tester, SemanticsIds.playerVolumeMute);
+
+        await tester.tap(find.text('音量'));
+        await tester.pumpAndSettle();
+        expect(
+          findSemanticsNodesById(tester, SemanticsIds.playerVolume),
+          isEmpty,
+        );
+
+        await tester.tap(find.byTooltip('歌曲操作'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('song-menu-clip')), findsOneWidget);
+        expect(find.text('片段编辑'), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(NowPlayingBody)),
+          listen: false,
+        );
+        container
+            .read(clipUiOverrideProvider.notifier)
+            .set(song1.id, null, 10000, 60000);
+        await tester.pumpAndSettle();
+        final clipNode = findSingleSemanticsNodeById(
+          tester,
+          SemanticsIds.playerClip,
+        );
+        expect(clipNode.getSemanticsData().label, contains('片段 0:10–1:00'));
+
+        await tester.tap(find.byKey(const Key('now-playing-collapse')));
         await tester.pumpAndSettle();
 
         await tester.tap(find.byKey(const Key('queue-button')));

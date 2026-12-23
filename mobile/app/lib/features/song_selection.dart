@@ -84,8 +84,15 @@ class _SongSelectionState extends ConsumerState<SongSelectionScope> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      _SelectionHost(state: this, child: widget.child);
+  Widget build(BuildContext context) => PopScope(
+    canPop: !selecting,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop && selecting) {
+        toggleMode();
+      }
+    },
+    child: _SelectionHost(state: this, child: widget.child),
+  );
 }
 
 class _SelectionHost extends InheritedWidget {
@@ -102,35 +109,56 @@ class SongSelectionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final selection = _SelectionHost.of(context);
-    return Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        TextButton(
-          onPressed: selection.busy ? null : selection.toggleMode,
-          child: Text(selection.selecting ? '取消多选' : '多选歌曲'),
-        ),
-        if (selection.selecting) ...[
-          Text('已选 ${selection.selected.length} 首 · 可跨页选择'),
-          PopupMenuButton<String>(
-            tooltip: '批量操作',
-            enabled: !selection.busy && selection.selected.isNotEmpty,
-            onSelected: selection.act,
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'play', child: Text('播放')),
-              PopupMenuItem(value: 'next', child: Text('下一首播放')),
-              PopupMenuItem(value: 'enqueue', child: Text('加入队列')),
-              PopupMenuItem(value: 'add', child: Text('加入歌单')),
-              PopupMenuItem(value: 'download', child: Text('下载')),
-            ],
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
+      child: Row(
+        children: [
+          TextButton.icon(
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+            ),
+            onPressed: selection.busy ? null : selection.toggleMode,
+            icon: Icon(
+              selection.selecting ? AppIcons.close : AppIcons.select,
+              size: 16,
+            ),
+            label: Text(selection.selecting ? '取消多选' : '多选歌曲'),
           ),
+          if (selection.selecting) ...[
+            const SizedBox(width: 4),
+            Expanded(
+              child: Text(
+                '已选 ${selection.selected.length} 首',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+            if (selection.busy)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 8),
+                child: SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ),
+            PopupMenuButton<String>(
+              tooltip: '批量操作',
+              enabled: !selection.busy && selection.selected.isNotEmpty,
+              onSelected: selection.act,
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'play', child: Text('播放')),
+                PopupMenuItem(value: 'next', child: Text('下一首播放')),
+                PopupMenuItem(value: 'enqueue', child: Text('加入队列')),
+                PopupMenuItem(value: 'add', child: Text('加入歌单')),
+                PopupMenuItem(value: 'download', child: Text('下载')),
+              ],
+            ),
+          ],
         ],
-        if (selection.busy)
-          const SizedBox(
-            width: 24,
-            height: 24,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-      ],
+      ),
     );
   }
 }

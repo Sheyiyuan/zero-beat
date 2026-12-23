@@ -9,6 +9,22 @@ import 'full_feature_test.dart';
 import 'support/pump_app.dart';
 import 'support/samples.dart';
 
+Future<void> _enterClipPoint(
+  WidgetTester tester,
+  Key key,
+  String value,
+) async {
+  final target = find.byKey(key);
+  await tester.ensureVisible(target);
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+  await tester.enterText(find.byType(TextField), value);
+  await tester.tap(find.widgetWithText(FilledButton, '确定'));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets('clip editor disables save for invalid range', (tester) async {
     final song = sampleSong();
@@ -24,9 +40,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, '72');
-    await tester.enterText(find.byType(TextField).last, '40');
-    await tester.pump();
+    await _enterClipPoint(tester, const Key('clip-start'), '72');
+    await _enterClipPoint(tester, const Key('clip-end'), '40');
     expect(find.text('结束时间必须晚于开始时间。'), findsOneWidget);
     expect(
       tester
@@ -53,9 +68,8 @@ void main() {
     await tester.pumpAndSettle();
     api.emit(playerView(current: song, durationMs: 0));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const Key('clip-start')), '10');
-    await tester.enterText(find.byKey(const Key('clip-end')), '20');
-    await tester.pump();
+    await _enterClipPoint(tester, const Key('clip-start'), '10');
+    await _enterClipPoint(tester, const Key('clip-end'), '20');
     expect(
       tester
           .widget<FilledButton>(find.widgetWithText(FilledButton, '保存片段'))
@@ -64,13 +78,18 @@ void main() {
     );
   });
 
-  testWidgets('clip editor in feature route survives view insets scroll', (
+  testWidgets('clip editor sheet opens from player menu and survives insets', (
     tester,
   ) async {
     final song = sampleSong();
     final api = FeatureApi()
       ..libraryPlaylists = [samplePlaylist()]
-      ..view = playerView(current: song, durationMs: 180000);
+      ..view = playerView(
+        current: song,
+        queue: [song],
+        durationMs: 180000,
+        positionMs: 5000,
+      );
     addTearDown(api.closeControllers);
     await pumpApp(
       tester,
@@ -79,8 +98,27 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('open-player')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('片段'));
+    await tester.tap(find.byTooltip('歌曲操作'));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('song-menu-clip')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ClipEditor), findsOneWidget);
+    expect(find.byKey(const Key('clip-start')), findsOneWidget);
+    expect(find.byKey(const Key('clip-end')), findsOneWidget);
+    expect(find.text('设为当前'), findsNWidgets(2));
+
+    // Tap "设为当前" on the start card to stamp the live playback position.
+    await tester.tap(find.text('设为当前').first);
+    await tester.pump();
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('clip-start')),
+        matching: find.text('0:05.0'),
+      ),
+      findsOneWidget,
+    );
+
     final previousInsets = tester.view.viewInsets;
     final previousSize = tester.view.physicalSize;
     addTearDown(() {
@@ -89,17 +127,18 @@ void main() {
     });
     tester.view.viewInsets = const FakeViewPadding(bottom: 320);
     await tester.pump();
+
+    final editorScroll = find.descendant(
+      of: find.byType(ClipEditor),
+      matching: find.byType(Scrollable),
+    );
     await tester.scrollUntilVisible(
-      find.text('保存片段'),
-      200,
-      scrollable: find.byType(Scrollable).first,
+      find.byKey(const Key('clip-end')),
+      120,
+      scrollable: editorScroll.first,
     );
     expect(find.text('保存片段'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('取消'),
-      120,
-      scrollable: find.byType(Scrollable).first,
-    );
+    expect(find.text('试听片段'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

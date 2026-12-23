@@ -1,15 +1,21 @@
-import '../features/navigation.dart';
-import 'package:flutter/material.dart';
-import '../app/icons.dart';
+import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../app/icons.dart';
 import '../app/semantics_ids.dart';
 import '../app/theme.dart';
-import 'library_page.dart';
+import '../features/navigation.dart';
 import '../shared/player_bar.dart';
 import '../shared/queue_panel.dart';
 import 'discover_page.dart';
 import 'full_player_page.dart';
+import 'library_page.dart';
 import 'mine_page.dart';
+
+const _appChannel = MethodChannel('zero_beat/app');
 
 class MobileShell extends StatefulWidget {
   const MobileShell({super.key});
@@ -23,15 +29,51 @@ class _MobileShellState extends State<MobileShell> {
   final _navigators = List.generate(3, (_) => GlobalKey<NavigatorState>());
 
   void _openPlayer() {
-    Navigator.of(
-      context,
-    ).push(MaterialPageRoute<void>(builder: (context) => FullPlayerPage()));
+    showFullPlayerSheet(context);
+  }
+
+  void _selectTab(int index) {
+    if (index == _tab) {
+      final nav = _navigators[index].currentState;
+      if (nav != null && nav.canPop()) {
+        nav.popUntil((route) => route.isFirst);
+      }
+      return;
+    }
+    setState(() => _tab = index);
+  }
+
+  Future<void> _handleBack() async {
+    final nested = _navigators[_tab].currentState;
+    if (nested != null && await nested.maybePop()) {
+      return;
+    }
+    if (!mounted) return;
+    if (_tab != 0) {
+      setState(() => _tab = 0);
+      return;
+    }
+    await _moveToBackground();
+  }
+
+  Future<void> _moveToBackground() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await _appChannel.invokeMethod<void>('moveToBack');
+    } on MissingPluginException {
+      // Safe no-op in widget tests or environments without the Android channel.
+    } on PlatformException {
+      // Ignore if the platform declines moving the task to the background.
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return PopScope(
       canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_handleBack());
+      },
       child: Scaffold(
         backgroundColor: context.zero.canvas,
         body: SafeArea(
@@ -40,23 +82,18 @@ class _MobileShellState extends State<MobileShell> {
             index: _tab,
             children: [
               for (var i = 0; i < 3; i++)
-                NavigatorPopHandler<Object?>(
-                  enabled: _tab == i,
-                  onPopWithResult: (_) =>
-                      _navigators[i].currentState?.maybePop(),
-                  child: FeatureNavigation(
-                    navigatorKey: _navigators[i],
-                    child: Navigator(
-                      key: _navigators[i],
-                      onGenerateRoute: (_) => MaterialPageRoute(
-                        builder: (context) => Material(
-                          color: context.zero.canvas,
-                          child: i == 0
-                              ? const MobileLibraryPage()
-                              : i == 1
-                              ? const DiscoverPage()
-                              : const MinePage(),
-                        ),
+                FeatureNavigation(
+                  navigatorKey: _navigators[i],
+                  child: Navigator(
+                    key: _navigators[i],
+                    onGenerateRoute: (_) => MaterialPageRoute(
+                      builder: (context) => Material(
+                        color: context.zero.canvas,
+                        child: i == 0
+                            ? const MobileLibraryPage()
+                            : i == 1
+                            ? const DiscoverPage()
+                            : const MinePage(),
                       ),
                     ),
                   ),
@@ -75,7 +112,7 @@ class _MobileShellState extends State<MobileShell> {
               ),
               NavigationBar(
                 selectedIndex: _tab,
-                onDestinationSelected: (index) => setState(() => _tab = index),
+                onDestinationSelected: _selectTab,
                 destinations: [
                   MergeSemantics(
                     child: Semantics(

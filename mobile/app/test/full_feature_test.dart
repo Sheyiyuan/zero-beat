@@ -155,7 +155,13 @@ void main() {
   });
 
   testWidgets('mobile tabs retain independent feature routes', (tester) async {
-    final api = FeatureApi();
+    final song = sampleSong();
+    final api = FeatureApi()
+      ..view = playerView(
+        current: song,
+        queue: [song],
+        durationMs: song.durationMs,
+      );
     addTearDown(api.closeControllers);
     await pumpApp(
       tester,
@@ -182,7 +188,13 @@ void main() {
   testWidgets('disconnect blocks the root full player route too', (
     tester,
   ) async {
-    final api = FeatureApi();
+    final song = sampleSong();
+    final api = FeatureApi()
+      ..view = playerView(
+        current: song,
+        queue: [song],
+        durationMs: song.durationMs,
+      );
     addTearDown(api.closeControllers);
     await pumpApp(
       tester,
@@ -203,7 +215,13 @@ void main() {
   testWidgets('saved dark blue theme reaches app content and player', (
     tester,
   ) async {
+    final song = sampleSong();
     final api = FeatureApi()
+      ..view = playerView(
+        current: song,
+        queue: [song],
+        durationMs: song.durationMs,
+      )
       ..preferences = GUISettings(
         theme: 'dark',
         palette: 'hanpai-blue',
@@ -222,14 +240,21 @@ void main() {
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
     expect(find.text('半拍蓝'), findsOneWidget);
-    await tester.tap(find.text('半拍蓝'));
+    await tester.tap(find.text('配色'));
     await tester.pumpAndSettle();
+    expect(find.text('选择配色'), findsOneWidget);
     expect(find.text('佐洛红'), findsOneWidget);
     expect(find.text('零拍红'), findsNothing);
     expect(find.text('寒拍蓝'), findsNothing);
     await tester.tap(find.text('佐洛红'));
     await tester.pumpAndSettle();
     expect(api.preferences.palette, 'zero-red');
+    await tester.tap(find.text('主题'));
+    await tester.pumpAndSettle();
+    expect(find.text('选择主题'), findsOneWidget);
+    await tester.tap(find.text('浅色'));
+    await tester.pumpAndSettle();
+    expect(api.preferences.theme, 'light');
     expect(tester.takeException(), isNull);
   });
 }

@@ -97,15 +97,21 @@ class BatchResultBody extends ConsumerWidget {
             '完成 ${data.$2.succeeded.length} 项 · 跳过 ${data.$2.skipped.length} 项 · 失败 ${data.$2.failed.length} 项',
           ),
           if (data.$2.failed.isNotEmpty)
-            FilledButton(
-              onPressed: () => perform(context, () async {
-                final task = await api.retryBatch(id);
-                if (context.mounted) {
-                  await openFeature(context, '任务与操作结果', const TasksBody());
-                }
-                await api.waitBatch(task.id);
-              }),
-              child: const Text('仅重试失败项'),
+            Padding(
+              padding: const EdgeInsets.only(top: 12, bottom: 8),
+              child: FilledButton(
+                onPressed: () => perform(
+                  context,
+                  () async {
+                    await api.retryBatch(id);
+                    if (context.mounted) {
+                      Navigator.pop(context);
+                    }
+                  },
+                  success: '已开始重试失败项',
+                ),
+                child: const Text('仅重试失败项'),
+              ),
             ),
           for (final item in data.$2.failed)
             ListTile(title: Text(item.songId), subtitle: Text(item.error)),

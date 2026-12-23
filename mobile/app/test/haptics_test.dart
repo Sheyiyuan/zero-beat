@@ -8,12 +8,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_gui/features/settings_page.dart';
 import 'package:zero_beat_gui/platform/haptics.dart';
+import 'package:zero_beat_gui/shared/playback.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
 import 'support/fake_core.dart';
 import 'support/pump_app.dart';
+import 'support/samples.dart';
 
 class HapticFeatureApi extends FakeCoreApi implements CoreFeatureTransport {
+  HapticFeatureApi({super.view});
+
   final updates = StreamController<String>.broadcast();
   final saves = <GUISettings>[];
   GUISettings preferences = defaultGUISettings();
@@ -63,7 +67,14 @@ void main() {
   testWidgets('button taps vibrate by default, stop when disabled, resume', (
     tester,
   ) async {
-    final api = HapticFeatureApi();
+    final song = sampleSong();
+    final api = HapticFeatureApi(
+      view: playerView(
+        current: song,
+        queue: [song],
+        durationMs: song.durationMs,
+      ),
+    );
     addTearDown(api.closeControllers);
     var ticks = 0;
     final haptics = HapticFeedback(

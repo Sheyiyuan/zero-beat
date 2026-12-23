@@ -9,30 +9,143 @@ import '../features/session.dart';
 import '../shared/cover_art.dart';
 import '../shared/player_bar.dart';
 
-class FullPlayerPage extends ConsumerWidget {
+/// Route name registered by [showFullPlayerSheet] so secondary routes pushed on
+/// top of the player can pop back to the existing player sheet instead of
+/// pushing duplicates.
+const fullPlayerRouteName = '/full-player';
+
+Future<void> showFullPlayerSheet(BuildContext context) {
+  return Navigator.of(context).push<void>(
+    PageRouteBuilder<void>(
+      settings: const RouteSettings(name: fullPlayerRouteName),
+      opaque: true,
+      transitionDuration: const Duration(milliseconds: 280),
+      reverseTransitionDuration: const Duration(milliseconds: 240),
+      pageBuilder: (context, animation, secondaryAnimation) =>
+          const FullPlayerPage(),
+      transitionsBuilder: (context, animation, secondaryAnimation, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        );
+        return SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0, 1),
+            end: Offset.zero,
+          ).animate(curved),
+          child: child,
+        );
+      },
+    ),
+  );
+}
+
+class FullPlayerPage extends ConsumerStatefulWidget {
   const FullPlayerPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<FullPlayerPage> createState() => _FullPlayerPageState();
+}
+
+class _FullPlayerPageState extends ConsumerState<FullPlayerPage>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _snapBack = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  );
+  double _dismissOffset = 0;
+  double _snapStart = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _snapBack.addListener(() {
+      if (!mounted) return;
+      final t = Curves.easeOutCubic.transform(_snapBack.value);
+      setState(() => _dismissOffset = _snapStart * (1 - t));
+    });
+  }
+
+  @override
+  void dispose() {
+    _snapBack.dispose();
+    super.dispose();
+  }
+
+  void _onDragStart(DragStartDetails details) {
+    _snapBack.stop();
+  }
+
+  void _onDragUpdate(DragUpdateDetails details) {
+    final next = (_dismissOffset + details.delta.dy).clamp(
+      0.0,
+      double.infinity,
+    );
+    if (next != _dismissOffset) {
+      setState(() => _dismissOffset = next);
+    }
+  }
+
+  void _onDragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    final height = MediaQuery.sizeOf(context).height;
+    final threshold = (height * 0.16).clamp(96.0, 160.0);
+    if (_dismissOffset >= threshold || velocity >= 700) {
+      Navigator.of(context).maybePop();
+      return;
+    }
+    _animateSnapBack();
+  }
+
+  void _onDragCancel() {
+    _animateSnapBack();
+  }
+
+  void _animateSnapBack() {
+    if (_dismissOffset <= 0) return;
+    _snapStart = _dismissOffset;
+    _snapBack
+      ..value = 0
+      ..forward();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final cover = ref.watch(
       playerProvider.select((view) => view.snapshot.current?.cover ?? ''),
     );
-    return Stack(
-      children: [
-        Positioned.fill(child: CoverBackdrop(cover: cover)),
-        Scaffold(
-          backgroundColor: Colors.transparent,
-          appBar: AppBar(
-            backgroundColor: Colors.transparent,
-            systemOverlayStyle: Theme.of(context).brightness == Brightness.dark
-                ? SystemUiOverlayStyle.light
-                : SystemUiOverlayStyle.dark,
-            foregroundColor: context.zero.text,
-            title: const Text('正在播放'),
+    final dragging = _dismissOffset > 0;
+    final overlayStyle = Theme.of(context).brightness == Brightness.dark
+        ? SystemUiOverlayStyle.light
+        : SystemUiOverlayStyle.dark;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlayStyle,
+      child: Transform.translate(
+        offset: Offset(0, _dismissOffset),
+        child: ClipRRect(
+          borderRadius: dragging
+              ? const BorderRadius.vertical(top: Radius.circular(24))
+              : BorderRadius.zero,
+          child: Stack(
+            children: [
+              Positioned.fill(child: CoverBackdrop(cover: cover)),
+              Scaffold(
+                backgroundColor: Colors.transparent,
+                body: SafeArea(
+                  child: NowPlayingBody(
+                    onClose: () => Navigator.of(context).maybePop(),
+                    onDismissDragStart: _onDragStart,
+                    onDismissDragUpdate: _onDragUpdate,
+                    onDismissDragEnd: _onDragEnd,
+                    onDismissDragCancel: _onDragCancel,
+                  ),
+                ),
+              ),
+            ],
           ),
-          body: const NowPlayingBody(),
         ),
-      ],
+      ),
     );
   }
 }
