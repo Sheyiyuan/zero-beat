@@ -52,7 +52,8 @@ const (
 	actComments
 	actRelated
 	actProfiles
-	actRadio
+	actOpenBilibili
+	actDiscover
 )
 
 type menuItem struct {
@@ -307,13 +308,12 @@ func (m *Model) runMenuAction(menu menuState, item menuItem) (tea.Model, tea.Cmd
 		return m, m.openComments(menu.song)
 	case actProfiles:
 		return m, m.openProfiles(menu.song)
+	case actOpenBilibili:
+		return m, m.openBilibiliVideo(menu.song)
 	case actRelated:
 		return m, m.openRelated(menu.song)
-	case actRadio:
-		if root, ok := m.neteaseRadioRoot(); ok {
-			return m, m.openBrowse(root.Ref)
-		}
-		return m, nil
+	case actDiscover:
+		return m, m.openBrowseRoots()
 	case actPlaylistPlay:
 		return m, m.playPlaylistFromMenu(menu.playlistIdx)
 	case actPlaylistRefresh:

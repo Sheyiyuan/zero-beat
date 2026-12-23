@@ -324,7 +324,23 @@ func (m *Model) handleOverlayClick(mouse tea.Mouse) (bool, tea.Cmd) {
 			start := max(0, m.browse.cursor-m.browseBodyHeight()+1)
 			idx := start + mouse.Y - top - 3
 			if idx < len(m.browse.result.Entries) {
+				now := time.Now()
+				isDbl := !m.lastClickAt.IsZero() &&
+					now.Sub(m.lastClickAt) <= doubleClickWindow &&
+					mouse.X == m.lastClickX && mouse.Y == m.lastClickY &&
+					m.lastClickTarget == hitBrowseRow
+				if isDbl {
+					m.lastClickAt = time.Time{}
+					return true, m.activateBrowseEntry()
+				}
 				m.browse.cursor = idx
+				m.lastClickAt = now
+				m.lastClickX = mouse.X
+				m.lastClickY = mouse.Y
+				m.lastClickTarget = hitBrowseRow
+				m.lastClickIndex = idx
+			} else {
+				m.lastClickAt = time.Time{}
 			}
 			return true, nil
 		}

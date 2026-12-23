@@ -46,6 +46,7 @@ func publicBrowseRef(ref source.BrowseRef) *contentBrowseRef {
 type contentBrowseEntry struct {
 	Title     string            `json:"title"`
 	Subtitle  string            `json:"subtitle,omitempty"`
+	Cover     string            `json:"cover,omitempty"`
 	BrowseRef *contentBrowseRef `json:"browse_ref,omitempty"`
 	Track     *rpcLibraryTrack  `json:"track,omitempty"`
 }
@@ -53,7 +54,7 @@ type contentBrowseEntry struct {
 func publicBrowseEntries(entries []source.BrowseEntry) []contentBrowseEntry {
 	result := make([]contentBrowseEntry, 0, len(entries))
 	for _, entry := range entries {
-		item := contentBrowseEntry{Title: entry.Title, Subtitle: entry.Subtitle}
+		item := contentBrowseEntry{Title: entry.Title, Subtitle: entry.Subtitle, Cover: entry.Cover}
 		if entry.Track != nil {
 			track := libraryTrack(app.SongFromTrack(*entry.Track))
 			item.Track = &track
@@ -191,31 +192,16 @@ func (m *Model) contentTrackSnapshot(params contentRPCParams) (source.Ref, *cont
 }
 
 func checkedBrowseRef(input *contentBrowseRef) (source.BrowseRef, *control.RPCError) {
-	invalid := func() (source.BrowseRef, *control.RPCError) {
+	if input == nil {
 		return source.BrowseRef{}, control.InvalidParams("browse_ref 必须是有效的主页、集合或电台引用")
 	}
-	if input == nil {
-		return invalid()
+	ref := source.BrowseRef{
+		Source: input.Source,
+		Kind:   input.Kind,
+		ID:     strings.TrimSpace(input.ID),
 	}
-	ref := source.BrowseRef{Source: input.Source, Kind: input.Kind, ID: input.ID}
-	// The typed references include two provider-returned collection kinds in
-	// addition to the user-facing link forms accepted by ParseBrowseTarget.
-	if ref.Kind == source.BrowseRadios {
-		if ref.Source == source.NetEase && ref.ID == "" {
-			return ref, nil
-		}
-		return invalid()
-	}
-	if ref.Kind == source.BrowseUserPrograms {
-		id, err := strconv.ParseInt(ref.ID, 10, 64)
-		if ref.Source == source.NetEase && err == nil && id > 0 {
-			return ref, nil
-		}
-		return invalid()
-	}
-	checked, err := source.ParseBrowseTarget(string(ref.Source) + ":" + string(ref.Kind) + ":" + ref.ID)
-	if err != nil || checked != ref {
-		return invalid()
+	if err := source.ValidateBrowseRef(ref); err != nil {
+		return source.BrowseRef{}, control.InvalidParams("browse_ref 必须是有效的主页、集合或电台引用")
 	}
 	return ref, nil
 }
@@ -319,11 +305,20 @@ func (m *Model) handleContentRPC(req control.Invocation) tea.Cmd {
 			if err != nil {
 				return nil, err
 			}
-			return map[string]any{
-				"browse_ref": publicBrowseRef(ref), "title": result.Title, "description": result.Description,
-				"notice": result.Notice, "entries": publicBrowseEntries(result.Entries),
-				"page": result.Page, "has_more": result.HasMore,
-			}, nil
+			pageRes := map[string]any{
+				"browse_ref":  publicBrowseRef(ref),
+				"title":       result.Title,
+				"description": result.Description,
+				"notice":      result.Notice,
+				"entries":     publicBrowseEntries(result.Entries),
+				"page":        result.Page,
+				"has_more":    result.HasMore,
+				"importable":  source.CanImportBrowseRef(ref),
+			}
+			if result.Cover != "" {
+				pageRes["cover"] = result.Cover
+			}
+			return pageRes, nil
 		})
 	case "content.comments", "content.related", "browse.profiles":
 		return m.handleTrackContentRPC(req, params, page)

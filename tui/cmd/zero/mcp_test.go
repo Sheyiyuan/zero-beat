@@ -59,6 +59,7 @@ func TestMCPAllRegisteredToolsAndAnnotations(t *testing.T) {
 		"zero_browse_profiles":  true,
 		// 播放控制与队列操作
 		"zero_player_play":         false,
+		"zero_player_fm":           false,
 		"zero_player_enqueue":      false,
 		"zero_player_insert_next":  false,
 		"zero_player_pause":        false,
@@ -91,6 +92,7 @@ func TestMCPAllRegisteredToolsAndAnnotations(t *testing.T) {
 		"zero_library_rename":        false,
 		"zero_library_delete":        false,
 		"zero_library_refresh":       false,
+		"zero_library_import_browse": false,
 	}
 
 	gotTools := make(map[string]*mcp.Tool, len(list.Tools))
@@ -150,7 +152,10 @@ func TestMCPContentAndRadioTools(t *testing.T) {
 		{"zero_content_related", "content.related", map[string]any{"track_ref": radioTrack, "size": 6}, false},
 		{"zero_browse_roots", "browse.roots", map[string]any{"source": "netease"}, false},
 		{"zero_browse_page", "browse.page", map[string]any{"browse_ref": map[string]any{"source": "netease", "kind": "radios"}, "page": 2}, false},
+		{"zero_browse_page", "browse.page", map[string]any{"browse_ref": map[string]any{"source": "bilibili", "kind": "ranking", "id": "3"}, "page": 1}, false},
 		{"zero_player_play", "player.play", map[string]any{"track_ref": radioTrack}, false},
+		{"zero_player_fm", "player.fm", map[string]any{"source": "netease"}, false},
+		{"zero_library_import_browse", "library.import_browse", map[string]any{"browse_ref": map[string]any{"source": "bilibili", "kind": "ranking", "id": "3"}, "title": "音乐榜"}, false},
 	} {
 		request := &mcp.CallToolParams{Name: tc.tool}
 		if tc.args != nil {
@@ -238,6 +243,7 @@ func TestMCPExpandedToolsParameterForwarding(t *testing.T) {
 		{"zero_settings_set", "settings.set", map[string]any{"key": "quality", "value": "lossless"}, map[string]any{"key": "quality", "value": "lossless"}},
 		{"zero_search_local", "search.local", map[string]any{"query": "夜曲", "playlist_id": "pl1", "offset": 5, "limit": 20}, map[string]any{"query": "夜曲", "playlist_id": "pl1", "offset": 5, "limit": 20}},
 		{"zero_search_query", "search.query", map[string]any{"query": "周杰伦", "source": "netease", "page": 2}, map[string]any{"query": "周杰伦", "source": "netease", "page": 2}},
+		{"zero_search_query", "search.query", map[string]any{"query": "深夜电台", "source": "netease", "kind": "radio", "page": 1}, map[string]any{"query": "深夜电台", "source": "netease", "kind": "radio", "page": 1}},
 		{"zero_source_open_link", "source.open_link", map[string]any{"text": "BV1xx411c7mD"}, map[string]any{"text": "BV1xx411c7mD"}},
 		{"zero_library_playlists", "library.playlists", nil, map[string]any{}},
 		{"zero_library_songs", "library.songs", map[string]any{"playlist_id": "pl1", "offset": 10, "limit": 30}, map[string]any{"playlist_id": "pl1", "offset": 10, "limit": 30}},

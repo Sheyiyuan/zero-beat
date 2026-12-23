@@ -41,12 +41,15 @@ const (
 	palSelectedProfiles paletteAction = "selected-profiles"
 	palComments         paletteAction = "comments"
 	palRelated          paletteAction = "related"
+	palOpenBilibili     paletteAction = "open-bilibili"
+	palDiscover         paletteAction = "discover"
 )
 
 type paletteItem struct {
-	action paletteAction
-	label  string
-	desc   string
+	action    paletteAction
+	label     string
+	desc      string
+	browseRef *source.BrowseRef
 }
 
 type paletteState struct {
@@ -75,38 +78,62 @@ func (m *Model) paletteItems() []paletteItem {
 		autoDesc = "当前 ffmpeg 缺少 loudnorm 滤镜"
 	}
 	items := []paletteItem{
-		{palBlank, "新建本地歌单", "创建参与同步的歌单"},
-		{palLocalOnly, "新建仅本机歌单", "不进同步仓库，只在本机存在"},
-		{palAddFolder, "添加本地文件夹", "目录即只读歌单，只扫描当前层"},
-		{palMix, "新建混合歌单", "引用多个歌单，自己加歌不影响源歌单"},
-		{palAddCurrent, "将正在播放加入歌单", "选择本地、混合或同源云端歌单"},
-		{palLocalFirst, "本地优先：" + localState, "已下载歌曲优先播放本地文件"},
-		{palAutoGain, autoLabel, autoDesc},
-		{palAbout, "关于 zero-beat", "版本、许可证与项目地址"},
-		{palSync, "跨设备同步", "git 仓库、加密登录态与冲突处理"},
-		{palProfiles, "当前播放的作者主页", "多位作者先选择，只有一位直接进入"},
-		{palSelectedProfiles, "选中歌曲的歌手 / 用户主页", "浏览选中歌曲的关联主页"},
-		{palBrowseLink, "打开主页 / 电台链接", "粘贴网易云歌手、用户、电台或 B 站空间链接"},
+		{action: palBlank, label: "新建本地歌单", desc: "创建参与同步的歌单"},
+		{action: palLocalOnly, label: "新建仅本机歌单", desc: "不进同步仓库，只在本机存在"},
+		{action: palAddFolder, label: "添加本地文件夹", desc: "目录即只读歌单，只扫描当前层"},
+		{action: palMix, label: "新建混合歌单", desc: "引用多个歌单，自己加歌不影响源歌单"},
+		{action: palAddCurrent, label: "将正在播放加入歌单", desc: "选择本地、混合或同源云端歌单"},
+		{action: palLocalFirst, label: "本地优先：" + localState, desc: "已下载歌曲优先播放本地文件"},
+		{action: palAutoGain, label: autoLabel, desc: autoDesc},
+		{action: palAbout, label: "关于 zero-beat", desc: "版本、许可证与项目地址"},
+		{action: palSync, label: "跨设备同步", desc: "git 仓库、加密登录态与冲突处理"},
+		{action: palProfiles, label: "当前播放的作者主页", desc: "多位作者先选择，只有一位直接进入"},
+		{action: palSelectedProfiles, label: "选中歌曲的歌手 / 用户主页", desc: "浏览选中歌曲的关联主页"},
+		{action: palBrowseLink, label: "打开主页 / 电台链接", desc: "粘贴网易云歌手、用户、电台或 B 站空间链接"},
 	}
 	if m.current != nil {
-		items = append(items, paletteItem{palRestart, "从头播放当前曲目", "回到曲目或片段起点，保持播放或暂停状态"})
+		items = append(items, paletteItem{action: palRestart, label: "从头播放当前曲目", desc: "回到曲目或片段起点，保持播放或暂停状态"})
 	}
 	if song, ok := m.selectedContentSong(); ok {
 		if m.supportsContent(song, contentComments) {
-			items = append(items, paletteItem{palComments, "选中曲目的评论区", "浏览并翻页"})
+			items = append(items, paletteItem{action: palComments, label: "选中曲目的评论区", desc: "浏览并翻页"})
 		}
 		if m.supportsContent(song, contentRelated) {
-			items = append(items, paletteItem{palRelated, "选中曲目的相关推荐", "播放、加入队列或歌单"})
+			items = append(items, paletteItem{action: palRelated, label: "选中曲目的相关推荐", desc: "播放、加入队列或歌单"})
+		}
+		if _, ok := bilibiliVideoURL(song, 0); ok {
+			items = append(items, paletteItem{action: palOpenBilibili, label: "在 B 站打开视频", desc: "用系统浏览器打开当前或选中 B 站视频，播放中自动暂停"})
 		}
 	}
 	if m.sources != nil {
+		if len(m.allBrowseRoots()) > 0 {
+			items = append(items, paletteItem{
+				action: palDiscover,
+				label:  "发现 / 电台与热门",
+				desc:   "聚合全部音源的推荐、榜单、电台与热门分区",
+			})
+		}
 		for _, src := range m.sources.All() {
 			if b := m.browseSource(src.ID()); b != nil {
 				for _, root := range b.BrowseRoots() {
-					items = append(items, paletteItem{paletteAction("browse-root:" + string(root.Ref.Source) + ":" + string(root.Ref.Kind)), root.Title, "浏览与播放节目"})
+					desc := strings.TrimSpace(root.Subtitle)
+					if desc == "" {
+						desc = "浏览公开内容"
+					}
+					ref := root.Ref
+					items = append(items, paletteItem{
+						action:    paletteAction("browse-root:" + ref.String()),
+						label:     root.Title,
+						desc:      desc,
+						browseRef: &ref,
+					})
 				}
 				if u := src.User(); u.ID != "" && u.LoggedIn {
-					items = append(items, paletteItem{paletteAction("browse-user:" + string(src.ID())), src.Name() + " · 我的主页", "公开内容"})
+					items = append(items, paletteItem{
+						action: paletteAction("browse-user:" + string(src.ID())),
+						label:  src.Name() + " · 我的主页",
+						desc:   "公开内容",
+					})
 				}
 			}
 			if !src.Caps().Has(source.CapRemotePlaylists) {
@@ -124,14 +151,14 @@ func (m *Model) paletteItems() []paletteItem {
 		switch p.Kind {
 		case "remote":
 			if !app.IsDailyPlaylist(p) {
-				items = append(items, paletteItem{palUnlock, "解锁当前同步歌单", "保留曲目，断开远端同步"})
+				items = append(items, paletteItem{action: palUnlock, label: "解锁当前同步歌单", desc: "保留曲目，断开远端同步"})
 			}
 		case "mixin":
-			items = append(items, paletteItem{palEditMix, "编辑当前混合歌单", "增删引用的歌单"})
+			items = append(items, paletteItem{action: palEditMix, label: "编辑当前混合歌单", desc: "增删引用的歌单"})
 		case "folder":
 			items = append(items,
-				paletteItem{palRescanFolder, "重新扫描当前文件夹", "磁盘变化后手动刷新"},
-				paletteItem{palSetFolderRoot, "更换当前文件夹", "换一个目录并重新扫描"})
+				paletteItem{action: palRescanFolder, label: "重新扫描当前文件夹", desc: "磁盘变化后手动刷新"},
+				paletteItem{action: palSetFolderRoot, label: "更换当前文件夹", desc: "换一个目录并重新扫描"})
 		}
 	}
 	return items
@@ -182,7 +209,12 @@ func (m *Model) handlePaletteKey(key tea.Key) (tea.Model, tea.Cmd) {
 		if p.idx >= len(items) {
 			p.idx = len(items) - 1
 		}
-		return m, m.runPaletteAction(items[p.idx].action)
+		chosen := items[p.idx]
+		if chosen.browseRef != nil {
+			m.palette = nil
+			return m, m.openBrowse(*chosen.browseRef)
+		}
+		return m, m.runPaletteAction(chosen.action)
 	case tea.KeyUp:
 		if p.mode == paletteCommands {
 			items := m.filteredPaletteItems()
@@ -227,6 +259,8 @@ func (m *Model) runPaletteAction(action paletteAction) tea.Cmd {
 		return m.openFolders(source.ID(strings.TrimPrefix(string(action), string(palImport)+":")))
 	}
 	switch action {
+	case palDiscover:
+		return m.openBrowseRoots()
 	case palProfiles:
 		return m.openCurrentProfiles()
 	case palSelectedProfiles:
@@ -235,6 +269,12 @@ func (m *Model) runPaletteAction(action paletteAction) tea.Cmd {
 		return m.openSelectedContent(contentComments)
 	case palRelated:
 		return m.openSelectedContent(contentRelated)
+	case palOpenBilibili:
+		if song, ok := m.selectedContentSong(); ok {
+			return m.openBilibiliVideo(song)
+		}
+		m.setNotice("没有选中的 B 站视频", true)
+		return nil
 	case palBrowseLink, palBlank, palLocalOnly, palAddFolder, palSetFolderRoot:
 		m.palette = &paletteState{mode: paletteName, action: action}
 		return nil

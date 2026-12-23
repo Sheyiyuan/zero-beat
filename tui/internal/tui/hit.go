@@ -21,6 +21,7 @@ const (
 	hitFolderRow
 	hitLyricRow
 	hitSyncStatus
+	hitBrowseRow
 )
 
 type hitZone struct {
@@ -153,7 +154,7 @@ func (m *Model) hitZones() []hitZone {
 		n := len(m.localResults)
 		searchKey := scrollSearchLocal
 		if m.searchMode == searchSource {
-			n = len(m.searchResults)
+			n = m.currentSearchLen()
 			searchKey = scrollSearchSource
 		}
 		start, end := m.windowRangeKeep(searchKey, n, m.searchIdx, bodyH-2)

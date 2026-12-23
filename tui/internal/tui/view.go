@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/sheyiyuan/zero-beat/core/app"
 	"github.com/sheyiyuan/zero-beat/core/lyrics"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
@@ -630,7 +631,7 @@ func (m *Model) renderSearch(h int) []string {
 	out := make([]string, 0, h)
 	promptText := " / "
 	if m.searchMode == searchSource {
-		promptText = " ? "
+		promptText = " ? [" + searchKindLabel(m.activeSearchKind()) + "] "
 	}
 	prompt := st.accent.Render(promptText)
 	input := m.searchInput
@@ -639,7 +640,11 @@ func (m *Model) renderSearch(h int) []string {
 	}
 	if input == "" {
 		if m.searchMode == searchSource {
-			input = "输入关键词搜索音源（s 切换音源）"
+			if m.supportsTypedSearch() {
+				input = "输入关键词搜索音源（s 切换音源，ctrl+g 切类型）"
+			} else {
+				input = "输入关键词搜索音源（s 切换音源）"
+			}
 		} else if m.searchMode == searchLocalAll {
 			input = "输入关键词搜索本地全部（r 切换当前歌单）"
 		} else {
@@ -650,7 +655,8 @@ func (m *Model) renderSearch(h int) []string {
 	if m.searchEditing {
 		cursor = st.accent.Render("▏")
 	}
-	line := prompt + st.text.Render(truncate(input, m.width-5)) + cursor
+	maxInputW := max(1, m.width-visWidth(promptText)-2)
+	line := prompt + st.text.Render(truncate(input, maxInputW)) + cursor
 
 	meta := ""
 	if m.searchMode == searchSource {
@@ -664,10 +670,20 @@ func (m *Model) renderSearch(h int) []string {
 			}
 		}
 		meta = sourceName
-		if m.searchPages > 1 {
+		if m.activeSearchKind() != source.SearchTracks {
+			meta = fmt.Sprintf("%s · 第 %d 页", sourceName, max(1, m.searchPage))
+			if m.searchTypedHasMore {
+				meta += " · ctrl+u/d 翻页"
+			} else {
+				meta += " · s 换源 · ctrl+g 切类型"
+			}
+		} else if m.searchPages > 1 {
 			meta = fmt.Sprintf("%s · %d/%d 页 · ctrl+u/d 翻页", sourceName, m.searchPage, m.searchPages)
 		} else {
 			meta += " · s 换源"
+			if m.supportsTypedSearch() {
+				meta += " · ctrl+g 切类型"
+			}
 		}
 	} else if m.searchMode == searchLocalAll {
 		meta = fmt.Sprintf("本地全部 · %d 条结果 · r 切换当前歌单", len(m.localResults))
@@ -691,9 +707,58 @@ func (m *Model) renderSearch(h int) []string {
 		return out
 	}
 	if m.searchMode == searchSource {
+		if kind := m.activeSearchKind(); kind != source.SearchTracks {
+			if len(m.searchTypedEntries) == 0 {
+				out = append(out, st.dim.Render(" 按 ? 输入关键词，enter 搜索"+searchKindLabel(kind)))
+				if kind == source.SearchRadios {
+					out = append(out, st.dim.Render(" 结果里 enter 打开播客电台，ctrl+g 切换歌曲/播客/声音"))
+				} else {
+					out = append(out, st.dim.Render(" 结果里 enter 播放声音，a 加入歌单，E 加入队列，ctrl+g 切类型"))
+				}
+				return out
+			}
+			start, end := m.windowRangeKeep(scrollSearchSource, len(m.searchTypedEntries), m.searchIdx, h-2)
+			for i := start; i < end; i++ {
+				entry := m.searchTypedEntries[i]
+				if entry.Track != nil {
+					song := app.SongFromTrack(*entry.Track)
+					title := entry.Title
+					if title == "" {
+						title = entry.Track.Title
+					}
+					artist := entry.Subtitle
+					if artist == "" {
+						artist = entry.Track.Artist
+					}
+					out = append(out, m.renderSongRow(songRowSpec{
+						Playing:  m.current != nil && song.ID != "" && song.ID == m.current.ID,
+						Selected: i == m.searchIdx,
+						Tag:      m.sourceMark(entry.Track.Source),
+						Index:    i + 1,
+						Title:    title,
+						Artist:   artist,
+						Meta:     formatDuration(time.Duration(entry.Track.Duration) * time.Second),
+						MetaW:    rowDurW,
+						Marquee:  i == m.searchIdx,
+					}, m.width))
+				} else {
+					out = append(out, m.renderSongRow(songRowSpec{
+						Selected: i == m.searchIdx,
+						Tag:      m.sourceMark(entry.Ref.Source),
+						Index:    i + 1,
+						Title:    "› " + entry.Title,
+						Artist:   entry.Subtitle,
+						Meta:     "播客",
+						MetaW:    rowDurW,
+						Marquee:  i == m.searchIdx,
+					}, m.width))
+				}
+			}
+			return out
+		}
 		if len(m.searchResults) == 0 {
 			out = append(out, st.dim.Render(" 按 ? 输入关键词，enter 搜索音源"))
-			out = append(out, st.dim.Render(" 结果里 enter 直接播放，a 加入歌单，A 加入队列"))
+			out = append(out, st.dim.Render(" 结果里 enter 直接播放，a 加入歌单，E 加入队列，ctrl+g 切换歌曲/播客/声音"))
 			return out
 		}
 		start, end := m.windowRangeKeep(scrollSearchSource, len(m.searchResults), m.searchIdx, h-2)

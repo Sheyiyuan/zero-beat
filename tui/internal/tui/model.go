@@ -313,17 +313,20 @@ type Model struct {
 	lyricConfigWarned bool
 	lrclib            *lrclib.Client
 
-	searchEditing bool
-	searchInput   string
-	searchKeyword string
-	searchResults []source.Candidate
-	localResults  []store.Song
-	searchMode    searchMode
-	searchIdx     int
-	searchBusy    bool
-	searchPage    int
-	searchPages   int
-	searchSource  source.ID // 空表示全部音源
+	searchEditing      bool
+	searchInput        string
+	searchKeyword      string
+	searchResults      []source.Candidate
+	searchTypedEntries []source.BrowseEntry
+	searchTypedHasMore bool
+	searchKind         source.SearchKind
+	localResults       []store.Song
+	searchMode         searchMode
+	searchIdx          int
+	searchBusy         bool
+	searchPage         int
+	searchPages        int
+	searchSource       source.ID // 空表示全部音源
 
 	downloads *downloader.Manager
 
@@ -902,8 +905,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				seen["remote:"+item.RemoteID] = true
 			}
 		}
+		if hasNetEaseProgram(m.picker.songsForAdd()) {
+			return m, nil
+		}
 		for _, p := range msg.items {
-			if seen[p.ID] || seen["remote:"+p.RemoteID] {
+			if app.IsReadOnlyRemoteID(p.RemoteID) || seen[p.ID] || seen["remote:"+p.RemoteID] {
 				continue
 			}
 			m.picker.items = append(m.picker.items, playlistTarget{
@@ -960,7 +966,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case searchMsg:
-		if msg.keyword != m.searchKeyword || msg.page != m.searchPage || msg.source != m.searchSource {
+		if msg.keyword != m.searchKeyword || msg.page != m.searchPage || msg.source != m.searchSource ||
+			source.ParseSearchKind(string(msg.kind)) != m.activeSearchKind() {
 			return m, nil
 		}
 		m.searchBusy = false
@@ -968,6 +975,21 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setError(msg.err)
 			return m, nil
 		}
+		if source.ParseSearchKind(string(msg.kind)) != source.SearchTracks {
+			m.searchResults = nil
+			m.searchTypedEntries = msg.typedEntries
+			m.searchTypedHasMore = msg.hasMore
+			m.searchPages = 0
+			m.searchIdx = 0
+			if msg.warn != nil {
+				m.setNotice(msg.warn.Error(), true)
+			} else if len(msg.typedEntries) == 0 {
+				m.setNotice("没有搜到结果", false)
+			}
+			return m, nil
+		}
+		m.searchTypedEntries = nil
+		m.searchTypedHasMore = false
 		m.searchResults = msg.candidates
 		m.searchPages = msg.pages
 		m.searchIdx = 0
@@ -1578,6 +1600,8 @@ func (m *Model) openLocalSearch(mode searchMode) {
 	m.searchIdx = 0
 	m.searchBusy = false
 	m.searchResults = nil
+	m.searchTypedEntries = nil
+	m.searchTypedHasMore = false
 	m.searchPage = 1
 	m.searchPages = 0
 }
@@ -1905,8 +1929,8 @@ func (m *Model) handleSearchKey(key tea.Key) (tea.Model, tea.Cmd) {
 		return m, m.enqueueLocalResult(m.searchIdx)
 	case m.match(keymap.PlayNext, key):
 		if m.searchMode == searchSource {
-			if m.searchIdx >= 0 && m.searchIdx < len(m.searchResults) {
-				return m, m.insertNext(m.searchResultSong(m.searchIdx))
+			if song, ok := m.selectedSearchSong(m.searchIdx); ok {
+				return m, m.insertNext(song)
 			}
 			return m, nil
 		}
@@ -1919,12 +1943,89 @@ func (m *Model) handleSearchKey(key tea.Key) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, m.cycleSearchSource()
+	case isCtrl(key, 'g'):
+		return m, m.cycleSearchKind()
 	}
 	return m.handleCommonPlaybackKey(key)
 }
 
+func (m *Model) activeSearchKind() source.SearchKind {
+	if m.searchMode != searchSource {
+		return source.SearchTracks
+	}
+	return source.ParseSearchKind(string(m.searchKind))
+}
+
+func searchKindLabel(kind source.SearchKind) string {
+	switch source.ParseSearchKind(string(kind)) {
+	case source.SearchRadios:
+		return "播客"
+	case source.SearchPrograms:
+		return "声音"
+	default:
+		return "歌曲"
+	}
+}
+
+func (m *Model) supportsTypedSearch() bool {
+	if m.sources == nil {
+		return false
+	}
+	if m.searchSource != "" {
+		_, ok := m.sources.Get(m.searchSource).(source.TypedSearcher)
+		return ok
+	}
+	for _, src := range m.sources.All() {
+		if _, ok := src.(source.TypedSearcher); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) cycleSearchKind() tea.Cmd {
+	if m.searchMode != searchSource {
+		m.setNotice("ctrl+g 仅用于音源搜索切换歌曲/播客/声音", false)
+		return nil
+	}
+	if !m.supportsTypedSearch() {
+		m.searchKind = source.SearchTracks
+		m.searchTypedEntries = nil
+		m.searchTypedHasMore = false
+		label := "当前音源"
+		if m.searchSource != "" {
+			label = m.sourceName(m.searchSource)
+		}
+		m.setNotice(label+"仅支持歌曲搜索", false)
+		return nil
+	}
+	switch m.activeSearchKind() {
+	case source.SearchTracks:
+		m.searchKind = source.SearchRadios
+	case source.SearchRadios:
+		m.searchKind = source.SearchPrograms
+	default:
+		m.searchKind = source.SearchTracks
+	}
+	m.searchPage = 1
+	m.searchPages = 0
+	m.searchResults = nil
+	m.searchTypedEntries = nil
+	m.searchTypedHasMore = false
+	m.searchIdx = 0
+	if !m.searchEditing && strings.TrimSpace(m.searchKeyword) != "" {
+		m.searchBusy = true
+		return m.searchCmd(m.searchKeyword, 1)
+	}
+	m.setNotice("搜索类型："+searchKindLabel(m.searchKind), false)
+	return nil
+}
+
 func (m *Model) currentSearchLen() int {
 	if m.searchMode == searchSource {
+		if m.activeSearchKind() != source.SearchTracks {
+			return len(m.searchTypedEntries)
+		}
 		return len(m.searchResults)
 	}
 	return len(m.localResults)
@@ -1938,6 +2039,8 @@ func (m *Model) toggleSearchScope() tea.Cmd {
 		m.searchPage = 1
 		m.searchPages = 0
 		m.searchResults = nil
+		m.searchTypedEntries = nil
+		m.searchTypedHasMore = false
 		m.searchIdx = 0
 		m.searchBusy = true
 		return m.searchCmd(m.searchKeyword, 1)
@@ -2065,6 +2168,9 @@ func (m *Model) cycleSearchSource() tea.Cmd {
 		}
 	}
 	m.searchSource = order[(idx+1)%len(order)]
+	if !m.supportsTypedSearch() {
+		m.searchKind = source.SearchTracks
+	}
 	label := "全部音源"
 	if m.searchSource != "" {
 		label = m.sourceName(m.searchSource)
@@ -2072,6 +2178,8 @@ func (m *Model) cycleSearchSource() tea.Cmd {
 	m.searchPage = 1
 	m.searchPages = 0
 	m.searchResults = nil
+	m.searchTypedEntries = nil
+	m.searchTypedHasMore = false
 	m.searchIdx = 0
 	if m.searchKeyword != "" {
 		m.searchBusy = true
@@ -2091,7 +2199,12 @@ func (m *Model) changeSearchPage(delta int) tea.Cmd {
 		m.setNotice("已经是第一页", false)
 		return nil
 	}
-	if m.searchPages > 0 && target > m.searchPages {
+	if m.activeSearchKind() != source.SearchTracks {
+		if delta > 0 && !m.searchTypedHasMore {
+			m.setNotice("已经是最后一页", false)
+			return nil
+		}
+	} else if m.searchPages > 0 && target > m.searchPages {
 		m.setNotice("已经是最后一页", false)
 		return nil
 	}
@@ -2104,6 +2217,9 @@ func (m *Model) handleSearchInput(key tea.Key) (tea.Model, tea.Cmd) {
 	if isCtrl(key, 'c') {
 		m.shutdown()
 		return m, tea.Quit
+	}
+	if isCtrl(key, 'g') && m.searchMode == searchSource {
+		return m, m.cycleSearchKind()
 	}
 	if key.Code == tea.KeyTab {
 		m.searchEditing = false
@@ -2119,6 +2235,8 @@ func (m *Model) handleSearchInput(key tea.Key) (tea.Model, tea.Cmd) {
 			m.searchPage = 1
 			m.searchPages = 0
 			m.searchResults = nil
+			m.searchTypedEntries = nil
+			m.searchTypedHasMore = false
 			if keyword == "" {
 				m.searchBusy = false
 				return m, nil
@@ -2128,6 +2246,8 @@ func (m *Model) handleSearchInput(key tea.Key) (tea.Model, tea.Cmd) {
 		}
 		m.searchBusy = false
 		m.searchResults = nil
+		m.searchTypedEntries = nil
+		m.searchTypedHasMore = false
 		return m, m.runLocalSearch()
 	case tea.KeyEscape:
 		m.searchEditing = false
@@ -2334,6 +2454,23 @@ func (m *Model) searchResultSong(idx int) store.Song {
 	return app.SongFromTrack(m.searchResults[idx].Track)
 }
 
+func (m *Model) selectedSearchSong(idx int) (store.Song, bool) {
+	if m.activeSearchKind() != source.SearchTracks {
+		if idx < 0 || idx >= len(m.searchTypedEntries) {
+			return store.Song{}, false
+		}
+		entry := m.searchTypedEntries[idx]
+		if entry.Track == nil {
+			return store.Song{}, false
+		}
+		return app.SongFromTrack(*entry.Track), true
+	}
+	if idx < 0 || idx >= len(m.searchResults) {
+		return store.Song{}, false
+	}
+	return m.searchResultSong(idx), true
+}
+
 // playPlaylistFromMenu 播放右键菜单选中的歌单：必要时先切过去，
 // 曲目还在异步载入时等 songsMsg 到达后自动从头播放。
 func (m *Model) playPlaylistFromMenu(idx int) tea.Cmd {
@@ -2424,6 +2561,30 @@ func (m *Model) playQueueIndex(idx int) tea.Cmd {
 }
 
 func (m *Model) playSearchResult(idx int) tea.Cmd {
+	if m.activeSearchKind() != source.SearchTracks {
+		if idx < 0 || idx >= len(m.searchTypedEntries) {
+			return nil
+		}
+		entry := m.searchTypedEntries[idx]
+		if entry.Track == nil {
+			if entry.Ref.Source != "" && entry.Ref.Kind != "" {
+				return m.enterBrowse(entry.Ref)
+			}
+			return nil
+		}
+		song := app.SongFromTrack(*entry.Track)
+		if m.isDaemonClient() {
+			return m.daemonPlaySong(song, 0)
+		}
+		song = m.ensureStored(song)
+		m.withQueueChange("enqueue", func(c *player.Controller) {
+			c.SetIndex(c.Enqueue(song))
+		})
+		m.queueCursor = m.queueIdx
+		m.setPlayingPlaylist("")
+		m.persistQueue()
+		return m.playSong(song)
+	}
 	if idx < 0 || idx >= len(m.searchResults) {
 		return nil
 	}
@@ -2986,10 +3147,11 @@ func (m *Model) addCurrentToPlaylist() tea.Cmd {
 }
 
 func (m *Model) addSearchResultToPlaylist(idx int) tea.Cmd {
-	if idx < 0 || idx >= len(m.searchResults) {
+	song, ok := m.selectedSearchSong(idx)
+	if !ok {
 		return nil
 	}
-	return m.openAddSongPicker(m.searchResultSong(idx))
+	return m.openAddSongPicker(song)
 }
 
 func (m *Model) enqueueCurrent() tea.Cmd {
@@ -3000,10 +3162,11 @@ func (m *Model) enqueueCurrent() tea.Cmd {
 }
 
 func (m *Model) enqueueSearchResult(idx int) tea.Cmd {
-	if idx < 0 || idx >= len(m.searchResults) {
+	song, ok := m.selectedSearchSong(idx)
+	if !ok {
 		return nil
 	}
-	return m.enqueueSong(m.searchResultSong(idx))
+	return m.enqueueSong(song)
 }
 
 func (m *Model) enqueueSong(song store.Song) tea.Cmd {
