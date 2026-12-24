@@ -75,9 +75,11 @@ func TestRPCHelloAdvertisesAvailableMethods(t *testing.T) {
 			!slices.Contains(caps.Query, "library.lyrics.get") ||
 			!slices.Contains(caps.Query, "library.tags.get") ||
 			!slices.Contains(caps.Query, "library.tags.untagged") ||
+			!slices.Contains(caps.Query, "library.alias.get") ||
 			!slices.Contains(caps.Query, "search.semantic") ||
 			slices.Contains(caps.Command, "player.next") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "library.tags.set") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "library.alias.set") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, MethodCoreShutdown) != (access == AccessCommand) {
 			t.Fatalf("capabilities for %v = %+v", access, caps)
 		}

@@ -72,6 +72,12 @@ func TestParseBVID(t *testing.T) {
 		"https://www.bilibili.com/video/BV1GJ411x7h7":      "BV1GJ411x7h7",
 		"https://www.bilibili.com/video/BV1GJ411x7h7/?p=2": "BV1GJ411x7h7",
 		"  BV1GJ411x7h7  ": "BV1GJ411x7h7",
+		"av170001":         "BV17x411w7KC",
+		"AV2":              "BV1xx411c7mD",
+		"  av455017605  ":  "BV1Q541167Qg",
+		"https://www.bilibili.com/video/av170001":      "BV17x411w7KC",
+		"https://www.bilibili.com/video/av170001/?p=2": "BV17x411w7KC",
+		"https://m.bilibili.com/video/AV2":             "BV1xx411c7mD",
 	}
 	for input, want := range cases {
 		got, err := ParseBVID(input)
@@ -82,8 +88,72 @@ func TestParseBVID(t *testing.T) {
 			t.Fatalf("%q -> %q，期望 %q", input, got, want)
 		}
 	}
-	if _, err := ParseBVID("https://example.com/nothing"); err == nil {
-		t.Fatal("非法输入应报错")
+	for _, bad := range []string{
+		"https://example.com/nothing",
+		"av0",
+		"av-1",
+		"avabc",
+		"",
+		"bilibili:video-parts:BV1GJ411x7h7",
+		"bilibili:season:123:456",
+		"netease:playlist:12345",
+	} {
+		if _, err := ParseBVID(bad); err == nil {
+			t.Fatalf("非法输入 %q 应报错", bad)
+		}
+	}
+}
+
+func TestVideoInfoParsesPartCountAndUGCSeason(t *testing.T) {
+	c := newMockBiliClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/x/web-interface/view" {
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"code":0,"data":{
+			"aid":170001,"bvid":"BV17x411w7KC","videos":2,"title":"现场全集","pic":"//i0.hdslb.com/v.jpg","duration":500,
+			"owner":{"mid":42,"name":"乐队"},
+			"pages":[
+				{"cid":1001,"page":1,"part":"开场曲","duration":200},
+				{"cid":1002,"page":2,"part":"安可曲","duration":300}
+			],
+			"ugc_season":{
+				"id":888,"title":"巡演合集","cover":"//i0.hdslb.com/season.jpg","intro":"巡演记录","mid":42,"ep_count":5,
+				"sections":[{
+					"id":999,"title":"正片",
+					"episodes":[{
+						"aid":170001,"bvid":"BV17x411w7KC","cid":1001,"title":"上海站",
+						"arc":{"pic":"http://i0.hdslb.com/ep1.jpg","duration":200},
+						"page":{"cid":1001,"page":1,"duration":200}
+					}]
+				}]
+			}
+		}}`))
+	})
+
+	v, err := c.VideoInfo(context.Background(), "BV17x411w7KC")
+	if err != nil {
+		t.Fatalf("VideoInfo failed: %v", err)
+	}
+	if v.PartCount != 2 || len(v.Pages) != 2 {
+		t.Fatalf("PartCount=%d pages=%d, want 2", v.PartCount, len(v.Pages))
+	}
+	if v.Season == nil || v.Season.SeasonID != 888 || v.Season.Title != "巡演合集" || v.Season.Cover != "https://i0.hdslb.com/season.jpg" || v.Season.EpCount != 5 || len(v.Season.Sections) != 1 || len(v.Season.Sections[0].Episodes) != 1 {
+		t.Fatalf("unexpected season: %+v", v.Season)
+	}
+	ep := v.Season.Sections[0].Episodes[0]
+	if ep.BVID != "BV17x411w7KC" || ep.CID != 1001 || ep.Page != 1 || ep.Duration != 200 || ep.Cover != "https://i0.hdslb.com/ep1.jpg" {
+		t.Fatalf("unexpected episode: %+v", ep)
+	}
+}
+
+func TestWBISignedQueryRespectsCanceledContext(t *testing.T) {
+	c := newMockBiliClient(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Fatalf("canceled ctx should not send HTTP request: %s", r.URL.Path)
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := c.signedQuery(ctx, nil); err == nil {
+		t.Fatal("expected error for canceled context")
 	}
 }
 

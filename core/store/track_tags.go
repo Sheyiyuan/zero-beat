@@ -252,16 +252,21 @@ LIMIT ? OFFSET ?`, limit, offset)
 	if err != nil {
 		return nil, 0, fmt.Errorf("store: 读取未打标曲目: %w", err)
 	}
-	defer rows.Close()
 	out := make([]Song, 0, limit)
 	for rows.Next() {
 		song, err := scanSong(rows)
 		if err != nil {
+			rows.Close()
 			return nil, 0, err
 		}
 		out = append(out, song)
 	}
 	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, 0, err
+	}
+	rows.Close()
+	if err := s.attachCustomTitles(out); err != nil {
 		return nil, 0, err
 	}
 	return out, total, nil
@@ -334,10 +339,12 @@ func (s *Store) SearchTracksSemantic(filter SemanticSearchFilter) ([]SemanticSea
 	querySQL := `
 SELECT s.id, s.source, s.remote_id, s.bvid, s.page, s.cid, s.title, s.artist, s.album, s.duration, s.cover, s.added_at,
        COALESCE(t.tags_json, '[]'), COALESCE(t.summary, ''), COALESCE(t.instrumental, -1), COALESCE(t.energy, ''),
-       COALESCE(l.plain_text, ''), COALESCE(l.synced_lrc, '')
+       COALESCE(l.plain_text, ''), COALESCE(l.synced_lrc, ''),
+       COALESCE(ct.value, '')
 FROM songs s
 LEFT JOIN track_tags t ON t.song_id = s.id
-LEFT JOIN lyric_cache l ON l.song_id = s.id`
+LEFT JOIN lyric_cache l ON l.song_id = s.id
+LEFT JOIN settings ct ON ct.key = 'custom_title:' || s.id`
 	if len(where) > 0 {
 		querySQL += ` WHERE ` + strings.Join(where, ` AND `)
 	}
@@ -359,18 +366,21 @@ LEFT JOIN lyric_cache l ON l.song_id = s.id`
 			energy       string
 			plainText    string
 			syncedLRC    string
+			customTitle  string
 		)
 		if err := rows.Scan(
 			&song.ID, &song.Source, &song.RemoteID, &song.BVID, &song.Page, &song.CID,
 			&song.Title, &song.Artist, &song.Album, &song.Duration, &song.Cover, &added,
 			&tagsJSON, &summary, &instrumental, &energy,
 			&plainText, &syncedLRC,
+			&customTitle,
 		); err != nil {
 			return nil, 0, fmt.Errorf("store: 解析语义检索结果: %w", err)
 		}
 		if allowedIDs != nil && !allowedIDs[song.ID] {
 			continue
 		}
+		song.CustomTitle = strings.TrimSpace(customTitle)
 		song.AddedAt = time.Unix(added, 0)
 		candidates = append(candidates, semanticCandidate{
 			song:         song,
@@ -441,6 +451,7 @@ LEFT JOIN lyric_cache l ON l.song_id = s.id`
 		// 2. 关键词多词 AND 匹配与打分
 		if len(terms) > 0 {
 			lowerTitle := strings.ToLower(c.song.Title)
+			lowerCustomTitle := strings.ToLower(strings.TrimSpace(c.song.CustomTitle))
 			lowerArtist := strings.ToLower(c.song.Artist)
 			lowerAlbum := strings.ToLower(c.song.Album)
 			lowerSummary := strings.ToLower(c.summary)
@@ -469,12 +480,12 @@ LEFT JOIN lyric_cache l ON l.song_id = s.id`
 					termMatched = true
 				}
 
-				// 标题匹配
-				if lowerTitle == term {
+				// 标题/歌名别名匹配
+				if (lowerCustomTitle != "" && lowerCustomTitle == term) || lowerTitle == term {
 					score += 100
 					matchedFieldsMap["title"] = true
 					termMatched = true
-				} else if strings.Contains(lowerTitle, term) {
+				} else if (lowerCustomTitle != "" && strings.Contains(lowerCustomTitle, term)) || strings.Contains(lowerTitle, term) {
 					score += 70
 					matchedFieldsMap["title"] = true
 					termMatched = true
@@ -523,9 +534,9 @@ LEFT JOIN lyric_cache l ON l.song_id = s.id`
 
 			// 整句/短语加权
 			if len(terms) > 1 {
-				if lowerTitle == lowerQuery || tagLowerSet[lowerQuery] {
+				if (lowerCustomTitle != "" && lowerCustomTitle == lowerQuery) || lowerTitle == lowerQuery || tagLowerSet[lowerQuery] {
 					score += 50
-				} else if strings.Contains(lowerTitle, lowerQuery) {
+				} else if (lowerCustomTitle != "" && strings.Contains(lowerCustomTitle, lowerQuery)) || strings.Contains(lowerTitle, lowerQuery) {
 					score += 20
 				}
 				if lowerSummary != "" && strings.Contains(lowerSummary, lowerQuery) {

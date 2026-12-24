@@ -319,7 +319,7 @@ func (s *Service) autoLyrics(ctx context.Context, song store.Song) ([]lyrics.Lin
 			}
 		}
 	}
-	if song.Title != "" {
+	if s.effectiveSongTitle(song) != "" {
 		if lines, label, ok := s.lrclibFallback(ctx, song); ok {
 			return lines, label
 		}
@@ -330,7 +330,7 @@ func (s *Service) autoLyrics(ctx context.Context, song store.Song) ([]lyrics.Lin
 // lrclibFallback 用本地/平台元数据查 LRCLIB，只接受带时间轴的结果。
 func (s *Service) lrclibFallback(ctx context.Context, song store.Song) ([]lyrics.Line, string, bool) {
 	res, ok, err := s.lrclibClient().Lookup(ctx, lrclib.Track{
-		Title:    song.Title,
+		Title:    s.effectiveSongTitle(song),
 		Artist:   song.Artist,
 		Duration: time.Duration(song.Duration) * time.Second,
 	})
@@ -465,9 +465,10 @@ func (s *Service) ClearLyricBinding(songID string) error {
 // filter 为空表示全部，否则只查指定来源（netease / lrclib）。两个来源互不
 // 阻塞：一边失败只影响它自己的候选。
 func (s *Service) SearchLyricCandidates(ctx context.Context, song store.Song, query, filter string) ([]LyricCandidate, error) {
+	song = s.withCustomTitle(song)
 	query = strings.TrimSpace(query)
 	if query == "" {
-		query = lrclib.CleanTitle(song.Title)
+		query = lrclib.CleanTitle(song.DisplayTitle())
 	}
 	if query == "" {
 		return nil, fmt.Errorf("请先输入歌名")
@@ -548,7 +549,7 @@ func rankCandidates(song store.Song, cands []LyricCandidate) []LyricCandidate {
 
 // closeness 给候选打接近度分：歌名完全一致最重要，歌手与时长做加权。
 func closeness(song store.Song, c LyricCandidate) int {
-	wantTitle := lyricsKey(song.Title)
+	wantTitle := lyricsKey(song.DisplayTitle())
 	gotTitle := lyricsKey(c.Title)
 	score := 0
 	switch {

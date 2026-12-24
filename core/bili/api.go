@@ -50,7 +50,7 @@ func (c *Client) Search(ctx context.Context, keyword string, page int) ([]Search
 		"page":        {strconv.Itoa(page)},
 		"page_size":   {"30"},
 	}
-	signed, err := c.signedQuery(params)
+	signed, err := c.signedQuery(ctx, params)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -121,11 +121,12 @@ func (c *Client) doSearch(ctx context.Context, path string, params url.Values) (
 	return items, pages, nil
 }
 
-// VideoInfo 拉取视频与分 P 信息。
+// VideoInfo 拉取视频与分 P 信息（含所属合集 ugc_season）。
 func (c *Client) VideoInfo(ctx context.Context, bvid string) (Video, error) {
 	var data struct {
 		Aid      int64  `json:"aid"`
 		BVID     string `json:"bvid"`
+		Videos   int    `json:"videos"`
 		Title    string `json:"title"`
 		Pic      string `json:"pic"`
 		Duration int64  `json:"duration"`
@@ -139,6 +140,37 @@ func (c *Client) VideoInfo(ctx context.Context, bvid string) (Video, error) {
 			Part     string `json:"part"`
 			Duration int64  `json:"duration"`
 		} `json:"pages"`
+		UGCSeason *struct {
+			ID       int64  `json:"id"`
+			SeasonID int64  `json:"season_id"`
+			Title    string `json:"title"`
+			Cover    string `json:"cover"`
+			Intro    string `json:"intro"`
+			Mid      int64  `json:"mid"`
+			EpCount  int    `json:"ep_count"`
+			Sections []struct {
+				ID       int64  `json:"id"`
+				Title    string `json:"title"`
+				Episodes []struct {
+					Aid      int64  `json:"aid"`
+					BVID     string `json:"bvid"`
+					CID      int64  `json:"cid"`
+					Title    string `json:"title"`
+					Duration int64  `json:"duration"`
+					Cover    string `json:"cover"`
+					Pic      string `json:"pic"`
+					Arc      struct {
+						Pic      string `json:"pic"`
+						Duration int64  `json:"duration"`
+					} `json:"arc"`
+					Page struct {
+						CID      int64 `json:"cid"`
+						Page     int   `json:"page"`
+						Duration int64 `json:"duration"`
+					} `json:"page"`
+				} `json:"episodes"`
+			} `json:"sections"`
+		} `json:"ugc_season"`
 	}
 	if err := c.getJSON(ctx, c.apiBase()+"/x/web-interface/view?bvid="+url.QueryEscape(bvid), videoReferer(bvid), &data); err != nil {
 		return Video{}, err
@@ -157,6 +189,75 @@ func (c *Client) VideoInfo(ctx context.Context, bvid string) (Video, error) {
 	}
 	if len(v.Pages) == 0 {
 		return Video{}, fmt.Errorf("bilibili: 视频 %s 没有分 P 信息", bvid)
+	}
+	v.PartCount = len(v.Pages)
+	if data.Videos > v.PartCount {
+		v.PartCount = data.Videos
+	}
+	if raw := data.UGCSeason; raw != nil {
+		seasonID := raw.ID
+		if seasonID <= 0 {
+			seasonID = raw.SeasonID
+		}
+		if seasonID > 0 {
+			season := &UGCSeason{
+				SeasonID: seasonID,
+				Title:    strings.TrimSpace(raw.Title),
+				Cover:    normalizeURL(strings.TrimSpace(raw.Cover)),
+				Intro:    strings.TrimSpace(raw.Intro),
+				Mid:      raw.Mid,
+				EpCount:  raw.EpCount,
+			}
+			if season.Mid <= 0 {
+				season.Mid = v.OwnerID
+			}
+			totalEps := 0
+			for _, sec := range raw.Sections {
+				outSec := UGCSeasonSection{
+					ID:    sec.ID,
+					Title: strings.TrimSpace(sec.Title),
+				}
+				for _, ep := range sec.Episodes {
+					epCID := ep.CID
+					if epCID <= 0 {
+						epCID = ep.Page.CID
+					}
+					epPage := ep.Page.Page
+					if epPage <= 0 {
+						epPage = 1
+					}
+					epDur := ep.Page.Duration
+					if epDur <= 0 {
+						epDur = ep.Arc.Duration
+					}
+					if epDur <= 0 {
+						epDur = ep.Duration
+					}
+					epCover := strings.TrimSpace(ep.Arc.Pic)
+					if epCover == "" {
+						epCover = strings.TrimSpace(ep.Cover)
+					}
+					if epCover == "" {
+						epCover = strings.TrimSpace(ep.Pic)
+					}
+					outSec.Episodes = append(outSec.Episodes, UGCSeasonEpisode{
+						Aid:      ep.Aid,
+						BVID:     strings.TrimSpace(ep.BVID),
+						CID:      epCID,
+						Title:    strings.TrimSpace(ep.Title),
+						Page:     epPage,
+						Duration: epDur,
+						Cover:    normalizeURL(epCover),
+					})
+				}
+				totalEps += len(outSec.Episodes)
+				season.Sections = append(season.Sections, outSec)
+			}
+			if season.EpCount <= 0 {
+				season.EpCount = totalEps
+			}
+			v.Season = season
+		}
 	}
 	return v, nil
 }

@@ -34,9 +34,12 @@ func (s *Store) SampleSongs(playlistID string, limit int) ([]Song, int, error) {
 		if err != nil {
 			return nil, 0, fmt.Errorf("store: 随机抽样曲库: %w", err)
 		}
-		defer rows.Close()
 		songs, err := scanSampleSongs(rows)
+		rows.Close()
 		if err != nil {
+			return nil, 0, err
+		}
+		if err := s.attachCustomTitles(songs); err != nil {
 			return nil, 0, err
 		}
 		return songs, total, nil
@@ -64,9 +67,12 @@ func (s *Store) SampleSongs(playlistID string, limit int) ([]Song, int, error) {
 		if err != nil {
 			return nil, 0, fmt.Errorf("store: 随机抽样歌单: %w", err)
 		}
-		defer rows.Close()
 		songs, err := scanSampleSongs(rows)
+		rows.Close()
 		if err != nil {
+			return nil, 0, err
+		}
+		if err := s.attachCustomTitles(songs); err != nil {
 			return nil, 0, err
 		}
 		return songs, total, nil

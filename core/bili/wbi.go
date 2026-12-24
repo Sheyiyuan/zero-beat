@@ -89,15 +89,15 @@ type wbiImg struct {
 }
 
 // signedQuery 取（或刷新）mixin key 后返回已签名参数。
-func (c *Client) signedQuery(params url.Values) (url.Values, error) {
-	key, err := c.currentMixinKey()
+func (c *Client) signedQuery(ctx context.Context, params url.Values) (url.Values, error) {
+	key, err := c.currentMixinKey(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return signParams(params, key, time.Now()), nil
 }
 
-func (c *Client) currentMixinKey() (string, error) {
+func (c *Client) currentMixinKey(ctx context.Context) (string, error) {
 	c.wbiMu.Lock()
 	if c.wbiKey != "" && time.Since(c.wbiTime) < 6*time.Hour {
 		key := c.wbiKey
@@ -106,7 +106,9 @@ func (c *Client) currentMixinKey() (string, error) {
 	}
 	c.wbiMu.Unlock()
 
-	ctx := context.Background()
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	c.ensureBuvid(ctx)
 	env, err := c.rawEnvelope(ctx, c.apiBase()+"/x/web-interface/nav", "https://www.bilibili.com")
 	if err != nil {

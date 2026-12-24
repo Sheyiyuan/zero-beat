@@ -248,6 +248,7 @@ func TestSchemaEnumsBrowseAndSearchKinds(t *testing.T) {
 		"daily", "radar", "toplist", "fm",
 		"radio-sub", "radio-recommend", "radio-categories", "radio-category", "radio-programs",
 		"popular", "ranking", "region", "regions",
+		"video-parts", "season", "series", "favorite", "watch-later", "collected", "user-collections",
 	}
 	wantSearch := []string{"track", "radio", "program"}
 	found := map[string][]string{}

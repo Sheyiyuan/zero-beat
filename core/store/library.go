@@ -142,7 +142,11 @@ FROM songs WHERE source = 'local' AND remote_id = ?`, metaKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Song{}, ErrNotFound
 	}
-	return song, err
+	if err != nil {
+		return Song{}, err
+	}
+	song.CustomTitle = s.CustomTitle(song.ID)
+	return song, nil
 }
 
 // LocalSongs 列出全部本地曲目，供歌词绑定里「选本机曲目」等场景使用。
@@ -156,16 +160,24 @@ FROM songs WHERE source = 'local' ORDER BY lower(artist), lower(title), id LIMIT
 	if err != nil {
 		return nil, fmt.Errorf("store: 列出本地曲目: %w", err)
 	}
-	defer rows.Close()
 	var out []Song
 	for rows.Next() {
 		song, err := scanSong(rows)
 		if err != nil {
+			rows.Close()
 			return nil, err
 		}
 		out = append(out, song)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if err := s.attachCustomTitles(out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // ReplaceLibraryItems 在单事务内替换文件夹歌单的物化内容与文件索引。

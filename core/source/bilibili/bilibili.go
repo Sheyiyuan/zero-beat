@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/sheyiyuan/zero-beat/core/bili"
@@ -16,6 +17,7 @@ import (
 // Source 是 B 站音源。
 var (
 	_ source.PlaylistWriter       = (*Source)(nil)
+	_ source.PagedPlaylistReader  = (*Source)(nil)
 	_ source.CoverHeadersProvider = (*Source)(nil)
 	_ source.CommentReader        = (*Source)(nil)
 	_ source.CommentReplyReader   = (*Source)(nil)
@@ -194,10 +196,8 @@ func (s *Source) Resolve(ctx context.Context, ref source.Ref, quality source.Qua
 		}
 		cid = chosen.CID
 		track.CID = cid
-		track.Title = info.Title
-		if chosen.Page > 1 && chosen.Part != "" {
-			track.Title = info.Title + " · " + chosen.Part
-		}
+		track.PartCount = len(info.Pages)
+		track.Title, track.Album = formatPartTitle(info.Title, chosen.Part, chosen.Page, len(info.Pages))
 		track.Artist = info.Owner
 		track.Cover = info.Cover
 		if chosen.Duration > 0 {
@@ -335,49 +335,340 @@ func commentAuthorRef(id string) source.BrowseRef {
 	return source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseUser, ID: id}
 }
 
+// formatPartTitle 规范化分 P 曲目的主标题与专辑名（视频标题）。
+//
+// 当多 P 视频的分 P 名具有实质内容（非空、不同于视频标题、非纯数字或 P<数字> 占位）时，
+// 使用分 P 名作为主标题、视频标题作为专辑名；否则以视频标题为主标题，多 P 且第 2 P 起补齐 P<page>。
+func formatPartTitle(videoTitle, partTitle string, page, totalPages int) (title, album string) {
+	videoTitle = strings.TrimSpace(videoTitle)
+	partTitle = strings.TrimSpace(partTitle)
+	if totalPages <= 1 {
+		return videoTitle, ""
+	}
+	if !isPlaceholderPartTitle(partTitle, videoTitle) {
+		return partTitle, videoTitle
+	}
+	if page > 1 {
+		return fmt.Sprintf("%s · P%d", videoTitle, page), videoTitle
+	}
+	return videoTitle, ""
+}
+
+func isPlaceholderPartTitle(part, videoTitle string) bool {
+	if part == "" || part == videoTitle {
+		return true
+	}
+	trimmed := part
+	if (trimmed[0] == 'P' || trimmed[0] == 'p') && len(trimmed) > 1 {
+		trimmed = trimmed[1:]
+	}
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] < '0' || trimmed[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+type remotePlaylistKind int
+
+const (
+	remotePlaylistInvalid remotePlaylistKind = iota
+	remotePlaylistFavorite
+	remotePlaylistSeason
+	remotePlaylistSeries
+	remotePlaylistWatchLater
+)
+
+type parsedRemotePlaylist struct {
+	kind    remotePlaylistKind
+	mediaID int64
+	mid     int64
+	id      int64
+}
+
+func parseRemotePlaylistID(remoteID string) parsedRemotePlaylist {
+	raw := strings.TrimSpace(remoteID)
+	if raw == "" {
+		return parsedRemotePlaylist{}
+	}
+	if raw == "watchlater" {
+		return parsedRemotePlaylist{kind: remotePlaylistWatchLater}
+	}
+	if rest, ok := strings.CutPrefix(raw, "season:"); ok {
+		mid, id, ok := parseCompositeID(rest)
+		if ok {
+			return parsedRemotePlaylist{kind: remotePlaylistSeason, mid: mid, id: id}
+		}
+		return parsedRemotePlaylist{}
+	}
+	if rest, ok := strings.CutPrefix(raw, "series:"); ok {
+		mid, id, ok := parseCompositeID(rest)
+		if ok {
+			return parsedRemotePlaylist{kind: remotePlaylistSeries, mid: mid, id: id}
+		}
+		return parsedRemotePlaylist{}
+	}
+	if mediaID, err := strconv.ParseInt(raw, 10, 64); err == nil && mediaID > 0 {
+		return parsedRemotePlaylist{kind: remotePlaylistFavorite, mediaID: mediaID}
+	}
+	return parsedRemotePlaylist{}
+}
+
+func parseCompositeID(raw string) (int64, int64, bool) {
+	parts := strings.Split(strings.TrimSpace(raw), ":")
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	a, err1 := strconv.ParseInt(parts[0], 10, 64)
+	b, err2 := strconv.ParseInt(parts[1], 10, 64)
+	if err1 != nil || err2 != nil || a <= 0 || b <= 0 {
+		return 0, 0, false
+	}
+	return a, b, true
+}
+
 // RemotePlaylists 实现 source.Source。
 func (s *Source) RemotePlaylists(ctx context.Context) ([]source.Playlist, error) {
 	folders, err := s.client.FavoriteFolders(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]source.Playlist, 0, len(folders))
+	out := make([]source.Playlist, 0, len(folders)+1)
+	seen := make(map[string]bool, len(folders)+1)
 	for _, f := range folders {
 		remoteID := strconv.FormatInt(f.MediaID, 10)
+		id := "bili-fav-" + remoteID
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
 		out = append(out, source.Playlist{
-			ID:       "bili-fav-" + remoteID,
+			ID:       id,
 			Source:   source.Bilibili,
 			RemoteID: remoteID,
 			Title:    f.Title,
 			Count:    f.Count,
 		})
 	}
+
+	user := s.client.User()
+	if s.LoggedIn() || (user.LoggedIn && user.Mid > 0) {
+		if user.Mid > 0 {
+			const maxCollectedPages = 20
+			for page := 1; page <= maxCollectedPages; page++ {
+				collected, hasMore, cerr := s.client.CollectedFolders(ctx, user.Mid, page)
+				if cerr != nil {
+					// 订阅列表失败时温和降级，不阻断已创建收藏夹返回。
+					break
+				}
+				for _, cf := range collected {
+					if cf.Type == 21 {
+						if cf.Mid <= 0 || cf.ID <= 0 {
+							continue
+						}
+						id := fmt.Sprintf("bili-season-%d-%d", cf.Mid, cf.ID)
+						if seen[id] {
+							continue
+						}
+						seen[id] = true
+						out = append(out, source.Playlist{
+							ID:       id,
+							Source:   source.Bilibili,
+							RemoteID: fmt.Sprintf("season:%d:%d", cf.Mid, cf.ID),
+							Title:    cf.Title,
+							Count:    cf.MediaCount,
+							ReadOnly: true,
+						})
+						continue
+					}
+					if cf.ID <= 0 {
+						continue
+					}
+					remoteID := strconv.FormatInt(cf.ID, 10)
+					id := "bili-fav-" + remoteID
+					if seen[id] {
+						continue
+					}
+					seen[id] = true
+					out = append(out, source.Playlist{
+						ID:       id,
+						Source:   source.Bilibili,
+						RemoteID: remoteID,
+						Title:    cf.Title,
+						Count:    cf.MediaCount,
+						ReadOnly: true,
+					})
+				}
+				if !hasMore {
+					break
+				}
+			}
+		}
+		if !seen["bili-watchlater"] {
+			out = append(out, source.Playlist{
+				ID:       "bili-watchlater",
+				Source:   source.Bilibili,
+				RemoteID: "watchlater",
+				Title:    "稍后再看",
+				Count:    0,
+				ReadOnly: true,
+			})
+		}
+	}
 	return out, nil
 }
 
-// PlaylistTracks 实现 source.Source。
+// PlaylistTracks 实现 source.Source，支持收藏夹、合集、系列与稍后再看，无 300 条硬上限。
 func (s *Source) PlaylistTracks(ctx context.Context, remoteID string) ([]source.Track, error) {
-	mediaID, err := strconv.ParseInt(remoteID, 10, 64)
-	if err != nil {
-		return nil, fmt.Errorf("bilibili: 收藏夹 ID 无效: %s", remoteID)
+	parsed := parseRemotePlaylistID(remoteID)
+	switch parsed.kind {
+	case remotePlaylistFavorite:
+		favs, err := s.client.AllFavorites(ctx, parsed.mediaID, 0)
+		if err != nil {
+			return nil, err
+		}
+		return convertFavItems(favs), nil
+	case remotePlaylistSeason:
+		return s.collectCollectionTracks(ctx, func(pageCtx context.Context, page int) (bili.CollectionPage, error) {
+			return s.client.SeasonArchives(pageCtx, parsed.mid, parsed.id, page)
+		})
+	case remotePlaylistSeries:
+		return s.collectCollectionTracks(ctx, func(pageCtx context.Context, page int) (bili.CollectionPage, error) {
+			return s.client.SeriesArchives(pageCtx, parsed.mid, parsed.id, page)
+		})
+	case remotePlaylistWatchLater:
+		videos, err := s.client.WatchLater(bili.WithBackground(ctx))
+		if err != nil {
+			return nil, err
+		}
+		return convertVideos(videos), nil
+	default:
+		return nil, fmt.Errorf("bilibili: 歌单 ID 无效: %s", remoteID)
 	}
-	favs, err := s.client.AllFavorites(ctx, mediaID, 300)
-	if err != nil {
-		return nil, err
+}
+
+func (s *Source) collectCollectionTracks(ctx context.Context, fetch func(context.Context, int) (bili.CollectionPage, error)) ([]source.Track, error) {
+	const maxCollectionPages = 500
+	bgCtx := bili.WithBackground(ctx)
+	var out []source.Track
+	for page := 1; page <= maxCollectionPages; page++ {
+		if err := bgCtx.Err(); err != nil {
+			return out, err
+		}
+		res, err := fetch(bgCtx, page)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, convertVideos(res.Videos)...)
+		if !res.HasMore || len(res.Videos) == 0 {
+			break
+		}
 	}
+	return out, nil
+}
+
+// PlaylistTracksPage 实现 source.PagedPlaylistReader，按页读取远端歌单曲目。
+func (s *Source) PlaylistTracksPage(ctx context.Context, remoteID string, page int) (source.PlaylistTrackPage, error) {
+	if page <= 0 {
+		page = 1
+	}
+	bgCtx := bili.WithBackground(ctx)
+	parsed := parseRemotePlaylistID(remoteID)
+	switch parsed.kind {
+	case remotePlaylistFavorite:
+		res, err := s.client.FavoritePageWithTotal(bgCtx, parsed.mediaID, page)
+		if err != nil {
+			return source.PlaylistTrackPage{}, err
+		}
+		return source.PlaylistTrackPage{
+			Tracks:  convertFavItems(res.Items),
+			Page:    page,
+			HasMore: res.HasMore,
+			Total:   res.Total,
+		}, nil
+	case remotePlaylistSeason:
+		res, err := s.client.SeasonArchives(bgCtx, parsed.mid, parsed.id, page)
+		if err != nil {
+			return source.PlaylistTrackPage{}, err
+		}
+		return source.PlaylistTrackPage{
+			Tracks:  convertVideos(res.Videos),
+			Page:    page,
+			HasMore: res.HasMore,
+			Total:   res.Total,
+		}, nil
+	case remotePlaylistSeries:
+		res, err := s.client.SeriesArchives(bgCtx, parsed.mid, parsed.id, page)
+		if err != nil {
+			return source.PlaylistTrackPage{}, err
+		}
+		return source.PlaylistTrackPage{
+			Tracks:  convertVideos(res.Videos),
+			Page:    page,
+			HasMore: res.HasMore,
+			Total:   res.Total,
+		}, nil
+	case remotePlaylistWatchLater:
+		if page > 1 {
+			return source.PlaylistTrackPage{Page: page, HasMore: false}, nil
+		}
+		videos, err := s.client.WatchLater(bgCtx)
+		if err != nil {
+			return source.PlaylistTrackPage{}, err
+		}
+		tracks := convertVideos(videos)
+		return source.PlaylistTrackPage{
+			Tracks:  tracks,
+			Page:    1,
+			HasMore: false,
+			Total:   len(tracks),
+		}, nil
+	default:
+		return source.PlaylistTrackPage{}, fmt.Errorf("bilibili: 歌单 ID 无效: %s", remoteID)
+	}
+}
+
+// PlaylistTrackOrder 实现 source.PagedPlaylistReader。
+func (s *Source) PlaylistTrackOrder(remoteID string) source.PlaylistOrder {
+	if parseRemotePlaylistID(remoteID).kind == remotePlaylistFavorite {
+		return source.PlaylistOrderNewest
+	}
+	return source.PlaylistOrderUnknown
+}
+
+func convertFavItems(favs []bili.FavItem) []source.Track {
 	out := make([]source.Track, 0, len(favs))
 	for _, f := range favs {
 		out = append(out, source.Track{
 			Source:     source.Bilibili,
 			ExternalID: f.BVID,
 			Page:       1,
+			PartCount:  f.PartCount,
 			Title:      f.Title,
 			Artist:     f.Artist,
 			Duration:   f.Duration,
 			Cover:      f.Cover,
 		})
 	}
-	return out, nil
+	return out
+}
+
+func convertVideos(videos []bili.Video) []source.Track {
+	out := make([]source.Track, 0, len(videos))
+	for _, v := range videos {
+		out = append(out, source.Track{
+			Source:     source.Bilibili,
+			ExternalID: v.BVID,
+			Page:       1,
+			PartCount:  v.PartCount,
+			Title:      v.Title,
+			Artist:     v.Owner,
+			Duration:   int(v.Duration),
+			Cover:      v.Cover,
+		})
+	}
+	return out
 }
 
 // Session 实现 source.Source。
@@ -389,16 +680,20 @@ func (s *Source) SetSession(cookies map[string]string) { s.client.SetCookies(coo
 // Logout 实现 source.Source。
 func (s *Source) Logout() { s.client.Logout() }
 
-// AddToPlaylist 实现 source.PlaylistWriter；B 站只有收藏夹这一种云端歌单。
+// AddToPlaylist 实现 source.PlaylistWriter；仅支持写入纯数字收藏夹 ID。
 func (s *Source) AddToPlaylist(ctx context.Context, remoteID string, ref source.Ref) error {
 	if ref.Source != source.Bilibili {
 		return fmt.Errorf("bilibili: 不能把 %s 的歌曲加入 B 站收藏夹", ref.Source)
 	}
-	mediaID, err := strconv.ParseInt(remoteID, 10, 64)
-	if err != nil {
+	parsed := parseRemotePlaylistID(remoteID)
+	switch parsed.kind {
+	case remotePlaylistFavorite:
+		return s.client.AddFavorite(ctx, parsed.mediaID, ref.ExternalID)
+	case remotePlaylistSeason, remotePlaylistSeries, remotePlaylistWatchLater:
+		return fmt.Errorf("bilibili: 合集、系列和稍后再看为只读歌单，仅支持写入收藏夹")
+	default:
 		return fmt.Errorf("bilibili: 收藏夹 ID 无效: %s", remoteID)
 	}
-	return s.client.AddFavorite(ctx, mediaID, ref.ExternalID)
 }
 
 func mapQuality(q source.Quality) bili.Quality {

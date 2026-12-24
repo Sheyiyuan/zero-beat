@@ -485,7 +485,7 @@ func (f *Features) LocalSearch(ctx context.Context, query, playlistID string) ([
 		q := strings.ToLower(strings.TrimSpace(query))
 		out := []store.Song{}
 		for _, song := range songs {
-			if q == "" || strings.Contains(strings.ToLower(song.Title+" "+song.Artist+" "+song.Album), q) {
+			if q == "" || strings.Contains(strings.ToLower(song.Title+" "+song.CustomTitle+" "+song.Artist+" "+song.Album), q) {
 				out = append(out, song)
 			}
 		}
@@ -689,6 +689,84 @@ func (f *Features) LyricOffset(ctx context.Context, id string, scope store.Bindi
 		return true, nil
 	})
 	return err
+}
+
+// CustomTitle 返回一首歌的用户自定义歌名别名。
+func (f *Features) CustomTitle(songID string) string {
+	if f == nil || f.s == nil || f.s.svc == nil {
+		return ""
+	}
+	f.gate.RLock()
+	defer f.gate.RUnlock()
+	if f.s.closed.Load() {
+		return ""
+	}
+	return f.s.svc.CustomTitle(songID)
+}
+
+// SetCustomTitle 保存或清除一首歌的歌名别名（空串视为清除），
+// 成功后刷新播放队列中的内存副本并触发 library.changed 通知。
+func (f *Features) SetCustomTitle(songID, title string) error {
+	if f == nil || f.s == nil || f.s.svc == nil {
+		return ErrClosed
+	}
+	f.gate.RLock()
+	defer f.gate.RUnlock()
+	if f.s.closed.Load() {
+		return ErrClosed
+	}
+	if err := f.s.svc.SaveCustomTitle(songID, title); err != nil {
+		return err
+	}
+	f.s.applyCustomTitle(strings.TrimSpace(songID), strings.TrimSpace(title))
+	f.changed("library.changed")
+	return nil
+}
+
+func (s *Session) applyCustomTitle(songID, title string) {
+	if s == nil || songID == "" {
+		return
+	}
+	_ = s.call(s.root, func() error {
+		st := s.ctrl.Export()
+		changed := false
+		if st.Current != nil && st.Current.ID == songID && st.Current.CustomTitle != title {
+			cur := *st.Current
+			cur.CustomTitle = title
+			st.Current = &cur
+			changed = true
+		}
+		queueCopied := false
+		for i := range st.Queue {
+			if st.Queue[i].ID == songID && st.Queue[i].CustomTitle != title {
+				if !queueCopied {
+					st.Queue = append([]store.Song(nil), st.Queue...)
+					queueCopied = true
+				}
+				st.Queue[i].CustomTitle = title
+				changed = true
+			}
+		}
+		baseCopied := false
+		for i := range st.ShuffleBase {
+			if st.ShuffleBase[i].ID == songID && st.ShuffleBase[i].CustomTitle != title {
+				if !baseCopied {
+					st.ShuffleBase = append([]store.Song(nil), st.ShuffleBase...)
+					baseCopied = true
+				}
+				st.ShuffleBase[i].CustomTitle = title
+				changed = true
+			}
+		}
+		if s.prefetchSong.ID == songID {
+			s.prefetchSong.CustomTitle = title
+		}
+		if changed {
+			s.ctrl.Load(st)
+			s.publish()
+		}
+		return nil
+	})
 }
 
 func (f *Features) maintainAccounts() {

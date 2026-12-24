@@ -19,7 +19,7 @@ func (c *Client) Space(ctx context.Context, mid string) (SpaceProfile, error) {
 	if n, err := strconv.ParseInt(mid, 10, 64); err != nil || n <= 0 {
 		return out, fmt.Errorf("bilibili: 用户 ID 无效")
 	}
-	q, err := c.signedQuery(url.Values{"mid": {mid}})
+	q, err := c.signedQuery(ctx, url.Values{"mid": {mid}})
 	if err != nil {
 		return out, err
 	}
@@ -31,7 +31,7 @@ func (c *Client) SpaceVideos(ctx context.Context, mid string, page int) ([]Searc
 		return nil, false, fmt.Errorf("bilibili: 用户 ID 无效")
 	}
 	page = max(1, page)
-	q, err := c.signedQuery(url.Values{"mid": {mid}, "pn": {strconv.Itoa(page)}, "ps": {"20"}, "order": {"pubdate"}, "platform": {"web"}})
+	q, err := c.signedQuery(ctx, url.Values{"mid": {mid}, "pn": {strconv.Itoa(page)}, "ps": {"20"}, "order": {"pubdate"}, "platform": {"web"}})
 	if err != nil {
 		return nil, false, err
 	}

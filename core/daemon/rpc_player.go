@@ -20,18 +20,20 @@ import (
 )
 
 type rpcControlSong struct {
-	ID     string `json:"id"`
-	Title  string `json:"title"`
-	Artist string `json:"artist"`
-	Source string `json:"source"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	CustomTitle string `json:"custom_title,omitempty"`
+	Artist      string `json:"artist"`
+	Source      string `json:"source"`
 }
 
 func rpcSongInfo(song store.Song) *rpcControlSong {
 	return &rpcControlSong{
-		ID:     song.ID,
-		Title:  song.Title,
-		Artist: song.Artist,
-		Source: song.Source,
+		ID:          song.ID,
+		Title:       song.DisplayTitle(),
+		CustomTitle: strings.TrimSpace(song.CustomTitle),
+		Artist:      song.Artist,
+		Source:      song.Source,
 	}
 }
 

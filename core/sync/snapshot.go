@@ -48,10 +48,11 @@ type RefFile struct {
 	RemoteID string `json:"remote_id,omitempty"`
 }
 
-// AnnotationFile 是单曲歌词偏移、单曲音量补偿、播放片段与歌词绑定；
+// AnnotationFile 是单曲歌名别名、歌词偏移、单曲音量补偿、播放片段与歌词绑定；
 // 一歌一文件，按歌曲 ID 稳定。LyricBind 只出现可跨设备复现的绑定。
 type AnnotationFile struct {
 	SongID        string              `json:"song_id"`
+	CustomTitle   string              `json:"custom_title,omitempty"`
 	LyricOffsetMS int                 `json:"lyric_offset_ms,omitempty"`
 	CompDB        float64             `json:"comp_db,omitempty"`
 	ClipStartMS   int64               `json:"clip_start_ms,omitempty"`
@@ -226,6 +227,7 @@ func playlistFileFromSnapshot(p store.PlaylistSnapshot) PlaylistFile {
 func annotationFileFrom(a store.SongAnnotation) AnnotationFile {
 	file := AnnotationFile{
 		SongID:        a.SongID,
+		CustomTitle:   strings.TrimSpace(a.CustomTitle),
 		LyricOffsetMS: a.LyricOffsetMS,
 		CompDB:        a.CompDB,
 		ClipStartMS:   a.ClipStartMS,
@@ -469,6 +471,7 @@ func importAnnotations(in ImportInput) (map[string]bool, []string) {
 		}
 		annotation := store.SongAnnotation{
 			SongID:        file.SongID,
+			CustomTitle:   strings.TrimSpace(file.CustomTitle),
 			LyricOffsetMS: file.LyricOffsetMS,
 			CompDB:        file.CompDB,
 			ClipStartMS:   file.ClipStartMS,

@@ -28,7 +28,7 @@ func (c *Client) FavoriteFolders(ctx context.Context) ([]Folder, error) {
 			MediaCount int    `json:"media_count"`
 		} `json:"list"`
 	}
-	if err := c.getJSON(ctx, withQuery(apiHost+"/x/v3/fav/folder/created/list-all", params), "https://www.bilibili.com", &data); err != nil {
+	if err := c.getJSON(ctx, withQuery(c.apiBase()+"/x/v3/fav/folder/created/list-all", params), "https://www.bilibili.com", &data); err != nil {
 		return nil, err
 	}
 	out := make([]Folder, 0, len(data.List))
@@ -38,8 +38,8 @@ func (c *Client) FavoriteFolders(ctx context.Context) ([]Folder, error) {
 	return out, nil
 }
 
-// FavoritePage 读取收藏夹的一页内容。
-func (c *Client) FavoritePage(ctx context.Context, mediaID int64, page int) ([]FavItem, bool, error) {
+// FavoritePageWithTotal 读取收藏夹的一页内容，同时返回收藏夹总数与基础信息。
+func (c *Client) FavoritePageWithTotal(ctx context.Context, mediaID int64, page int) (FavoritePageResult, error) {
 	if page <= 0 {
 		page = 1
 	}
@@ -51,19 +51,25 @@ func (c *Client) FavoritePage(ctx context.Context, mediaID int64, page int) ([]F
 		"order":    {"mtime"},
 	}
 	var data struct {
+		Info struct {
+			Title      string `json:"title"`
+			Cover      string `json:"cover"`
+			MediaCount int    `json:"media_count"`
+		} `json:"info"`
 		HasMore bool `json:"has_more"`
 		Medias  []struct {
 			BVID     string `json:"bvid"`
 			Title    string `json:"title"`
 			Cover    string `json:"cover"`
 			Duration int    `json:"duration"`
+			Page     int    `json:"page"`
 			Upper    struct {
 				Name string `json:"name"`
 			} `json:"upper"`
 		} `json:"medias"`
 	}
-	if err := c.getJSON(ctx, withQuery(apiHost+"/x/v3/fav/resource/list", params), "https://www.bilibili.com", &data); err != nil {
-		return nil, false, err
+	if err := c.getJSON(ctx, withQuery(c.apiBase()+"/x/v3/fav/resource/list", params), "https://www.bilibili.com", &data); err != nil {
+		return FavoritePageResult{}, err
 	}
 	items := make([]FavItem, 0, len(data.Medias))
 	for _, m := range data.Medias {
@@ -71,14 +77,30 @@ func (c *Client) FavoritePage(ctx context.Context, mediaID int64, page int) ([]F
 			continue // 失效视频
 		}
 		items = append(items, FavItem{
-			BVID:     m.BVID,
-			Title:    m.Title,
-			Cover:    normalizeURL(m.Cover),
-			Artist:   m.Upper.Name,
-			Duration: m.Duration,
+			BVID:      m.BVID,
+			Title:     m.Title,
+			Cover:     normalizeURL(m.Cover),
+			Artist:    m.Upper.Name,
+			Duration:  m.Duration,
+			PartCount: m.Page,
 		})
 	}
-	return items, data.HasMore, nil
+	return FavoritePageResult{
+		Title:   data.Info.Title,
+		Cover:   normalizeURL(data.Info.Cover),
+		Items:   items,
+		HasMore: data.HasMore,
+		Total:   data.Info.MediaCount,
+	}, nil
+}
+
+// FavoritePage 读取收藏夹的一页内容。
+func (c *Client) FavoritePage(ctx context.Context, mediaID int64, page int) ([]FavItem, bool, error) {
+	res, err := c.FavoritePageWithTotal(ctx, mediaID, page)
+	if err != nil {
+		return nil, false, err
+	}
+	return res.Items, res.HasMore, nil
 }
 
 // AddFavorite 把一个视频加入收藏夹。收藏夹接口用 aid 而不是 BV 号，
@@ -122,13 +144,13 @@ func (c *Client) AddFavorite(ctx context.Context, mediaID int64, bvid string) er
 
 // postFavoriteDeal 先走双端 medialist 接口，失败再回退旧 web 接口。
 func (c *Client) postFavoriteDeal(ctx context.Context, form url.Values) error {
-	primary := apiHost + "/medialist/gateway/coll/resource/deal"
+	primary := c.apiBase() + "/medialist/gateway/coll/resource/deal"
 	if err := c.postForm(ctx, primary, "https://www.bilibili.com", form, nil); err == nil {
 		return nil
 	} else if apiErr, ok := err.(*APIError); ok && apiErr.Code == 11201 {
 		return err
 	}
-	return c.postForm(ctx, apiHost+"/x/v3/fav/resource/deal", "https://www.bilibili.com", form, nil)
+	return c.postForm(ctx, c.apiBase()+"/x/v3/fav/resource/deal", "https://www.bilibili.com", form, nil)
 }
 
 // favoriteDealForm 抽出请求字段，便于单测；收藏视频的 type 固定为 2。
@@ -143,16 +165,31 @@ func favoriteDealForm(aid, mediaID int64, csrf string) url.Values {
 	}
 }
 
+const (
+	maxFavoritePages                 = 500
+	maxConsecutiveEmptyFavoritePages = 3
+)
+
 // AllFavorites 翻页读取整个收藏夹（最多 limit 条，limit<=0 表示不限）。
 func (c *Client) AllFavorites(ctx context.Context, mediaID int64, limit int) ([]FavItem, error) {
+	bgCtx := WithBackground(ctx)
 	var out []FavItem
-	for page := 1; page <= 50; page++ {
-		items, more, err := c.FavoritePage(ctx, mediaID, page)
+	emptyPages := 0
+	for page := 1; page <= maxFavoritePages; page++ {
+		if err := bgCtx.Err(); err != nil {
+			return out, err
+		}
+		items, more, err := c.FavoritePage(bgCtx, mediaID, page)
 		if err != nil {
 			return out, err
 		}
-		out = append(out, items...)
-		if !more || len(items) == 0 {
+		if len(items) == 0 {
+			emptyPages++
+		} else {
+			emptyPages = 0
+			out = append(out, items...)
+		}
+		if !more || emptyPages >= maxConsecutiveEmptyFavoritePages {
 			break
 		}
 		if limit > 0 && len(out) >= limit {

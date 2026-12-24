@@ -6,9 +6,34 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sheyiyuan/zero-beat/core/bili"
 	"github.com/sheyiyuan/zero-beat/core/resource"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
+)
+
+// RemoteSyncOptions 控制远端歌单的分页同步行为。
+type RemoteSyncOptions struct {
+	FullResync   bool
+	InitialPages int
+	StartPage    int
+	OnProgress   func(RemoteSyncProgress)
+}
+
+// RemoteSyncProgress 描述远端歌单分页同步的进度与结果。
+type RemoteSyncProgress struct {
+	PlaylistID   string
+	Page         int
+	FetchedCount int
+	TotalCount   int
+	HasMore      bool
+	EarlyStopped bool
+}
+
+const (
+	maxRemoteSyncPages       = 500
+	maxBrowseSyncPages       = 50
+	maxConsecutiveEmptyPages = 3
 )
 
 // defaultPlaylistMarker 标记默认本地歌单已经创建过；删掉后不再自动重建。
@@ -65,6 +90,15 @@ func IsBrowsePlaylist(p store.Playlist) bool {
 func IsReadOnlyRemoteID(remoteID string) bool {
 	id := strings.TrimSpace(remoteID)
 	return id == "daily" || strings.HasPrefix(id, BrowseRemotePrefix)
+}
+
+// IsNonWritableRemoteID 判断远端歌单 ID 是否不支持写入歌曲（含每日推荐、浏览动态歌单、合集、系列与稍后再看）。
+func IsNonWritableRemoteID(remoteID string) bool {
+	id := strings.TrimSpace(remoteID)
+	return IsReadOnlyRemoteID(id) ||
+		strings.HasPrefix(id, "season:") ||
+		strings.HasPrefix(id, "series:") ||
+		id == "watchlater"
 }
 
 // ParseBrowseRemoteID 把 "browse:<kind>" 或 "browse:<kind>:<id>" 解析为合法的 BrowseRef。
@@ -217,6 +251,10 @@ func (s *Service) PreparePlaylist(ctx context.Context, p store.Playlist, force b
 			warn = fmt.Errorf("歌单 %s 缺少音源信息", p.Title)
 		} else if src := s.sources.GetString(srcID); src == nil {
 			warn = fmt.Errorf("歌单 %s 的音源 %q 不可用", p.Title, srcID)
+		} else if !isDaily && !isBrowse {
+			if _, serr := s.SyncRemotePlaylist(ctx, p, RemoteSyncOptions{FullResync: force}); serr != nil {
+				warn = serr
+			}
 		} else {
 			var tracks []source.Track
 			var rerr error
@@ -229,7 +267,7 @@ func (s *Service) PreparePlaylist(ctx context.Context, p store.Playlist, force b
 				} else {
 					tracks, rerr = rec.DailyRecommendations(ctx)
 				}
-			} else if isBrowse {
+			} else {
 				ref, ok := ParseBrowseRemoteID(p.Source, p.RemoteID)
 				if !ok {
 					warn = fmt.Errorf("歌单 %s 的浏览引用无效", p.Title)
@@ -240,25 +278,284 @@ func (s *Service) PreparePlaylist(ctx context.Context, p store.Playlist, force b
 				} else {
 					tracks, rerr = fetchBrowseTracks(ctx, browser, ref)
 				}
-			} else {
-				tracks, rerr = src.PlaylistTracks(ctx, p.RemoteID)
 			}
 			switch {
 			case !supported:
 			case rerr != nil:
 				warn = fmt.Errorf("%s 歌单读取失败：%w", src.Name(), rerr)
 			default:
-				songs := make([]store.Song, 0, len(tracks))
-				for _, t := range tracks {
-					songs = append(songs, SongFromTrack(t))
-				}
+				songs := songsFromTracks(tracks)
 				if rerr := s.store.ReplacePlaylistSongs(p.ID, songs); rerr != nil {
 					warn = rerr
+				} else {
+					bumpLibraryRevision()
 				}
 			}
 		}
 	}
 	return p, warn
+}
+
+// SyncRemotePlaylist 同步远端歌单曲目，支持分页懒加载、流式落库与增量早停。
+func (s *Service) SyncRemotePlaylist(ctx context.Context, p store.Playlist, opts RemoteSyncOptions) (RemoteSyncProgress, error) {
+	progress := RemoteSyncProgress{PlaylistID: p.ID}
+	if s.store == nil {
+		return progress, fmt.Errorf("没有可用的存储")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return progress, err
+	}
+	srcID := strings.TrimSpace(p.Source)
+	if srcID == "" {
+		return progress, fmt.Errorf("歌单 %s 缺少音源信息", p.Title)
+	}
+	if s.sources == nil {
+		return progress, fmt.Errorf("歌单 %s 的音源 %q 不可用", p.Title, srcID)
+	}
+	src := s.sources.GetString(srcID)
+	if src == nil {
+		return progress, fmt.Errorf("歌单 %s 的音源 %q 不可用", p.Title, srcID)
+	}
+
+	wrote := false
+	defer func() {
+		if wrote {
+			bumpLibraryRevision()
+		}
+	}()
+
+	emit := func(pr RemoteSyncProgress) {
+		if opts.OnProgress != nil {
+			opts.OnProgress(pr)
+		}
+	}
+
+	reader, ok := src.(source.PagedPlaylistReader)
+	if !ok {
+		tracks, err := src.PlaylistTracks(ctx, p.RemoteID)
+		if err != nil {
+			return progress, fmt.Errorf("%s 歌单读取失败：%w", src.Name(), err)
+		}
+		songs := songsFromTracks(tracks)
+		if err := s.store.ReplacePlaylistSongs(p.ID, songs); err != nil {
+			return progress, err
+		}
+		wrote = true
+		progress.Page = 1
+		progress.FetchedCount = len(songs)
+		progress.TotalCount = len(songs)
+		progress.HasMore = false
+		emit(progress)
+		return progress, nil
+	}
+
+	existingIDs, err := s.store.PlaylistSongIDs(p.ID)
+	if err != nil {
+		return progress, err
+	}
+	prevCount := len(existingIDs)
+	existingSet := make(map[string]bool, prevCount)
+	for _, id := range existingIDs {
+		existingSet[id] = true
+	}
+	var headID string
+	if prevCount > 0 {
+		headID = existingIDs[0]
+	}
+
+	startPage := max(1, opts.StartPage)
+	maxPages := maxRemoteSyncPages
+	if opts.FullResync {
+		startPage = 1
+	} else if opts.InitialPages > 0 {
+		maxPages = min(opts.InitialPages, maxRemoteSyncPages)
+	}
+
+	streaming := !opts.FullResync && (prevCount == 0 || startPage > 1)
+	allowEarlyStop := !opts.FullResync &&
+		startPage == 1 &&
+		reader.PlaylistTrackOrder(p.RemoteID) == source.PlaylistOrderNewest &&
+		prevCount > 0
+
+	var (
+		fetched    []store.Song
+		seenNew    = make(map[string]bool)
+		newCnt     int
+		emptyPages int
+	)
+
+	for i := 0; i < maxPages; i++ {
+		if err := ctx.Err(); err != nil {
+			return progress, err
+		}
+		page := startPage + i
+		res, err := reader.PlaylistTracksPage(ctx, p.RemoteID, page)
+		if err != nil {
+			return progress, fmt.Errorf("%s 歌单读取失败：%w", src.Name(), err)
+		}
+
+		pageSongs := songsFromTracks(res.Tracks)
+		if len(pageSongs) == 0 {
+			emptyPages++
+		} else {
+			emptyPages = 0
+		}
+		hasMore := res.HasMore && emptyPages < maxConsecutiveEmptyPages
+		progress.Page = page
+		if res.Total > 0 {
+			progress.TotalCount = res.Total
+		}
+
+		if streaming {
+			var storedTotal int
+			if page == 1 && startPage <= 1 {
+				if err := s.store.ReplacePlaylistSongs(p.ID, pageSongs); err != nil {
+					return progress, err
+				}
+				storedTotal = len(pageSongs)
+			} else {
+				storedTotal, err = s.store.AppendRemotePlaylistSongs(p.ID, pageSongs)
+				if err != nil {
+					return progress, err
+				}
+			}
+			wrote = true
+			progress.FetchedCount = storedTotal
+			if progress.TotalCount == 0 || (!hasMore && storedTotal > progress.TotalCount) {
+				progress.TotalCount = storedTotal
+			}
+			progress.HasMore = hasMore
+			emit(progress)
+			if !hasMore {
+				return progress, nil
+			}
+			continue
+		}
+
+		fetched = append(fetched, pageSongs...)
+		progress.FetchedCount = len(fetched)
+
+		if allowEarlyStop && res.Total > 0 && res.Total < prevCount {
+			allowEarlyStop = false
+		}
+
+		if allowEarlyStop {
+			allInExisting := len(pageSongs) > 0
+			hitHead := false
+			for _, song := range pageSongs {
+				if !existingSet[song.ID] {
+					allInExisting = false
+					if !seenNew[song.ID] {
+						seenNew[song.ID] = true
+						newCnt++
+					}
+				}
+				if song.ID == headID {
+					hitHead = true
+				}
+			}
+			if res.Total > 0 {
+				if prevCount+newCnt > res.Total {
+					allowEarlyStop = false
+				} else if hasMore && (allInExisting || hitHead) && prevCount+newCnt == res.Total {
+					mergedTotal, err := s.store.MergeRemotePlaylistPrefix(p.ID, fetched)
+					if err != nil {
+						return progress, err
+					}
+					wrote = true
+					progress.TotalCount = mergedTotal
+					progress.HasMore = false
+					progress.EarlyStopped = true
+					emit(progress)
+					return progress, nil
+				}
+			} else if hasMore && len(pageSongs) > 0 && (allInExisting || hitHead) {
+				mergedTotal, err := s.store.MergeRemotePlaylistPrefix(p.ID, fetched)
+				if err != nil {
+					return progress, err
+				}
+				wrote = true
+				progress.TotalCount = mergedTotal
+				progress.HasMore = false
+				progress.EarlyStopped = true
+				emit(progress)
+				return progress, nil
+			}
+		}
+
+		if !hasMore {
+			deduped := dedupSongs(fetched)
+			if err := s.store.ReplacePlaylistSongs(p.ID, deduped); err != nil {
+				return progress, err
+			}
+			wrote = true
+			progress.FetchedCount = len(deduped)
+			progress.TotalCount = len(deduped)
+			progress.HasMore = false
+			emit(progress)
+			return progress, nil
+		}
+
+		if i+1 == maxPages {
+			if opts.FullResync {
+				deduped := dedupSongs(fetched)
+				if err := s.store.ReplacePlaylistSongs(p.ID, deduped); err != nil {
+					return progress, err
+				}
+				wrote = true
+				progress.FetchedCount = len(deduped)
+				if progress.TotalCount == 0 {
+					progress.TotalCount = len(deduped)
+				}
+				progress.HasMore = true
+				emit(progress)
+				return progress, nil
+			}
+			mergedTotal, err := s.store.MergeRemotePlaylistPrefix(p.ID, fetched)
+			if err != nil {
+				return progress, err
+			}
+			wrote = true
+			if progress.TotalCount == 0 {
+				progress.TotalCount = mergedTotal
+			}
+			progress.HasMore = true
+			emit(progress)
+			return progress, nil
+		}
+
+		progress.HasMore = true
+		emit(progress)
+	}
+	return progress, nil
+}
+
+func songsFromTracks(tracks []source.Track) []store.Song {
+	songs := make([]store.Song, 0, len(tracks))
+	for _, t := range tracks {
+		songs = append(songs, SongFromTrack(t))
+	}
+	return dedupSongs(songs)
+}
+
+func dedupSongs(songs []store.Song) []store.Song {
+	if len(songs) <= 1 {
+		return songs
+	}
+	seen := make(map[string]bool, len(songs))
+	out := make([]store.Song, 0, len(songs))
+	for _, song := range songs {
+		song = store.NormalizeSong(song)
+		if seen[song.ID] {
+			continue
+		}
+		seen[song.ID] = true
+		out = append(out, song)
+	}
+	return out
 }
 
 // PlaylistSongs 读取一个歌单的曲目；远端歌单按需刷新并写回本地缓存。
@@ -271,8 +568,35 @@ func (s *Service) PlaylistSongs(ctx context.Context, p store.Playlist, force boo
 	return items, warn, err
 }
 
-// fetchBrowseTracks 读取浏览页面的曲目；若第一页不足 40 首且还有下一页，补拉第二页。
+// fetchBrowseTracks 读取浏览页面的曲目；对合集/系列/收藏夹/分 P/稍后再看支持完整分页拉取，
+// 其余榜单/热门保持前 1–2 页轻量拉取，避免拉爆无限分页榜。
 func fetchBrowseTracks(ctx context.Context, browser source.Browser, ref source.BrowseRef) ([]source.Track, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if isFullFetchBrowseKind(ref.Kind) {
+		fetchCtx := ctx
+		if ref.Source == source.Bilibili {
+			fetchCtx = bili.WithBackground(fetchCtx)
+		}
+		var tracks []source.Track
+		for page := 1; page <= maxBrowseSyncPages; page++ {
+			if err := fetchCtx.Err(); err != nil {
+				return tracks, err
+			}
+			res, err := browser.Browse(fetchCtx, ref, page)
+			if err != nil {
+				return tracks, err
+			}
+			pageTracks := extractBrowseTracks(res.Entries)
+			tracks = append(tracks, pageTracks...)
+			if !res.HasMore || len(pageTracks) == 0 {
+				break
+			}
+		}
+		return tracks, nil
+	}
+
 	page1, err := browser.Browse(ctx, ref, 1)
 	if err != nil {
 		return nil, err
@@ -284,6 +608,19 @@ func fetchBrowseTracks(ctx context.Context, browser source.Browser, ref source.B
 		}
 	}
 	return tracks, nil
+}
+
+func isFullFetchBrowseKind(kind source.BrowseKind) bool {
+	switch kind {
+	case source.BrowseVideoParts,
+		source.BrowseSeason,
+		source.BrowseSeries,
+		source.BrowseFavorite,
+		source.BrowseWatchLater:
+		return true
+	default:
+		return false
+	}
 }
 
 func extractBrowseTracks(entries []source.BrowseEntry) []source.Track {
@@ -315,6 +652,12 @@ func (s *Service) refreshMixinRefs(ctx context.Context, p store.Playlist) error 
 		if src == nil || (!isBrowse && !src.LoggedIn()) {
 			continue
 		}
+		if !IsDailyPlaylist(ref) && !isBrowse {
+			if _, serr := s.SyncRemotePlaylist(ctx, ref, RemoteSyncOptions{FullResync: false}); serr != nil && warn == nil {
+				warn = fmt.Errorf("%s 同步失败：%w", ref.Title, serr)
+			}
+			continue
+		}
 		var tracks []source.Track
 		if IsDailyPlaylist(ref) {
 			rec, ok := src.(source.DailyRecommender)
@@ -322,7 +665,7 @@ func (s *Service) refreshMixinRefs(ctx context.Context, p store.Playlist) error 
 				continue
 			}
 			tracks, err = rec.DailyRecommendations(ctx)
-		} else if isBrowse {
+		} else {
 			browseRef, ok := ParseBrowseRemoteID(ref.Source, ref.RemoteID)
 			if !ok {
 				continue
@@ -332,8 +675,6 @@ func (s *Service) refreshMixinRefs(ctx context.Context, p store.Playlist) error 
 				continue
 			}
 			tracks, err = fetchBrowseTracks(ctx, browser, browseRef)
-		} else {
-			tracks, err = src.PlaylistTracks(ctx, ref.RemoteID)
 		}
 		if err != nil {
 			if warn == nil {
@@ -341,12 +682,13 @@ func (s *Service) refreshMixinRefs(ctx context.Context, p store.Playlist) error 
 			}
 			continue
 		}
-		songs := make([]store.Song, 0, len(tracks))
-		for _, t := range tracks {
-			songs = append(songs, SongFromTrack(t))
-		}
-		if err := s.store.ReplacePlaylistSongs(ref.ID, songs); err != nil && warn == nil {
-			warn = err
+		songs := songsFromTracks(tracks)
+		if err := s.store.ReplacePlaylistSongs(ref.ID, songs); err != nil {
+			if warn == nil {
+				warn = err
+			}
+		} else {
+			bumpLibraryRevision()
 		}
 	}
 	return warn
@@ -354,8 +696,8 @@ func (s *Service) refreshMixinRefs(ctx context.Context, p store.Playlist) error 
 
 // AddToCloudPlaylist 把一首歌写入同源云端歌单。
 func (s *Service) AddToCloudPlaylist(ctx context.Context, song store.Song, remoteID string) error {
-	if IsReadOnlyRemoteID(remoteID) {
-		return fmt.Errorf("只读动态歌单不支持写入歌曲")
+	if IsNonWritableRemoteID(remoteID) {
+		return fmt.Errorf("只读歌单不支持写入歌曲")
 	}
 	song = store.NormalizeSong(song)
 	src := s.sources.GetString(song.Source)
@@ -369,7 +711,7 @@ func (s *Service) AddToCloudPlaylist(ctx context.Context, song store.Song, remot
 	return writer.AddToPlaylist(ctx, remoteID, RefFromSong(song))
 }
 
-// CloudPlaylists 返回某音源可用于写入的云端歌单；每日推荐和浏览动态歌单为只读，排除。
+// CloudPlaylists 返回某音源可用于写入的云端歌单；排除只读列表（如每日推荐、浏览动态歌单、订阅收藏夹、合集、稍后再看）。
 func (s *Service) CloudPlaylists(ctx context.Context, id source.ID) ([]source.Playlist, error) {
 	src := s.sources.Get(id)
 	if src == nil {
@@ -381,7 +723,7 @@ func (s *Service) CloudPlaylists(ctx context.Context, id source.ID) ([]source.Pl
 	}
 	out := make([]source.Playlist, 0, len(lists))
 	for _, p := range lists {
-		if p.RemoteID == "" || IsReadOnlyRemoteID(p.RemoteID) {
+		if p.RemoteID == "" || p.ReadOnly || IsNonWritableRemoteID(p.RemoteID) {
 			continue
 		}
 		out = append(out, p)
