@@ -27,6 +27,7 @@ type popularItem struct {
 		View int64 `json:"view"`
 	} `json:"stat"`
 	Play       int64 `json:"play"`
+	Videos     int   `json:"videos"`
 	RcmdReason struct {
 		Content string `json:"content"`
 	} `json:"rcmd_reason"`
@@ -73,16 +74,17 @@ func convertPopularItems(items []popularItem) []Video {
 			play = it.Play
 		}
 		out = append(out, Video{
-			Aid:      parseInt64Raw(it.Aid),
-			BVID:     bvid,
-			Title:    stripEm(it.Title),
-			Cover:    normalizeURL(strings.TrimSpace(it.Pic)),
-			OwnerID:  ownerID,
-			Owner:    owner,
-			Duration: int64(parseDuration(it.Duration)),
-			Play:     play,
-			Zone:     zone,
-			Reason:   strings.TrimSpace(it.RcmdReason.Content),
+			Aid:       parseInt64Raw(it.Aid),
+			BVID:      bvid,
+			Title:     stripEm(it.Title),
+			Cover:     normalizeURL(strings.TrimSpace(it.Pic)),
+			OwnerID:   ownerID,
+			Owner:     owner,
+			Duration:  int64(parseDuration(it.Duration)),
+			Play:      play,
+			Zone:      zone,
+			Reason:    strings.TrimSpace(it.RcmdReason.Content),
+			PartCount: it.Videos,
 		})
 	}
 	return out
@@ -121,7 +123,7 @@ func (c *Client) Ranking(ctx context.Context, rid int) ([]Video, error) {
 		"rid":  {strconv.Itoa(rid)},
 		"type": {"all"},
 	}
-	signed, err := c.signedQuery(params)
+	signed, err := c.signedQuery(ctx, params)
 	if err != nil {
 		return nil, err
 	}

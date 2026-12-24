@@ -96,10 +96,11 @@ const (
 
 // LinkResult 是用户粘贴内容的解析结果。未识别时 Matched 为 false。
 type LinkResult struct {
-	Matched bool
-	Kind    LinkKind
-	Ref     source.Ref
-	Song    store.Song
+	Matched   bool
+	Kind      LinkKind
+	Ref       source.Ref
+	Song      store.Song
+	BrowseRef *source.BrowseRef
 }
 
 // PlayInput 选择要播放的曲目。Song 非空时优先使用它（搜索结果尚未入库）。

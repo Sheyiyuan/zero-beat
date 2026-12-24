@@ -107,7 +107,7 @@ func (s *Session) Search(ctx context.Context, keyword string, page int, sourceID
 	return hit, nil
 }
 
-// OpenLink 只使用注册表的 ParseTarget。未识别不是错误。
+// OpenLink 先使用注册表的 ParseTarget 识别单曲，未命中时回退调用 source.ParseBrowseTarget 识别浏览页面。未识别不是错误。
 func (s *Session) OpenLink(ctx context.Context, text string) (LinkResult, error) {
 	if err := s.ready(ctx); err != nil {
 		return LinkResult{}, err
@@ -116,16 +116,19 @@ func (s *Session) OpenLink(ctx context.Context, text string) (LinkResult, error)
 	if err != nil {
 		return LinkResult{}, err
 	}
-	if !ok {
-		return LinkResult{Matched: false, Kind: LinkUnknown}, nil
+	if ok {
+		song := store.NormalizeSong(store.Song{
+			Source:   string(ref.Source),
+			RemoteID: ref.ExternalID,
+			Page:     ref.Page,
+			CID:      ref.CID,
+		})
+		return LinkResult{Matched: true, Kind: LinkTrack, Ref: ref, Song: song}, nil
 	}
-	song := store.NormalizeSong(store.Song{
-		Source:   string(ref.Source),
-		RemoteID: ref.ExternalID,
-		Page:     ref.Page,
-		CID:      ref.CID,
-	})
-	return LinkResult{Matched: true, Kind: LinkTrack, Ref: ref, Song: song}, nil
+	if browseRef, berr := source.ParseBrowseTarget(text); berr == nil && source.ValidateBrowseRef(browseRef) == nil {
+		return LinkResult{Matched: true, Kind: LinkBrowse, BrowseRef: &browseRef}, nil
+	}
+	return LinkResult{Matched: false, Kind: LinkUnknown}, nil
 }
 
 // Sources 返回音源摘要。登录 cookie 不会出现在结果里。

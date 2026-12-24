@@ -64,24 +64,33 @@ func (cid *rpcLibraryCID) UnmarshalJSON(data []byte) error {
 }
 
 type rpcLibraryTrack struct {
-	ID         string         `json:"id"`
-	Source     string         `json:"source"`
-	Title      string         `json:"title"`
-	Artist     string         `json:"artist"`
-	Album      string         `json:"album"`
-	DurationMS int64          `json:"duration_ms"`
-	TrackRef   rpcLibrarySong `json:"track_ref"`
+	ID            string         `json:"id"`
+	Source        string         `json:"source"`
+	Title         string         `json:"title"`
+	CustomTitle   string         `json:"custom_title,omitempty"`
+	OriginalTitle string         `json:"original_title,omitempty"`
+	Artist        string         `json:"artist"`
+	Album         string         `json:"album"`
+	DurationMS    int64          `json:"duration_ms"`
+	TrackRef      rpcLibrarySong `json:"track_ref"`
 }
 
 func libraryTrack(song store.Song) rpcLibraryTrack {
 	song = store.NormalizeSong(song)
+	custom := strings.TrimSpace(song.CustomTitle)
+	orig := ""
+	if custom != "" {
+		orig = song.Title
+	}
 	return rpcLibraryTrack{
-		ID:         song.ID,
-		Source:     song.Source,
-		Title:      song.Title,
-		Artist:     song.Artist,
-		Album:      song.Album,
-		DurationMS: int64(song.Duration) * 1000,
+		ID:            song.ID,
+		Source:        song.Source,
+		Title:         song.DisplayTitle(),
+		CustomTitle:   custom,
+		OriginalTitle: orig,
+		Artist:        song.Artist,
+		Album:         song.Album,
+		DurationMS:    int64(song.Duration) * 1000,
 		TrackRef: rpcLibrarySong{
 			Source:     source.ID(song.Source),
 			ExternalID: song.ExternalID(),
@@ -102,7 +111,7 @@ func compactLibraryTrack(song store.Song) rpcCompactLibraryTrack {
 	song = store.NormalizeSong(song)
 	return rpcCompactLibraryTrack{
 		ID:         song.ID,
-		Title:      song.Title,
+		Title:      song.DisplayTitle(),
 		Artist:     song.Artist,
 		DurationMS: int64(song.Duration) * 1000,
 	}
@@ -226,6 +235,9 @@ func (d *Daemon) handleLibraryRPC(req control.Invocation) {
 	case "library.lyrics.get", "library.tags.get", "library.tags.set", "library.tags.untagged", "search.semantic":
 		d.handleSemanticRPC(req)
 		return
+	case "library.alias.get", "library.alias.set":
+		d.handleLibraryAliasRPC(req)
+		return
 	}
 	var p rpcLibraryParams
 	if err := control.DecodeParams(req.Params, &p); err != nil {
@@ -268,6 +280,9 @@ func (d *Daemon) handleLibraryRPC(req control.Invocation) {
 		}
 		res, rpcErr := d.playRPCBatch(ctx, p.Action, p.PlaylistID, songs)
 		req.Respond(res, rpcErr)
+	case "source.open_link":
+		res, err := d.handleSourceOpenLink(ctx, p.Text)
+		req.Respond(res, libraryRPCError(err))
 	case "library.create", "library.rename", "library.delete", "library.refresh", "library.refs.set", "library.import_remote", "library.import_browse", "library.unlock":
 		res, changes, err := runLibraryMutation(ctx, req.Method, p, svc)
 		d.emitLibraryChanges(changes)
@@ -459,16 +474,38 @@ func queryLibrary(ctx context.Context, method string, p rpcLibraryParams, svc *a
 			response["warning"] = "部分音源搜索失败"
 		}
 		return response, nil
-	case "source.open_link":
-		ref, ok, err := svc.Sources().ParseTarget(p.Text, 0)
-		if err != nil || !ok {
-			return map[string]any{"matched": false, "kind": "unknown"}, err
-		}
-		track := libraryTrack(store.Song{Source: string(ref.Source), RemoteID: ref.ExternalID, Page: ref.Page, CID: ref.CID})
-		return map[string]any{"matched": true, "kind": "track", "ref": track.TrackRef, "song": track}, nil
 	default:
 		return nil, fmt.Errorf("未知曲库方法 %q", method)
 	}
+}
+
+func (d *Daemon) handleSourceOpenLink(ctx context.Context, text string) (any, error) {
+	res, err := d.session.OpenLink(ctx, text)
+	if err != nil {
+		return map[string]any{"matched": false, "kind": "unknown"}, err
+	}
+	if !res.Matched {
+		return map[string]any{"matched": false, "kind": "unknown"}, nil
+	}
+	switch res.Kind {
+	case session.LinkTrack:
+		track := libraryTrack(res.Song)
+		return map[string]any{
+			"matched": true,
+			"kind":    "track",
+			"ref":     track.TrackRef,
+			"song":    track,
+		}, nil
+	case session.LinkBrowse:
+		if res.BrowseRef != nil {
+			return map[string]any{
+				"matched":    true,
+				"kind":       "browse",
+				"browse_ref": publicBrowseRef(*res.BrowseRef),
+			}, nil
+		}
+	}
+	return map[string]any{"matched": false, "kind": "unknown"}, nil
 }
 
 func queryLibrarySongs(st *store.Store, method string, p rpcLibraryParams) (any, error) {
@@ -516,7 +553,7 @@ func queryLibrarySongs(st *store.Store, method string, p rpcLibraryParams) (any,
 	if method == "search.local" && id != "" {
 		query := strings.ToLower(strings.TrimSpace(p.Query))
 		songs = slices.DeleteFunc(songs, func(song store.Song) bool {
-			return !strings.Contains(strings.ToLower(song.Title+" "+song.Artist+" "+song.Album), query)
+			return !strings.Contains(strings.ToLower(song.Title+" "+song.CustomTitle+" "+song.Artist+" "+song.Album), query)
 		})
 	}
 	total = len(songs)
@@ -1153,4 +1190,73 @@ func batchRemoteWrite(ctx context.Context, svc *app.Service, src source.ID, remo
 		return fmt.Errorf("只能向可写云端歌单添加同源歌曲")
 	}
 	return svc.AddToCloudPlaylist(ctx, song, remoteID)
+}
+
+type rpcAliasParams struct {
+	SongID      string `json:"song_id"`
+	CustomTitle string `json:"custom_title"`
+}
+
+type rpcAliasResult struct {
+	SongID        string `json:"song_id"`
+	CustomTitle   string `json:"custom_title"`
+	OriginalTitle string `json:"original_title,omitempty"`
+	DisplayTitle  string `json:"display_title,omitempty"`
+}
+
+func (d *Daemon) handleLibraryAliasRPC(req control.Invocation) {
+	ctx := req.Context
+	if ctx == nil {
+		ctx = d.ctx
+	}
+	if err := ctx.Err(); err != nil {
+		req.Respond(nil, control.Failed(err))
+		return
+	}
+	svc := d.session.Service()
+	if svc == nil || svc.Store() == nil {
+		req.Respond(nil, control.Failed(errors.New("没有可用的曲库存储")))
+		return
+	}
+	var p rpcAliasParams
+	if err := control.DecodeParams(req.Params, &p); err != nil {
+		req.Respond(nil, err)
+		return
+	}
+	songID := strings.TrimSpace(p.SongID)
+	if songID == "" && req.Method == "library.alias.get" {
+		if cur := d.session.Snapshot().Player.Current; cur != nil {
+			songID = store.NormalizeSong(*cur).ID
+		}
+	}
+	if songID == "" {
+		req.Respond(nil, control.InvalidParams("缺少 song_id"))
+		return
+	}
+
+	if req.Method == "library.alias.set" {
+		var err error
+		if f := d.session.Features(); f != nil {
+			err = f.SetCustomTitle(songID, p.CustomTitle)
+		} else {
+			err = svc.SaveCustomTitle(songID, p.CustomTitle)
+		}
+		if err != nil {
+			req.Respond(nil, libraryRPCError(err))
+			return
+		}
+		d.syncSnapshot(d.session.Snapshot())
+	}
+
+	custom := svc.CustomTitle(songID)
+	res := rpcAliasResult{
+		SongID:       songID,
+		CustomTitle:  custom,
+		DisplayTitle: custom,
+	}
+	if song, err := svc.Store().Song(songID); err == nil {
+		res.OriginalTitle = song.Title
+		res.DisplayTitle = song.DisplayTitle()
+	}
+	req.Respond(res, nil)
 }

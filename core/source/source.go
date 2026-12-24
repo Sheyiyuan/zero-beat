@@ -108,6 +108,7 @@ type Track struct {
 	ExternalID string
 	Page       int
 	CID        int64
+	PartCount  int // 视频总分 P 数；0 或 1 表示单 P 或未知
 	Title      string
 	Artist     string
 	Album      string
@@ -241,6 +242,28 @@ type PlaylistWriter interface {
 	AddToPlaylist(ctx context.Context, remoteID string, ref Ref) error
 }
 
+// PlaylistOrder 描述远端歌单分页的排序方向，供增量同步决定提前终止策略。
+type PlaylistOrder string
+
+const (
+	PlaylistOrderUnknown PlaylistOrder = ""
+	PlaylistOrderNewest  PlaylistOrder = "newest_first"
+)
+
+// PlaylistTrackPage 是远端歌单的一页曲目。
+type PlaylistTrackPage struct {
+	Tracks  []Track
+	Page    int
+	HasMore bool
+	Total   int
+}
+
+// PagedPlaylistReader 是可选能力：支持按页读取远端歌单曲目。
+type PagedPlaylistReader interface {
+	PlaylistTracksPage(ctx context.Context, remoteID string, page int) (PlaylistTrackPage, error)
+	PlaylistTrackOrder(remoteID string) PlaylistOrder
+}
+
 // CoverHeadersProvider 是可选能力：封面图片请求需要额外请求头（如防盗链 Referer）。
 type CoverHeadersProvider interface {
 	CoverHeaders() map[string]string
@@ -290,6 +313,7 @@ type Playlist struct {
 	RemoteID string
 	Title    string
 	Count    int
+	ReadOnly bool // 只读远端列表（如订阅收藏夹、合集、稍后再看），可导入同步但不可写入歌曲
 }
 
 // User 是音源账号。

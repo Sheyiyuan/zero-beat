@@ -1108,6 +1108,67 @@ func TestCloudPlaylistsAndAddRejectReadOnlyRemoteID(t *testing.T) {
 	}
 }
 
+func TestCloudPlaylistsExcludesReadOnlyWhileRemoteFoldersKeepsAll(t *testing.T) {
+	biliSrc := &writerFake{
+		baseFake: &baseFake{
+			id:     source.Bilibili,
+			caps:   source.CapRemotePlaylists | source.CapPlaylistWrite,
+			logged: true,
+			playlists: []source.Playlist{
+				{ID: "bili-fav-1001", Source: source.Bilibili, RemoteID: "1001", Title: "自建收藏夹", Count: 10},
+				{ID: "bili-fav-2002", Source: source.Bilibili, RemoteID: "2002", Title: "订阅他人收藏夹", Count: 20, ReadOnly: true},
+				{ID: "bili-season-60-3003", Source: source.Bilibili, RemoteID: "season:60:3003", Title: "订阅合集", Count: 15, ReadOnly: true},
+				{ID: "bili-series-60-4004", Source: source.Bilibili, RemoteID: "series:60:4004", Title: "视频系列", Count: 8},
+				{ID: "bili-watchlater", Source: source.Bilibili, RemoteID: "watchlater", Title: "稍后再看", Count: 0, ReadOnly: true},
+			},
+		},
+	}
+	st := openTestStore(t)
+	svc := New(source.NewRegistry(biliSrc), st, nil)
+
+	// CloudPlaylists 仅返回自建可写收藏夹，排除订阅收藏夹、合集、系列与稍后再看。
+	writable, err := svc.CloudPlaylists(context.Background(), source.Bilibili)
+	if err != nil {
+		t.Fatalf("CloudPlaylists 失败: %v", err)
+	}
+	if len(writable) != 1 || writable[0].ID != "bili-fav-1001" {
+		t.Fatalf("CloudPlaylists 应只返回自建收藏夹，实际 %+v", writable)
+	}
+
+	// RemoteFolders 仍完整返回所有只读列表供导入。
+	folders, err := svc.RemoteFolders(context.Background(), source.Bilibili)
+	if err != nil {
+		t.Fatalf("RemoteFolders 失败: %v", err)
+	}
+	if len(folders) != 5 {
+		t.Fatalf("RemoteFolders 应完整返回 5 个列表供导入，实际 %d: %+v", len(folders), folders)
+	}
+
+	// IsReadOnlyRemoteID 保持原语义（不拦截 import_remote 导入合集与稍后再看），
+	// IsNonWritableRemoteID 额外覆盖 season:/series:/watchlater。
+	for _, rid := range []string{"season:60:3003", "series:60:4004", "watchlater"} {
+		if IsReadOnlyRemoteID(rid) {
+			t.Fatalf("IsReadOnlyRemoteID(%q) 应为 false 以允许 import_remote 导入", rid)
+		}
+		if !IsNonWritableRemoteID(rid) {
+			t.Fatalf("IsNonWritableRemoteID(%q) 应为 true", rid)
+		}
+	}
+
+	song := store.Song{Source: string(source.Bilibili), RemoteID: "BV17x411w7KC", Title: "视频"}
+	for _, rid := range []string{"season:60:3003", "series:60:4004", "watchlater"} {
+		if err := svc.AddToCloudPlaylist(context.Background(), song, rid); err == nil {
+			t.Fatalf("AddToCloudPlaylist(%q) 应被拒绝", rid)
+		}
+	}
+	if biliSrc.writes != 0 {
+		t.Fatalf("不可写校验拦截前不应调用写入接口: writes=%d", biliSrc.writes)
+	}
+	if err := svc.AddToCloudPlaylist(context.Background(), song, "1001"); err != nil || biliSrc.writes != 1 {
+		t.Fatalf("写入自建收藏夹应成功: err=%v writes=%d", err, biliSrc.writes)
+	}
+}
+
 func TestSearchTyped(t *testing.T) {
 	okSrc := &typedSearchFake{
 		baseFake: &baseFake{id: source.NetEase, caps: source.CapSearch},

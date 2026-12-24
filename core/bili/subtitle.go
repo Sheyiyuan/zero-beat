@@ -37,7 +37,7 @@ func (c *Client) Subtitles(ctx context.Context, bvid string, cid int64) ([]Subti
 			} `json:"subtitles"`
 		} `json:"subtitle"`
 	}
-	if err := c.getJSON(ctx, withQuery(apiHost+"/x/player/v2", params), videoReferer(bvid), &data); err != nil {
+	if err := c.getJSON(ctx, withQuery(c.apiBase()+"/x/player/v2", params), videoReferer(bvid), &data); err != nil {
 		return nil, err
 	}
 	subs := data.Subtitle.Subtitles

@@ -62,15 +62,39 @@ type Client struct {
 
 	buvidMu        sync.Mutex
 	buvidAttempted time.Time
+
+	scheduler *requestScheduler
 }
 
 // New 创建客户端。
 func New() *Client {
 	return &Client{
-		http:    &http.Client{Timeout: 20 * time.Second},
-		baseURL: apiHost,
-		cookies: map[string]string{},
+		http:      &http.Client{Timeout: 20 * time.Second},
+		baseURL:   apiHost,
+		cookies:   map[string]string{},
+		scheduler: newRequestScheduler(DefaultSchedulerOptions()),
 	}
+}
+
+// SetSchedulerOptions 配置请求调度器参数（含测试用时钟、等待函数、间隔与重试次数）。
+func (c *Client) SetSchedulerOptions(opts SchedulerOptions) {
+	c.mu.Lock()
+	sched := c.scheduler
+	if sched == nil {
+		sched = newRequestScheduler(opts)
+		c.scheduler = sched
+		c.mu.Unlock()
+		return
+	}
+	c.mu.Unlock()
+	sched.setOptions(opts)
+}
+
+func (c *Client) sched() *requestScheduler {
+	c.mu.RLock()
+	sched := c.scheduler
+	c.mu.RUnlock()
+	return sched
 }
 
 // SetBaseURL 覆盖默认 API 域名（主要用于测试指向本地 mock 服务）。
@@ -274,6 +298,32 @@ type envelope struct {
 
 // rawEnvelope 取回接口原始信封，业务错误码由调用方判断。
 func (c *Client) rawEnvelope(ctx context.Context, rawURL, referer string) (envelope, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sched := c.sched()
+	maxRetries := sched.maxRetries(ctx)
+	for attempt := 0; ; attempt++ {
+		if err := sched.acquire(ctx); err != nil {
+			return envelope{}, err
+		}
+		env, err := c.rawEnvelopeOnce(ctx, rawURL, referer)
+		riskHit := (err != nil && isRiskControl(err)) || (err == nil && isRiskControlCode(env.Code))
+		if riskHit {
+			sched.recordRiskControl()
+			if attempt < maxRetries {
+				continue
+			}
+			return env, err
+		}
+		if err == nil {
+			sched.recordSuccess()
+		}
+		return env, err
+	}
+}
+
+func (c *Client) rawEnvelopeOnce(ctx context.Context, rawURL, referer string) (envelope, error) {
 	req, err := c.newRequest(ctx, rawURL, referer)
 	if err != nil {
 		return envelope{}, err
@@ -318,7 +368,33 @@ func (c *Client) getJSON(ctx context.Context, rawURL, referer string, out any) e
 
 // postForm 发送 application/x-www-form-urlencoded 请求，并解析 B 站信封。
 func (c *Client) postForm(ctx context.Context, rawURL, referer string, form url.Values, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, strings.NewReader(form.Encode()))
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	encoded := form.Encode()
+	sched := c.sched()
+	maxRetries := sched.maxRetries(ctx)
+	for attempt := 0; ; attempt++ {
+		if err := sched.acquire(ctx); err != nil {
+			return err
+		}
+		err := c.postFormOnce(ctx, rawURL, referer, encoded, out)
+		if err != nil && isRiskControl(err) {
+			sched.recordRiskControl()
+			if attempt < maxRetries {
+				continue
+			}
+			return err
+		}
+		if err == nil {
+			sched.recordSuccess()
+		}
+		return err
+	}
+}
+
+func (c *Client) postFormOnce(ctx context.Context, rawURL, referer, encoded string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, strings.NewReader(encoded))
 	if err != nil {
 		return fmt.Errorf("bilibili: 构造请求: %w", err)
 	}

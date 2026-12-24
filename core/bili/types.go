@@ -18,19 +18,50 @@ type VideoPage struct {
 	Duration int64 // 秒
 }
 
-// Video 是视频元数据。
-type Video struct {
+// UGCSeasonEpisode 是合集里的单集视频。
+type UGCSeasonEpisode struct {
 	Aid      int64
 	BVID     string
+	CID      int64
+	Title    string
+	Page     int
+	Duration int64 // 秒
+	Cover    string
+}
+
+// UGCSeasonSection 是合集里的一个小节。
+type UGCSeasonSection struct {
+	ID       int64
+	Title    string
+	Episodes []UGCSeasonEpisode
+}
+
+// UGCSeason 是视频所属的 B 站合集元数据。
+type UGCSeason struct {
+	SeasonID int64
 	Title    string
 	Cover    string
-	OwnerID  int64
-	Owner    string
-	Duration int64 // 秒
-	Play     int64
-	Zone     string
-	Reason   string
-	Pages    []VideoPage
+	Intro    string
+	Mid      int64
+	EpCount  int
+	Sections []UGCSeasonSection
+}
+
+// Video 是视频元数据。
+type Video struct {
+	Aid       int64
+	BVID      string
+	Title     string
+	Cover     string
+	OwnerID   int64
+	Owner     string
+	Duration  int64 // 秒
+	Play      int64
+	Zone      string
+	Reason    string
+	PartCount int
+	Pages     []VideoPage
+	Season    *UGCSeason
 }
 
 // SearchItem 是搜索结果的视频条目。
@@ -125,11 +156,55 @@ type Folder struct {
 
 // FavItem 是收藏夹里的一条内容。
 type FavItem struct {
-	BVID     string
-	Title    string
-	Cover    string
-	Artist   string
-	Duration int
+	BVID      string
+	Title     string
+	Cover     string
+	Artist    string
+	Duration  int
+	PartCount int
+}
+
+// FavoritePageResult 是收藏夹分页结果（含总数与收藏夹元信息）。
+type FavoritePageResult struct {
+	Title   string
+	Cover   string
+	Items   []FavItem
+	HasMore bool
+	Total   int
+}
+
+// Collection 是 UP 主主页下的合集（season）或视频列表/系列（series）。
+type Collection struct {
+	Kind        string // "season" 或 "series"
+	ID          int64
+	Mid         int64
+	Title       string
+	Cover       string
+	Total       int
+	Description string
+}
+
+// CollectionPage 是合集或系列内的一页视频列表。
+type CollectionPage struct {
+	Title       string
+	Description string
+	Cover       string
+	Total       int
+	HasMore     bool
+	Videos      []Video
+}
+
+// CollectedFolder 是当前账号订阅/收藏的他人收藏夹或合集。
+type CollectedFolder struct {
+	ID         int64
+	FID        int64
+	Mid        int64
+	Attr       int
+	Title      string
+	Cover      string
+	MediaCount int
+	Type       int // 21 为合集，11 或其他为收藏夹
+	UpperName  string
 }
 
 // Quality 是音质偏好。

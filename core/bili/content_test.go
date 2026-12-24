@@ -14,6 +14,7 @@ type contentTransport func(*http.Request) (*http.Response, error)
 func (f contentTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 func contentClient(body string, check func(*http.Request)) *Client {
 	c := New()
+	c.SetSchedulerOptions(SchedulerOptions{Disabled: true})
 	c.http.Transport = contentTransport(func(r *http.Request) (*http.Response, error) {
 		if check != nil {
 			check(r)

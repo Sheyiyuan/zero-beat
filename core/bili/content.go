@@ -29,7 +29,7 @@ func (c *Client) Related(ctx context.Context, bvid string) ([]RelatedItem, error
 		} `json:"stat"`
 		Play int64 `json:"play"`
 	}
-	if err := c.getJSON(ctx, apiHost+"/x/web-interface/archive/related?bvid="+url.QueryEscape(bvid), videoReferer(bvid), &data); err != nil {
+	if err := c.getJSON(ctx, c.apiBase()+"/x/web-interface/archive/related?bvid="+url.QueryEscape(bvid), videoReferer(bvid), &data); err != nil {
 		return nil, err
 	}
 	out := make([]RelatedItem, 0, len(data))
@@ -128,7 +128,7 @@ func (c *Client) commentPage(ctx context.Context, aid, root int64, page int) (Co
 			Count int `json:"count"`
 		} `json:"page"`
 	}
-	if err := c.getJSON(ctx, withQuery(apiHost+path, params), videoReferer("av"+strconv.FormatInt(aid, 10)), &data); err != nil {
+	if err := c.getJSON(ctx, withQuery(c.apiBase()+path, params), videoReferer("av"+strconv.FormatInt(aid, 10)), &data); err != nil {
 		return CommentPage{}, err
 	}
 	out := CommentPage{Page: page}

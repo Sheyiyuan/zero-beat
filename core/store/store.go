@@ -27,18 +27,27 @@ var ErrNotFound = errors.New("store: 记录不存在")
 // RemoteID 是音源内的稳定 ID（B 站 BV 号 / 网易云 song id）；BVID 是 v0.1 遗留的
 // B 站专用字段，读写时保持兼容，新代码统一用 ExternalID()。
 type Song struct {
-	ID       string
-	Source   string
-	RemoteID string
-	BVID     string
-	Page     int
-	CID      int64
-	Title    string
-	Artist   string
-	Album    string
-	Duration int // 秒
-	Cover    string
-	AddedAt  time.Time
+	ID          string
+	Source      string
+	RemoteID    string
+	BVID        string
+	Page        int
+	CID         int64
+	Title       string
+	CustomTitle string
+	Artist      string
+	Album       string
+	Duration    int // 秒
+	Cover       string
+	AddedAt     time.Time
+}
+
+// DisplayTitle 返回面向展示的有效标题：设置了非空歌名别名时优先返回别名，否则返回原始标题。
+func (s Song) DisplayTitle() string {
+	if custom := strings.TrimSpace(s.CustomTitle); custom != "" {
+		return custom
+	}
+	return s.Title
 }
 
 // ExternalID 返回音源内的稳定 ID。
@@ -427,7 +436,11 @@ func (s *Store) Song(id string) (Song, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return Song{}, ErrNotFound
 	}
-	return song, err
+	if err != nil {
+		return Song{}, err
+	}
+	song.CustomTitle = s.CustomTitle(song.ID)
+	return song, nil
 }
 
 type rowScanner interface{ Scan(dest ...any) error }
@@ -1078,16 +1091,24 @@ func (s *Store) rawPlaylistSongs(playlistID string) ([]Song, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: 读歌单歌曲: %w", err)
 	}
-	defer rows.Close()
 	var out []Song
 	for rows.Next() {
 		song, err := scanSong(rows)
 		if err != nil {
+			rows.Close()
 			return nil, err
 		}
 		out = append(out, song)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if err := s.attachCustomTitles(out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // CountPlaylistSongs 返回歌单自身条目数，不展开混合歌单。
@@ -1114,16 +1135,24 @@ func (s *Store) PlaylistSongsPage(playlistID string, offset, limit int) ([]Song,
 	if err != nil {
 		return nil, fmt.Errorf("store: 读歌单歌曲: %w", err)
 	}
-	defer rows.Close()
 	out := []Song{}
 	for rows.Next() {
 		song, err := scanSong(rows)
 		if err != nil {
+			rows.Close()
 			return nil, err
 		}
 		out = append(out, song)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if err := s.attachCustomTitles(out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (s *Store) mixinSongs(p Playlist) ([]Song, error) {
@@ -1217,7 +1246,7 @@ ON CONFLICT(source, remote_id, page) DO UPDATE SET
 	return tx.Commit()
 }
 
-// SearchSongs 在本地曲库中按标题/歌手/专辑做子串搜索。
+// SearchSongs 在本地曲库中按标题/别名/歌手/专辑做子串搜索。
 func (s *Store) SearchSongs(query string, limit int) ([]Song, error) {
 	query = strings.ToLower(strings.TrimSpace(query))
 	if query == "" {
@@ -1227,24 +1256,36 @@ func (s *Store) SearchSongs(query string, limit int) ([]Song, error) {
 		limit = 500
 	}
 	rows, err := s.db.Query(`
-SELECT id, source, remote_id, bvid, page, cid, title, artist, album, duration, cover, added_at
-FROM songs
-WHERE instr(lower(title), ?) > 0 OR instr(lower(artist), ?) > 0 OR instr(lower(album), ?) > 0
-ORDER BY lower(title), lower(artist)
-LIMIT ?`, query, query, query, limit)
+SELECT s.id, s.source, s.remote_id, s.bvid, s.page, s.cid, s.title, s.artist, s.album, s.duration, s.cover, s.added_at
+FROM songs s
+LEFT JOIN settings ct ON ct.key = 'custom_title:' || s.id
+WHERE instr(lower(s.title), ?) > 0
+   OR instr(lower(COALESCE(ct.value, '')), ?) > 0
+   OR instr(lower(s.artist), ?) > 0
+   OR instr(lower(s.album), ?) > 0
+ORDER BY lower(s.title), lower(s.artist)
+LIMIT ?`, query, query, query, query, limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: 搜索本地歌曲: %w", err)
 	}
-	defer rows.Close()
 	var out []Song
 	for rows.Next() {
 		song, err := scanSong(rows)
 		if err != nil {
+			rows.Close()
 			return nil, err
 		}
 		out = append(out, song)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if err := s.attachCustomTitles(out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // QueueState 是播放队列的持久化状态。
@@ -1691,6 +1732,9 @@ WHERE i.playlist_id = ? ORDER BY i.position`, p.ID)
 		return PlaylistSnapshot{}, err
 	}
 	rows.Close()
+	if err := s.attachCustomTitles(snap.Songs); err != nil {
+		return PlaylistSnapshot{}, err
+	}
 
 	if p.Kind == "mixin" {
 		refs, err := s.MixinRefs(p.ID)
@@ -1968,12 +2012,13 @@ func validatePlaylistID(kind, id string) error {
 	return nil
 }
 
-// SongAnnotation 是单曲的同步附属信息：歌词偏移、播放片段与歌词绑定。
+// SongAnnotation 是单曲的同步附属信息：歌名别名、歌词偏移、单曲音量补偿、播放片段与歌词绑定。
 //
 // LyricBind 只承载 portable 绑定；本机绑定（local_file/local_song）存在另一个
 // key 里，同步永远看不到它。
 type SongAnnotation struct {
 	SongID        string        `json:"song_id"`
+	CustomTitle   string        `json:"custom_title,omitempty"`
 	LyricOffsetMS int           `json:"lyric_offset_ms,omitempty"`
 	CompDB        float64       `json:"comp_db,omitempty"`
 	ClipStartMS   int64         `json:"clip_start_ms,omitempty"`
@@ -1983,12 +2028,12 @@ type SongAnnotation struct {
 
 // Active 判断注释里是否有需要同步的内容。
 func (a SongAnnotation) Active() bool {
-	return a.LyricOffsetMS != 0 || a.CompDB != 0 || a.ClipStartMS > 0 || a.ClipEndMS > 0 || a.LyricBind != nil
+	return strings.TrimSpace(a.CustomTitle) != "" || a.LyricOffsetMS != 0 || a.CompDB != 0 || a.ClipStartMS > 0 || a.ClipEndMS > 0 || a.LyricBind != nil
 }
 
-// ListAnnotations 列出全部单曲注释（歌词偏移、单曲补偿、片段与歌词绑定都在 settings）。
+// ListAnnotations 列出全部单曲注释（歌名别名、歌词偏移、单曲补偿、片段与歌词绑定都在 settings）。
 func (s *Store) ListAnnotations() ([]SongAnnotation, error) {
-	rows, err := s.db.Query(`SELECT key, value FROM settings WHERE key LIKE 'clip:%' OR key LIKE 'lyric_offset:%' OR key LIKE 'song_comp:%' OR key LIKE 'lyric_bind:%'`)
+	rows, err := s.db.Query(`SELECT key, value FROM settings WHERE key LIKE 'clip:%' OR key LIKE 'lyric_offset:%' OR key LIKE 'song_comp:%' OR key LIKE 'lyric_bind:%' OR key LIKE 'custom_title:%'`)
 	if err != nil {
 		return nil, fmt.Errorf("store: 读取单曲注释: %w", err)
 	}
@@ -2034,6 +2079,10 @@ func (s *Store) ListAnnotations() ([]SongAnnotation, error) {
 				continue
 			}
 			get(strings.TrimPrefix(key, "lyric_bind:")).LyricBind = &b
+		case strings.HasPrefix(key, customTitleKey):
+			if title := strings.TrimSpace(value); title != "" {
+				get(strings.TrimPrefix(key, customTitleKey)).CustomTitle = title
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -2114,15 +2163,18 @@ func (s *Store) SaveAnnotation(a SongAnnotation) error {
 	} else if _, err := s.db.Exec(`DELETE FROM settings WHERE key = ?`, lyricBindKey+a.SongID); err != nil {
 		return fmt.Errorf("store: 清除歌词绑定: %w", err)
 	}
+	if err := s.SetCustomTitle(a.SongID, a.CustomTitle); err != nil {
+		return err
+	}
 	return s.SetClip(a.SongID, Clip{StartMS: a.ClipStartMS, EndMS: a.ClipEndMS})
 }
 
-// DeleteAnnotation 清除一首歌的歌词偏移、单曲补偿、片段与 portable 绑定。
+// DeleteAnnotation 清除一首歌的歌名别名、歌词偏移、单曲补偿、片段与 portable 绑定。
 // 本机歌词绑定（lyric_bind_local:）不在这里清理：它从不同步，也就不会被
 // 「远端删除了注释」误导。
 func (s *Store) DeleteAnnotation(songID string) error {
-	if _, err := s.db.Exec(`DELETE FROM settings WHERE key IN (?, ?, ?, ?)`,
-		"clip:"+songID, "lyric_offset:"+songID, "song_comp:"+songID, lyricBindKey+songID); err != nil {
+	if _, err := s.db.Exec(`DELETE FROM settings WHERE key IN (?, ?, ?, ?, ?)`,
+		"clip:"+songID, "lyric_offset:"+songID, "song_comp:"+songID, lyricBindKey+songID, customTitleKey+songID); err != nil {
 		return fmt.Errorf("store: 清除单曲注释: %w", err)
 	}
 	return nil

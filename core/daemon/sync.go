@@ -259,7 +259,7 @@ func toSysMediaSnapshot(st player.State) sysmedia.Snapshot {
 	}
 	if st.Current != nil {
 		snap.TrackID = st.Current.ID
-		snap.Title = st.Current.Title
+		snap.Title = st.Current.DisplayTitle()
 		snap.Artist = st.Current.Artist
 		snap.Album = st.Current.Album
 		snap.Artwork = st.Current.Cover
@@ -286,7 +286,7 @@ func toTrayState(st player.State) tray.State {
 		ts.Playback = tray.PlaybackStopped
 	}
 	if st.Current != nil {
-		ts.Title = st.Current.Title
+		ts.Title = st.Current.DisplayTitle()
 		ts.Subtitle = st.Current.Artist
 	}
 	return ts

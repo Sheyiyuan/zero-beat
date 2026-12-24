@@ -44,7 +44,7 @@ var queryMethods = []string{
 	MethodCoreInfo,
 	"player.state", "player.queue", "events.read", "events.subscribe", "settings.get",
 	"library.playlists", "library.songs", "library.refs", "library.remote",
-	"library.lyrics.get", "library.tags.get", "library.tags.untagged",
+	"library.lyrics.get", "library.tags.get", "library.tags.untagged", "library.alias.get",
 	"search.local", "search.query", "search.semantic", "source.open_link",
 	"content.comments", "content.related", "browse.roots", "browse.page", "browse.parse", "browse.profiles",
 	"tasks.list", "tasks.batch_result", "tasks.folder_result",
@@ -57,7 +57,7 @@ var commandMethods = []string{
 	"player.enqueue", "player.insert_next", "player.queue_move", "player.queue_remove", "player.queue_clear",
 	"library.batch", "library.create", "library.rename", "library.delete", "library.refresh",
 	"library.batch.start", "library.refs.set", "library.import_remote", "library.import_browse", "library.unlock", "library.folder.start",
-	"library.tags.set",
+	"library.tags.set", "library.alias.set",
 	"tasks.cancel",
 }
 
