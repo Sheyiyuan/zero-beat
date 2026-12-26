@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/developer_log.dart';
 import '../core/startup_appearance.dart';
 import '../features/session.dart';
 import '../features/settings_page.dart';
@@ -119,13 +120,22 @@ class _LibraryRefreshOnResumeState
     }
     final backgroundedAt = _backgroundedAt;
     _backgroundedAt = null;
-    if (backgroundedAt == null ||
-        DateTime.now().difference(backgroundedAt) < _staleAfter) {
-      return;
+    if (backgroundedAt == null) return;
+    final away = DateTime.now().difference(backgroundedAt);
+    var triggeredRefresh = false;
+    if (away >= _staleAfter) {
+      final library = ref.read(libraryProvider);
+      if (!library.loading && !library.refreshing) {
+        triggeredRefresh = true;
+        ref.read(libraryProvider.notifier).refresh();
+      }
     }
-    final library = ref.read(libraryProvider);
-    if (library.loading || library.refreshing) return;
-    ref.read(libraryProvider.notifier).refresh();
+    if (away >= const Duration(seconds: 5)) {
+      DeveloperLog.instance.info(
+        '生命周期',
+        '回到前台（后台停留 ${away.inSeconds}s，${triggeredRefresh ? '已触发自动刷新' : '未触发自动刷新'}）',
+      );
+    }
   }
 
   @override

@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -119,9 +120,16 @@ func configure() {
 		neautil.Sources = nil
 		neautil.UNMProxyURL = ""
 		neautil.HTTPClientTimeout = 20 * time.Second
-		// 协议层在非 200 时会直接 log.Printf；进 TUI 会污染整屏，统一丢弃。
-		log.SetOutput(io.Discard)
+		// 协议层在非 200 时会直接 log.Printf；进 TUI 会污染整屏。
+		// 仅当宿主尚未安装自定义日志输出（仍指向默认 stderr）时丢弃，避免覆盖移动端日志落盘。
+		silenceDefaultLog()
 	})
+}
+
+func silenceDefaultLog() {
+	if log.Writer() == os.Stderr {
+		log.SetOutput(io.Discard)
+	}
 }
 
 // ID 实现 source.Source。

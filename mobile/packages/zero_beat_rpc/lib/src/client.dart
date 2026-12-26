@@ -9,9 +9,12 @@ import 'features.dart';
 import 'engine_host.dart';
 import 'envelope.dart';
 import 'ffi_loader.dart';
+import 'log.dart';
 import 'methods.dart';
 import 'models.dart';
 import 'outbox.dart';
+
+export 'log.dart';
 
 const int _maxSafeInteger = 9007199254740991;
 
@@ -76,6 +79,7 @@ class NativeCore {
   Future<RpcClient> connect({
     required EngineHost host,
     int queueLimit = 64,
+    void Function(RpcLogEvent event)? onLog,
   }) async {
     if (_closed) throw StateError('核心已关闭');
     // The owner must stop the old engine before handing it to a new connection.
@@ -94,6 +98,7 @@ class NativeCore {
         socket: socket,
         host: host,
         queueLimit: queueLimit,
+        onLog: onLog,
       );
       try {
         await client.hello(
@@ -131,6 +136,7 @@ Future<CoreApi> openCore({
   Future<String> Function(String configJson)? startNative,
   Future<void> Function()? stopNative,
   int queueLimit = 64,
+  void Function(RpcLogEvent event)? onLog,
 }) async {
   final native = await NativeCore.start(
     platform: platform,
@@ -140,7 +146,11 @@ Future<CoreApi> openCore({
     stopNative: stopNative,
   );
   try {
-    return await native.connect(host: host, queueLimit: queueLimit);
+    return await native.connect(
+      host: host,
+      queueLimit: queueLimit,
+      onLog: onLog,
+    );
   } catch (_) {
     await native.close();
     rethrow;
@@ -164,15 +174,17 @@ class RpcClient implements CoreApi, CoreFeatureTransport {
     required this.host,
     int queueLimit = 64,
     this.holdWrites,
+    this.onLog,
+    this.slowThreshold = const Duration(milliseconds: 3000),
   }) : _socket = socket,
        _outbox = FrameOutbox(limit: queueLimit) {
     _subscription = _socket.listen(
       _onData,
-      onError: (_) {
-        unawaited(_drop());
+      onError: (Object error) {
+        unawaited(_drop(reason: 'socket 错误: $error'));
       },
       onDone: () {
-        unawaited(_drop());
+        unawaited(_drop(reason: '对端关闭连接 (EOF)'));
       },
     );
     unawaited(_pump());
@@ -181,6 +193,8 @@ class RpcClient implements CoreApi, CoreFeatureTransport {
   final EngineHost host;
   final Socket _socket;
   final FrameOutbox _outbox;
+  final void Function(RpcLogEvent event)? onLog;
+  final Duration slowThreshold;
   final Map<int, Completer<RpcMessage>> _pending = {};
   final StreamController<PlayerView> _states =
       StreamController<PlayerView>.broadcast();
@@ -449,9 +463,20 @@ class RpcClient implements CoreApi, CoreFeatureTransport {
     final id = _allocateId();
     final completer = Completer<RpcMessage>();
     _pending[id] = completer;
-    final timer = Timer(timeoutFor(method), () {
+    final watch = Stopwatch()..start();
+    final timeout = timeoutFor(method);
+    final timer = Timer(timeout, () {
       final pending = _pending.remove(id);
       if (pending == null || pending.isCompleted) return;
+      _log(
+        RpcLogEvent(
+          kind: RpcLogKind.callTimeout,
+          method: method,
+          elapsedMs: watch.elapsedMilliseconds,
+          code: RpcCode.cancelled,
+          message: '客户端等待超时 (${timeout.inSeconds}s)',
+        ),
+      );
       pending.completeError(RpcException(RpcCode.cancelled, '已取消'));
       if (_alive) {
         _emit(RpcMethod.cancel, {'rpc_id': id}, id: _allocateId());
@@ -466,13 +491,42 @@ class RpcClient implements CoreApi, CoreFeatureTransport {
       final message = await completer.future;
       final error = message.error;
       if (error != null) {
+        _log(
+          RpcLogEvent(
+            kind: RpcLogKind.callError,
+            method: method,
+            elapsedMs: watch.elapsedMilliseconds,
+            code: error.code,
+            message: error.message,
+          ),
+        );
         if (error.code == RpcCode.version) await _drop();
         throw error;
       }
-      return decode(objectOf(message.result, method));
+      final result = decode(objectOf(message.result, method));
+      final elapsedMs = watch.elapsedMilliseconds;
+      if (elapsedMs >= slowThreshold.inMilliseconds) {
+        _log(
+          RpcLogEvent(
+            kind: RpcLogKind.callSlow,
+            method: method,
+            elapsedMs: elapsedMs,
+            message: '响应较慢 (${elapsedMs}ms)',
+          ),
+        );
+      }
+      return result;
     } finally {
       timer.cancel();
     }
+  }
+
+  void _log(RpcLogEvent event) {
+    final callback = onLog;
+    if (callback == null) return;
+    try {
+      callback(event);
+    } catch (_) {}
   }
 
   Future<void> _void(String method, [Map<String, Object?> params = const {}]) {
@@ -543,7 +597,7 @@ class RpcClient implements CoreApi, CoreFeatureTransport {
       ),
     );
     if (!ok) {
-      unawaited(_drop());
+      unawaited(_drop(reason: '发送队列溢出'));
       return false;
     }
     _wakePump();
@@ -568,8 +622,8 @@ class RpcClient implements CoreApi, CoreFeatureTransport {
       try {
         _socket.add(utf8.encode(frame.payload));
         await _socket.flush();
-      } catch (_) {
-        await _drop();
+      } catch (error) {
+        await _drop(reason: 'socket 写入失败: $error');
         return;
       }
     }
@@ -598,7 +652,7 @@ class RpcClient implements CoreApi, CoreFeatureTransport {
       }
       _buffer.add(byte);
       if (_buffer.length > limit) {
-        unawaited(_drop());
+        unawaited(_drop(reason: '单帧大小超限'));
         return;
       }
     }
@@ -609,7 +663,7 @@ class RpcClient implements CoreApi, CoreFeatureTransport {
     try {
       message = RpcMessage.parseLine(line);
     } catch (_) {
-      unawaited(_drop());
+      unawaited(_drop(reason: '响应帧解析失败'));
       return;
     }
     final method = message.method;
@@ -722,13 +776,17 @@ class RpcClient implements CoreApi, CoreFeatureTransport {
     }
   }
 
-  Future<void> _drop() => _closing ??= _dropOnce();
+  Future<void> _drop({String? reason}) =>
+      _closing ??= _dropOnce(reason: reason);
 
-  Future<void> _dropOnce() async {
+  Future<void> _dropOnce({String? reason}) async {
     if (_dropping) return;
     _dropping = true;
     _alive = false;
     _connected = false;
+    if (reason != null && reason.isNotEmpty) {
+      _log(RpcLogEvent(kind: RpcLogKind.socketDrop, message: reason));
+    }
     _connections.add(false);
     _outbox.items.clear();
     final pending = Map<int, Completer<RpcMessage>>.of(_pending);

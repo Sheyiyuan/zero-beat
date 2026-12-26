@@ -81,6 +81,9 @@ func (c *clientConn) readLoop() {
 		}
 		frame, err := readFrame(reader, limit)
 		if err != nil {
+			if errors.Is(err, errFrameTooLarge) || (!errors.Is(err, io.EOF) && c.ctx.Err() == nil && !errors.Is(err, net.ErrClosed)) {
+				log.Printf("rpc: read drop authed=%v err=%s", c.authed, redact(err.Error()))
+			}
 			return
 		}
 		frame = bytes.TrimSuffix(bytes.TrimSpace(frame), []byte("\r"))
@@ -141,9 +144,18 @@ func (c *clientConn) writeLoop() {
 		c.out.ack()
 		finishFrame(frame.done, err)
 		if err != nil {
+			if c.ctx.Err() == nil && !errors.Is(err, net.ErrClosed) {
+				log.Printf("rpc: write drop err=%s", redact(err.Error()))
+			}
 			c.close()
 			return
 		}
+	}
+}
+
+func (c *clientConn) logOverflow(op string) {
+	if c.ctx.Err() == nil {
+		log.Printf("rpc: drop op=%s depth=%d err=%s", op, c.out.depth(), errOverflow)
 	}
 }
 
@@ -151,6 +163,7 @@ func (c *clientConn) enqueue(data []byte, done chan error) bool {
 	if c.out.push(data, done) {
 		return true
 	}
+	c.logOverflow("enqueue")
 	c.close()
 	return false
 }
@@ -171,6 +184,7 @@ func (c *clientConn) replyFlush(id int64, result any, rpcErr *errorBody) error {
 	}
 	done := make(chan error, 1)
 	if !c.out.push(body, done) {
+		c.logOverflow("reply_flush")
 		c.close()
 		return errOverflow
 	}
@@ -232,6 +246,7 @@ func (c *clientConn) Call(ctx context.Context, method string, params any, timeou
 	}
 	if !c.out.push(body, nil) {
 		c.forget(id)
+		c.logOverflow("call:" + method)
 		c.close()
 		return nil, errOverflow
 	}

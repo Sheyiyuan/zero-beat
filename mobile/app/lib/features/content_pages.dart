@@ -9,6 +9,7 @@ import '../app/icons.dart';
 import '../app/providers.dart';
 import '../app/semantics_ids.dart';
 import '../app/theme.dart';
+import '../core/developer_log.dart';
 import '../shared/brand_mark.dart';
 import '../shared/cover_art.dart';
 import '../shared/playback.dart';
@@ -405,6 +406,10 @@ class _CommentsPaneState extends ConsumerState<_CommentsPane> {
       });
     } catch (error) {
       if (!mounted || gen != _generation) return;
+      DeveloperLog.instance.warning(
+        '评论',
+        '加载评论失败 (song=${widget.song.id}, page=$nextPage)：${errorText(error)}',
+      );
       setState(() {
         _error = error;
         _loading = false;
@@ -487,6 +492,10 @@ class _CommentsPaneState extends ConsumerState<_CommentsPane> {
       });
     } catch (error) {
       if (!mounted || gen != _threadGen) return;
+      DeveloperLog.instance.warning(
+        '评论',
+        '加载回复失败 (song=${widget.song.id}, root=$rootId, page=$nextPage)：${errorText(error)}',
+      );
       setState(() {
         _threadError = error;
         _threadLoading = false;
@@ -1255,6 +1264,10 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
       });
     } catch (error) {
       if (!mounted || gen != _generation) return;
+      DeveloperLog.instance.warning(
+        '发现',
+        '加载浏览页失败 (${widget.ref.source.value}/${widget.ref.kind.value}/${widget.ref.id}, page=$nextPage)：${errorText(error)}',
+      );
       setState(() {
         _error = error;
         _loading = false;

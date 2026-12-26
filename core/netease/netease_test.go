@@ -1,10 +1,13 @@
 package netease
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"log"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -512,4 +515,22 @@ func TestParseLyricsYRCWithYTLyricAndTLyricFuzzyMerge(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestSilenceDefaultLogPreservesCustomWriter(t *testing.T) {
+	prev := log.Writer()
+	t.Cleanup(func() { log.SetOutput(prev) })
+
+	log.SetOutput(os.Stderr)
+	silenceDefaultLog()
+	if log.Writer() != io.Discard {
+		t.Fatalf("stderr logger should be silenced to io.Discard, got %T", log.Writer())
+	}
+
+	var custom bytes.Buffer
+	log.SetOutput(&custom)
+	silenceDefaultLog()
+	if log.Writer() != &custom {
+		t.Fatalf("custom log writer should be preserved, got %T", log.Writer())
+	}
 }

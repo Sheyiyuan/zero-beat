@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"sync"
 	"time"
 
@@ -128,6 +129,7 @@ func (e *RemoteEngine) Load(ctx context.Context, playbackID string, stream media
 	}
 	raw, err := e.call(ctx, MethodEngineLoad, params, CallTimeout)
 	if err != nil {
+		log.Printf("rpc: engine.load failed playback_id=%s err=%s", playbackID, redact(err.Error()))
 		e.failLoad(playbackID)
 		return err
 	}
@@ -136,6 +138,7 @@ func (e *RemoteEngine) Load(ctx context.Context, playbackID string, stream media
 		PlaybackID string `json:"playback_id"`
 	}
 	if jsonErr := json.Unmarshal(raw, &ack); jsonErr != nil || !ack.Accepted || (ack.PlaybackID != "" && ack.PlaybackID != playbackID) {
+		log.Printf("rpc: engine.load rejected playback_id=%s ack_accepted=%v ack_playback_id=%s", playbackID, ack.Accepted, ack.PlaybackID)
 		e.failLoad(playbackID)
 		return errors.New("engine rejected load")
 	}
@@ -405,9 +408,11 @@ func eventFromParams(method string, params json.RawMessage) (eventItem, bool) {
 	case EventEngineFailed:
 		ev.Type = media.EventFailed
 		ev.State = media.StateFailed
-		if p.Error != "" {
-			ev.Err = errors.New(redact(p.Error))
+		redacted := redact(p.Error)
+		if redacted != "" {
+			ev.Err = errors.New(redacted)
 		}
+		log.Printf("rpc: engine.failed playback_id=%s err=%s", p.PlaybackID, redacted)
 		item.ev = ev
 		item.terminal = true
 	default:

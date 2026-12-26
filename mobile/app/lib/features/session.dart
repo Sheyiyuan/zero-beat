@@ -5,6 +5,7 @@ import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
 import '../app/providers.dart';
+import '../core/developer_log.dart';
 import '../shared/playback.dart';
 
 /// Songs kept in memory for the open playlist. Further pages replace the
@@ -222,6 +223,7 @@ class LibraryController extends Notifier<LibraryState> {
     } catch (error) {
       if (_valid(generation)) {
         final message = errorText(error);
+        DeveloperLog.instance.warning('曲库', '加载歌单列表失败：$message');
         if (state.refreshing && state.songs.isNotEmpty) {
           state = state.copy(
             loading: false,
@@ -296,7 +298,12 @@ class LibraryController extends Notifier<LibraryState> {
       );
     } catch (error) {
       if (!_valid(generation)) return;
-      state = state.copy(loadingMore: false, moreError: errorText(error));
+      final message = errorText(error);
+      DeveloperLog.instance.warning(
+        '曲库',
+        '加载前序歌曲失败 (playlist=${state.selectedPlaylistId}, offset=$offset)：$message',
+      );
+      state = state.copy(loadingMore: false, moreError: message);
     }
   }
 
@@ -338,6 +345,10 @@ class LibraryController extends Notifier<LibraryState> {
     } catch (error) {
       if (!_valid(generation)) return;
       final message = errorText(error);
+      DeveloperLog.instance.warning(
+        '曲库',
+        '${append ? '加载更多歌曲失败' : '加载歌单歌曲失败'} (playlist=$id, offset=$offset)：$message',
+      );
       if (append) {
         state = state.copy(loadingMore: false, moreError: message);
         return;
@@ -417,7 +428,12 @@ class LibraryController extends Notifier<LibraryState> {
               .then((_) {
                 refreshedAny = true;
               })
-              .catchError((Object _) {}),
+              .catchError((Object error) {
+                DeveloperLog.instance.warning(
+                  '曲库',
+                  '自动同步远端歌单失败 (${p.title}, id=${p.id})：${errorText(error)}',
+                );
+              }),
       ]);
     } finally {
       _hydratingRemote = false;

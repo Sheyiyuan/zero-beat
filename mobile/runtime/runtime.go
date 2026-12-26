@@ -14,7 +14,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 
@@ -22,9 +21,7 @@ import (
 	"github.com/sheyiyuan/zero-beat/mobile/rpc"
 )
 
-var urlPattern = regexp.MustCompile(`(?i)https?://\S+`)
-
-func redact(s string) string { return urlPattern.ReplaceAllString(s, "[url]") }
+func redact(s string) string { return rpc.Redact(s) }
 
 type coreSession struct {
 	*session.Session
@@ -42,9 +39,10 @@ func (c *coreSession) Close() error {
 }
 
 type running struct {
-	srv    *rpc.Server
-	sess   *coreSession
-	engine *rpc.RemoteEngine
+	srv      *rpc.Server
+	sess     *coreSession
+	engine   *rpc.RemoteEngine
+	closeLog func()
 }
 
 var (
@@ -86,6 +84,26 @@ func Start(configJSON string) string {
 		}
 	}()
 
+	var closeLog func()
+	if dataDir := strings.TrimSpace(cfg.DataDir); dataDir != "" {
+		if writer, logErr := newRotatingLogWriter(filepath.Join(dataDir, "logs", "core.log")); logErr == nil {
+			prevOut := log.Writer()
+			prevFlags := log.Flags()
+			log.SetOutput(writer)
+			log.SetFlags(log.LstdFlags | log.Lmicroseconds)
+			var closeOnce sync.Once
+			closeLog = func() {
+				closeOnce.Do(func() {
+					log.SetOutput(prevOut)
+					log.SetFlags(prevFlags)
+					_ = writer.Close()
+				})
+			}
+			closers = append(closers, closeLog)
+		}
+	}
+	log.Printf("runtime: start platform=%s core=%s gui=%s", cfg.Platform, session.CoreVersion, rpc.GUIVersion)
+
 	token, err := newToken()
 	if err != nil {
 		log.Printf("runtime: token: %s", redact(err.Error()))
@@ -126,7 +144,7 @@ func Start(configJSON string) string {
 		return failJSON("start_failed", "核心启动失败", 0)
 	}
 	closers = append(closers, srv.Shutdown)
-	current = &running{srv: srv, sess: wrapped, engine: engine}
+	current = &running{srv: srv, sess: wrapped, engine: engine, closeLog: closeLog}
 	ok = true
 	return okJSON(srv.Port(), srv.SocketPath(), token)
 }
@@ -141,6 +159,10 @@ func Stop() {
 	current.srv.Shutdown()
 	_ = current.sess.Close()
 	current.engine.Shutdown()
+	if current.closeLog != nil {
+		log.Printf("runtime: stop")
+		current.closeLog()
+	}
 	current = nil
 }
 

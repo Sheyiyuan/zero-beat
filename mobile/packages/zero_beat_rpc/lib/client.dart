@@ -4,5 +4,6 @@
 /// sockets and FFI.
 library;
 
-export 'src/client.dart' show RpcClient, NativeCore, openCore;
+export 'src/client.dart'
+    show RpcClient, NativeCore, openCore, RpcLogEvent, RpcLogKind;
 export 'src/ffi_loader.dart' show openLibzero, startZeroNative, stopZeroNative;

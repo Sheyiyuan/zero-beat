@@ -1,4 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
+
+import 'rotating_log_store.dart';
 
 /// Severity used by the in-app developer log. The labels stay short so a log
 /// row remains readable on a phone.
@@ -122,6 +126,7 @@ class DeveloperLog extends ChangeNotifier {
   int _start = 0;
   int _length = 0;
   int _revision = 0;
+  RotatingFileLogStore? _store;
 
   /// Monotonically increasing counter. Widgets use it to decide whether a
   /// rebuild actually brought new rows.
@@ -130,6 +135,15 @@ class DeveloperLog extends ChangeNotifier {
   int get length => _length;
 
   bool get isEmpty => _length == 0;
+
+  bool get hasPersistentStore => _store != null;
+
+  void attachStore(RotatingFileLogStore store) {
+    _store = store;
+    if (!store.initialized) {
+      unawaited(store.init());
+    }
+  }
 
   void add(
     DeveloperLogLevel level,
@@ -154,6 +168,7 @@ class DeveloperLog extends ChangeNotifier {
       _entries[_start] = entry;
       _start = (_start + 1) % capacity;
     }
+    _store?.append(entry.exportLine);
     _revision++;
     notifyListeners();
   }
@@ -187,10 +202,26 @@ class DeveloperLog extends ChangeNotifier {
     return buffer.toString().trimRight();
   }
 
+  Future<String> exportPersistedText() async {
+    final store = _store;
+    if (store == null) return asText();
+    final persisted = await store.readPersistedExport();
+    if (persisted.isEmpty) return asText();
+    return persisted;
+  }
+
+  Future<int> persistedBytes() async {
+    final store = _store;
+    if (store == null) return 0;
+    return store.totalBytes();
+  }
+
   void clear() {
     _entries.fillRange(0, capacity, null);
     _start = 0;
     _length = 0;
+    final store = _store;
+    if (store != null) unawaited(store.clearAppLogs());
     _revision++;
     notifyListeners();
   }
