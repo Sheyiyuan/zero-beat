@@ -12,10 +12,34 @@ import (
 
 const maxSafeInteger int64 = 9007199254740991
 
-var urlPattern = regexp.MustCompile(`(?i)https?://\S+`)
+var (
+	urlPattern            = regexp.MustCompile(`(?i)https?://\S+`)
+	headerSecretPattern   = regexp.MustCompile(`(?im)\b(cookie|set-cookie|authorization|proxy-authorization)\s*:\s*[^\r\n]+`)
+	bearerSecretPattern   = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
+	jwtSecretPattern      = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
+	keyValueSecretPattern = regexp.MustCompile(`(?i)\b(music_u|sessdata|bili_jct|bili_ticket|dedeuserid|buvid3|__csrf|nmtid|cookie|set-cookie|authorization|proxy-authorization|access[_-]?token|refresh[_-]?token|id[_-]?token|csrf[_-]?token|token|password|passwd|passphrase|secret|client[_-]?secret|api[_-]?key|session[_-]?id|sessionid|session[_-]?key)\b["']?\s*[:=：]\s*(?:"[^"]*"|'[^']*'|[^\s,;&}\]]+)`)
+	wordSecretPattern     = regexp.MustCompile(`(?i)\b(token|password|passphrase|secret)\s+[A-Za-z0-9._~+/=-]{16,}`)
+)
+
+// Redact removes URLs and credential-shaped values (cookies, tokens,
+// authorization headers, bearer strings, JWTs) from diagnostic text.
+func Redact(s string) string {
+	clean := urlPattern.ReplaceAllString(s, "[url]")
+	clean = headerSecretPattern.ReplaceAllString(clean, "$1: [redacted]")
+	clean = bearerSecretPattern.ReplaceAllString(clean, "$1 [redacted]")
+	clean = jwtSecretPattern.ReplaceAllString(clean, "[redacted]")
+	clean = keyValueSecretPattern.ReplaceAllStringFunc(clean, func(match string) string {
+		if strings.Contains(match, "[redacted") {
+			return match
+		}
+		return keyValueSecretPattern.ReplaceAllString(match, "$1=[redacted]")
+	})
+	clean = wordSecretPattern.ReplaceAllString(clean, "$1 [redacted]")
+	return clean
+}
 
 func redact(s string) string {
-	return urlPattern.ReplaceAllString(s, "[url]")
+	return Redact(s)
 }
 
 type errorBody struct {

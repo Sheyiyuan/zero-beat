@@ -3,6 +3,7 @@ library;
 
 export 'src/api.dart';
 export 'src/envelope.dart';
+export 'src/log.dart';
 export 'src/methods.dart';
 export 'src/models.dart';
 

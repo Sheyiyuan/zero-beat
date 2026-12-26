@@ -59,9 +59,14 @@ func (c *clientConn) deliverNotification(msg inbound) {
 		return
 	}
 	if !c.srv.engine.pushEvent(item) {
+		if c.ctx.Err() == nil {
+			log.Printf("rpc: drop op=engine_event method=%s err=%s", msg.Method, errOverflow)
+		}
 		c.close()
 	}
 }
+
+var slowLogThreshold = 3 * time.Second
 
 func (c *clientConn) handleRequest(msg inbound) {
 	defer func() {
@@ -86,10 +91,17 @@ func (c *clientConn) handleRequest(msg inbound) {
 	defer cancel()
 	c.track(msg.ID, cancel)
 	defer c.untrack(msg.ID)
+	start := time.Now()
 	result, err := c.dispatch(ctx, msg.Method, msg.Params)
+	dur := time.Since(start)
 	if err != nil {
-		c.reply(msg.ID, nil, mapSessionErr(err))
+		body := mapSessionErr(err)
+		log.Printf("rpc: err method=%s dur=%dms code=%d cause=%s", msg.Method, dur.Milliseconds(), body.Code, errCause(err))
+		c.reply(msg.ID, nil, body)
 		return
+	}
+	if dur >= slowLogThreshold {
+		log.Printf("rpc: slow method=%s dur=%dms", msg.Method, dur.Milliseconds())
 	}
 	c.reply(msg.ID, result, nil)
 }
@@ -346,8 +358,11 @@ func acceptedJSON(result session.Accepted, err error) (any, error) {
 }
 
 func (c *clientConn) finishQuit(id int64) {
+	start := time.Now()
 	if err := c.srv.sess.Close(); err != nil {
-		c.reply(id, nil, mapSessionErr(err))
+		body := mapSessionErr(err)
+		log.Printf("rpc: err method=%s dur=%dms code=%d cause=%s", MethodQuit, time.Since(start).Milliseconds(), body.Code, errCause(err))
+		c.reply(id, nil, body)
 		return
 	}
 	if err := c.replyFlush(id, map[string]any{}, nil); err != nil {
@@ -514,7 +529,29 @@ func mapSessionErr(err error) *errorBody {
 		if errors.As(err, &public) {
 			return errBody(CodeUnavailable, redact(public.Error()), nil)
 		}
-		log.Printf("rpc: call: %s", redact(err.Error()))
 		return errBody(CodeInternal, "内部错误", nil)
 	}
+}
+
+func errCause(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	}
+	var public featureError
+	if errors.As(err, &public) && public.error != nil {
+		switch {
+		case errors.Is(public.error, context.DeadlineExceeded):
+			return "deadline_exceeded"
+		case errors.Is(public.error, context.Canceled):
+			return "canceled"
+		default:
+			return redact(public.error.Error())
+		}
+	}
+	return redact(err.Error())
 }

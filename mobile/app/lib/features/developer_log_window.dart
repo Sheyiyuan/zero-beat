@@ -145,10 +145,10 @@ class _DeveloperLogWindowState extends ConsumerState<DeveloperLogWindow> {
 
   Future<void> _copy() async {
     final log = ref.read(developerLogProvider);
-    final text = log.asText();
-    if (text.isEmpty) return;
     setState(() => _busy = true);
     try {
+      final text = await log.exportPersistedText();
+      if (text.isEmpty) return;
       await ref.read(developerLogClipboardProvider).setText(text);
       _showMessage('日志已复制');
     } catch (error) {
@@ -160,10 +160,10 @@ class _DeveloperLogWindowState extends ConsumerState<DeveloperLogWindow> {
 
   Future<void> _export() async {
     final log = ref.read(developerLogProvider);
-    final contents = log.asText();
-    if (contents.isEmpty) return;
     setState(() => _busy = true);
     try {
+      final contents = await log.exportPersistedText();
+      if (contents.isEmpty) return;
       final result = await ref
           .read(developerLogExporterProvider)
           .export(
@@ -218,6 +218,7 @@ class _DeveloperLogWindowState extends ConsumerState<DeveloperLogWindow> {
   ) {
     final entries = log.snapshot();
     final empty = entries.isEmpty;
+    final canExport = !empty || log.hasPersistentStore;
     return Material(
       key: const Key('dev-log-panel'),
       color: context.zero.surface,
@@ -272,7 +273,7 @@ class _DeveloperLogWindowState extends ConsumerState<DeveloperLogWindow> {
                 IconButton(
                   key: const Key('dev-log-copy'),
                   tooltip: '复制全部',
-                  onPressed: empty || _busy ? null : _copy,
+                  onPressed: !canExport || _busy ? null : _copy,
                   icon: const Icon(AppIcons.copy),
                 ),
                 IconButton(
@@ -284,7 +285,7 @@ class _DeveloperLogWindowState extends ConsumerState<DeveloperLogWindow> {
                 IconButton(
                   key: const Key('dev-log-export'),
                   tooltip: '导出日志',
-                  onPressed: empty || _busy ? null : _export,
+                  onPressed: !canExport || _busy ? null : _export,
                   icon: const Icon(AppIcons.save),
                 ),
               ],

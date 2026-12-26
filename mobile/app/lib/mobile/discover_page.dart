@@ -8,6 +8,7 @@ import '../app/icons.dart';
 import '../app/providers.dart';
 import '../app/semantics_ids.dart';
 import '../app/theme.dart';
+import '../core/developer_log.dart';
 import '../features/content_pages.dart';
 import '../features/navigation.dart';
 import '../shared/brand_mark.dart';
@@ -68,6 +69,7 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
       });
     } catch (error) {
       if (!mounted || gen != _generation) return;
+      DeveloperLog.instance.warning('发现', '加载发现入口失败：${errorText(error)}');
       setState(() {
         _rootsError = error;
         _loadingRoots = false;

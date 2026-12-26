@@ -255,6 +255,157 @@ void main() {
       expect(peer.client.helloResult, isNotNull);
     },
   );
+
+  group('RpcClient onLog diagnostics', () {
+    test('emits callTimeout with method, code, elapsedMs and message', () async {
+      final harness = await PeerHarness.start();
+      addTearDown(harness.close);
+      final events = <RpcLogEvent>[];
+      final peer = await harness.handshake(onLog: events.add);
+      addTearDown(peer.client.close);
+
+      final pending = peer.client.pause();
+      await peer.reader.next();
+      await expectLater(
+        pending,
+        throwsA(
+          isA<RpcException>().having(
+            (e) => e.code,
+            'code',
+            RpcCode.cancelled,
+          ),
+        ),
+      );
+
+      final timeouts = events
+          .where((e) => e.kind == RpcLogKind.callTimeout)
+          .toList();
+      expect(timeouts, hasLength(1));
+      expect(timeouts.single.method, RpcMethod.pause);
+      expect(timeouts.single.code, RpcCode.cancelled);
+      expect(timeouts.single.elapsedMs, greaterThanOrEqualTo(2500));
+      expect(timeouts.single.message, '客户端等待超时 (3s)');
+    }, timeout: const Timeout(Duration(seconds: 8)));
+
+    test('emits callError when the peer returns an RPC error', () async {
+      final harness = await PeerHarness.start();
+      addTearDown(harness.close);
+      final events = <RpcLogEvent>[];
+      final peer = await harness.handshake(onLog: events.add);
+      addTearDown(peer.client.close);
+
+      final pending = peer.client.playlists();
+      final req = jsonDecode(await peer.reader.next()) as Map;
+      peer.socket.write(
+        '${jsonEncode({
+          'jsonrpc': '2.0',
+          'id': req['id'],
+          'error': {'code': RpcCode.unavailable, 'message': '网络异常'},
+        })}\n',
+      );
+      await expectLater(
+        pending,
+        throwsA(
+          isA<RpcException>().having(
+            (e) => e.code,
+            'code',
+            RpcCode.unavailable,
+          ),
+        ),
+      );
+
+      final errors = events
+          .where((e) => e.kind == RpcLogKind.callError)
+          .toList();
+      expect(errors, hasLength(1));
+      expect(errors.single.method, RpcMethod.playlists);
+      expect(errors.single.code, RpcCode.unavailable);
+      expect(errors.single.message, '网络异常');
+      expect(errors.single.elapsedMs, greaterThanOrEqualTo(0));
+    });
+
+    test('emits callSlow when a call succeeds above slowThreshold', () async {
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+      final accepted = server.first;
+      final socket = await Socket.connect(
+        InternetAddress.loopbackIPv4,
+        server.port,
+      );
+      final peerSocket = await accepted;
+      final reader = LineReader(peerSocket);
+      addTearDown(() async {
+        await reader.cancel();
+        await peerSocket.close();
+      });
+
+      final events = <RpcLogEvent>[];
+      final client = RpcClient(
+        socket: socket,
+        host: FakeHost(),
+        onLog: events.add,
+        slowThreshold: const Duration(milliseconds: 60),
+      );
+      addTearDown(client.close);
+
+      final pending = client.stop();
+      final req = jsonDecode(await reader.next()) as Map;
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      peerSocket.write(
+        '${jsonEncode({'jsonrpc': '2.0', 'id': req['id'], 'result': <String, Object?>{}})}\n',
+      );
+      await pending;
+
+      final slows = events
+          .where((e) => e.kind == RpcLogKind.callSlow)
+          .toList();
+      expect(slows, hasLength(1));
+      expect(slows.single.method, RpcMethod.stop);
+      expect(slows.single.elapsedMs, greaterThanOrEqualTo(60));
+    });
+
+    test('emits socketDrop once on EOF/parse error and never on close()', () async {
+      final harness = await PeerHarness.start();
+      addTearDown(harness.close);
+
+      // EOF triggers socketDrop once.
+      final eofEvents = <RpcLogEvent>[];
+      final eofPeer = await harness.handshake(onLog: eofEvents.add);
+      final dropped = eofPeer.client.connections.firstWhere((c) => !c);
+      await eofPeer.socket.close();
+      await dropped;
+      await eofPeer.client.close();
+      final eofDrops = eofEvents
+          .where((e) => e.kind == RpcLogKind.socketDrop)
+          .toList();
+      expect(eofDrops, hasLength(1));
+      expect(eofDrops.single.method, isEmpty);
+      expect(eofDrops.single.message, isNotEmpty);
+
+      // Parse error triggers socketDrop once.
+      final parseEvents = <RpcLogEvent>[];
+      final parsePeer = await harness.handshake(onLog: parseEvents.add);
+      final parseDropped = parsePeer.client.connections.firstWhere((c) => !c);
+      parsePeer.socket.write('not valid json\n');
+      await parseDropped;
+      await parsePeer.socket.close();
+      final parseDrops = parseEvents
+          .where((e) => e.kind == RpcLogKind.socketDrop)
+          .toList();
+      expect(parseDrops, hasLength(1));
+      expect(parseDrops.single.message, contains('解析'));
+
+      // Deliberate close() does not emit socketDrop.
+      final closeEvents = <RpcLogEvent>[];
+      final closePeer = await harness.handshake(onLog: closeEvents.add);
+      await closePeer.client.close();
+      await closePeer.socket.close();
+      expect(
+        closeEvents.where((e) => e.kind == RpcLogKind.socketDrop),
+        isEmpty,
+      );
+    });
+  });
 }
 
 class FakeHost implements EngineHost {
@@ -359,6 +510,7 @@ class PeerHarness {
   Future<OpenedPeer> handshake({
     int queueLimit = 64,
     Map<String, Object?>? helloResult,
+    void Function(RpcLogEvent event)? onLog,
   }) async {
     final opening = openCore(
       host: host,
@@ -368,6 +520,7 @@ class PeerHarness {
       startNative: _start,
       stopNative: () async {},
       queueLimit: queueLimit,
+      onLog: onLog,
     );
     final socket = await _accept();
     final reader = LineReader(socket);

@@ -204,6 +204,7 @@ func (s *Server) release(c *clientConn) {
 	sess := s.sess
 	s.mu.Unlock()
 	if control {
+		log.Printf("rpc: control detached")
 		if engine != nil {
 			engine.detach(c)
 		}
@@ -287,14 +288,17 @@ func (c *clientConn) handleHello(frame []byte) {
 		EngineCapabilities []string `json:"engine_capabilities"`
 	}
 	if decodeErr := decodeParams(msg.Params, &p); decodeErr != nil || !tokenEqual(p.Token, c.srv.token) {
+		log.Printf("rpc: hello unauthorized")
 		_ = c.replyFlush(msg.ID, nil, errBody(CodeUnauthorized, "鉴权失败", nil))
 		return
 	}
 	if p.API != APIVersion {
+		log.Printf("rpc: hello version mismatch got=%d want=%d", p.API, APIVersion)
 		_ = c.replyFlush(msg.ID, nil, errBody(CodeVersion, "需要升级客户端", map[string]any{"api": APIVersion}))
 		return
 	}
 	if promoteErr := c.srv.promote(c); promoteErr != nil {
+		log.Printf("rpc: hello rejected err=%s", promoteErr)
 		_ = c.replyFlush(msg.ID, nil, errBody(CodeUnavailable, "已有一个控制连接", nil))
 		return
 	}
@@ -310,6 +314,7 @@ func (c *clientConn) handleHello(frame []byte) {
 		return
 	}
 	c.authed = true
+	log.Printf("rpc: control attached platform=%s client=%s", p.Platform, p.ClientVersion)
 	c.reply(msg.ID, result, nil)
 }
 

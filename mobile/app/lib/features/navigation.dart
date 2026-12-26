@@ -241,7 +241,14 @@ class _AsyncFeatureState<T> extends State<AsyncFeature<T>> {
       final data = await widget.load();
       if (mounted && generation == _generation) setState(() => _data = data);
     } catch (e) {
-      if (mounted && generation == _generation) setState(() => _error = e);
+      if (mounted && generation == _generation) {
+        final target = widget.target.toString();
+        DeveloperLog.instance.warning(
+          '页面',
+          '加载失败${target.isEmpty ? '' : ' ($target)'}：${errorText(e)}',
+        );
+        setState(() => _error = e);
+      }
     } finally {
       if (mounted && generation == _generation) setState(() => _busy = false);
     }
