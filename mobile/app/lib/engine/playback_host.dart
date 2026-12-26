@@ -408,16 +408,7 @@ class PlaybackHost extends ChangeNotifier implements EngineHost {
     final linear = limiterApplied || _compDb == 0
         ? _volume.clamp(0, 1).toDouble()
         : (_volume * math.pow(10, _compDb / 20)).clamp(0, 1).toDouble();
-    return _mpvVolumeForLinear(linear);
-  }
-
-  /// mpv's softvol `volume` property is cubic: (percent / 100)^3 is the
-  /// amplitude. TUI applies a linear gain, so invert the curve here to make
-  /// the same percentage mean the same loudness on both clients.
-  double _mpvVolumeForLinear(double linear) {
-    final clamped = linear.clamp(0.0, 1.0).toDouble();
-    if (clamped <= 0) return 0;
-    return (math.pow(clamped, 1 / 3) * 100).clamp(0.0, 100.0).toDouble();
+    return (linear.clamp(0.0, 1.0) * 100.0).toDouble();
   }
 
   void _onTick() {
@@ -481,8 +472,8 @@ class PlaybackHost extends ChangeNotifier implements EngineHost {
 
   void _onError(_Binding binding, String message) {
     if (!_alive(binding) || binding.terminal || message.isEmpty) return;
-    // mpv logs this while rejecting the filter and does not keep the value.
-    // Compensation that fits stays on the volume property.
+    // Ignore unsupported audio-filter rejections; compensation that fits stays
+    // on the linear volume control.
     if (isUnsupportedAudioFilterError(message)) return;
     _fail(binding, message);
   }
