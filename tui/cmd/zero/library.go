@@ -182,7 +182,7 @@ func runLyrics(args []string) error {
 		return showLyrics(svc, song)
 	case "bind":
 		if len(args) < 3 {
-			return fmt.Errorf("用法: zero lyrics bind <歌曲ID> <netease:ID|lrclib:ID|路径|song:歌曲ID>")
+			return fmt.Errorf("用法: zero lyrics bind <歌曲ID> <netease:ID|lrclib:ID|路径|song:歌曲ID|none>")
 		}
 		return bindLyrics(svc, song, strings.Join(args[2:], " "))
 	case "unbind":
@@ -200,7 +200,7 @@ func runLyrics(args []string) error {
 const lyricsUsage = `用法:
   zero lyrics show <歌曲ID>     打印当前生效的歌词来源与偏移
   zero lyrics bind <歌曲ID> <目标>
-        目标: netease:<songid> | lrclib:<id> | /路径/x.lrc | song:<本地歌曲ID>
+        目标: netease:<songid> | lrclib:<id> | /路径/x.lrc | song:<本地歌曲ID> | none
   zero lyrics unbind <歌曲ID>   解除绑定，回到自动来源`
 
 // loadSong 支持完整歌曲 ID 和「音源:外部ID[:分P]」简写。
@@ -258,6 +258,8 @@ func bindLyrics(svc *app.Service, song store.Song, target string) error {
 	target = strings.TrimSpace(target)
 	cand := app.LyricCandidate{}
 	switch {
+	case target == "none" || target == "--none":
+		cand = app.LyricCandidate{Kind: store.BindingKindNone}
 	case strings.HasPrefix(target, "lrclib:"):
 		id, err := strconv.ParseInt(strings.TrimPrefix(target, "lrclib:"), 10, 64)
 		if err != nil || id <= 0 {
@@ -283,7 +285,7 @@ func bindLyrics(svc *app.Service, song store.Song, target string) error {
 		}
 		cand = app.LyricCandidate{Kind: store.BindingKindLocalFile, Path: path}
 	default:
-		return fmt.Errorf("无法识别的歌词目标：%s（支持 netease:ID、lrclib:ID、路径、song:ID）", target)
+		return fmt.Errorf("无法识别的歌词目标：%s（支持 netease:ID、lrclib:ID、路径、song:ID、none）", target)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -295,6 +297,10 @@ func bindLyrics(svc *app.Service, song store.Song, target string) error {
 		return err
 	} else if cleared {
 		fmt.Println("目标就是这首歌自己，已解除绑定")
+		return nil
+	}
+	if cand.Kind == store.BindingKindNone {
+		fmt.Printf("已关闭 %s 的歌词\n", song.Title)
 		return nil
 	}
 	fmt.Printf("已绑定 %s → %s（%d 行）\n", song.Title, preview.Label, preview.Count)

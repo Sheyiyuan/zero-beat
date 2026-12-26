@@ -491,3 +491,80 @@ func TestLyricsReadThroughCacheAndInvalidationOnBindClear(t *testing.T) {
 		t.Fatalf("解绑后结果不符: %+v", autoAgain)
 	}
 }
+
+func TestLyricsBindNoneSuppressesOfficialLRCLIBLocalAndCache(t *testing.T) {
+	st, fake, song := lyricFixture(t)
+	lrclibCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lrclibCalls++
+		_ = json.NewEncoder(w).Encode([]map[string]any{{
+			"id": 7, "trackName": "晴天", "artistName": "周杰伦", "duration": 200,
+			"syncedLyrics": "[00:01.00]LRCLIB 兜底",
+		}})
+	}))
+	defer srv.Close()
+
+	// 先制造本机绑定 + 歌词缓存，确保关闭歌词时会被一并清除并立即生效。
+	dir := t.TempDir()
+	localLRC := filepath.Join(dir, "local.lrc")
+	if err := os.WriteFile(localLRC, []byte("[00:01.00]本地歌词"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveLyricBinding(song.ID, store.LyricBinding{Kind: store.BindingKindLocalFile, Path: localLRC}); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(source.NewRegistry(fake), st, lrclib.NewWithBaseURL(srv.URL))
+	if before := svc.Lyrics(context.Background(), song); len(before.Lines) != 1 || before.Lines[0].Text != "本地歌词" {
+		t.Fatalf("前置本地绑定未生效: %+v", before)
+	}
+
+	preview, err := svc.PreviewLyricBinding(context.Background(), song, LyricCandidate{Kind: store.BindingKindNone})
+	if err != nil || preview.Label != "已关闭歌词" || preview.Binding.Kind != store.BindingKindNone {
+		t.Fatalf("预览 BindingKindNone 失败: preview=%+v err=%v", preview, err)
+	}
+	binding, cleared, err := svc.BindLyrics(context.Background(), song, LyricCandidate{Kind: store.BindingKindNone})
+	if err != nil || cleared || binding.Kind != store.BindingKindNone || binding.BoundAt == 0 {
+		t.Fatalf("绑定 BindingKindNone 失败: binding=%+v cleared=%v err=%v", binding, cleared, err)
+	}
+	if _, hasLocal := st.LocalLyricBinding(song.ID); hasLocal {
+		t.Fatal("绑定 none 应清除原有本机绑定")
+	}
+
+	// 即使存在残留缓存，也不应命中缓存、官方歌词或 LRCLIB。
+	if err := st.SaveLyricCache(store.LyricCacheEntry{
+		SongID:    song.ID,
+		SyncedLRC: "[00:01.00]残留缓存",
+		Source:    "测试歌词",
+		Scope:     string(store.BindingPortable),
+		FetchedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	callsBefore := fake.calls
+	for range 2 {
+		res := svc.Lyrics(context.Background(), song)
+		if len(res.Lines) != 0 || res.Source != "已关闭歌词" || !res.Bound || res.Degraded ||
+			res.Binding == nil || res.Binding.Kind != store.BindingKindNone ||
+			res.BindingKind != store.BindingPortable || res.OffsetKey != store.BindingPortable {
+			t.Fatalf("关闭歌词后的结果不符: %+v", res)
+		}
+	}
+	if fake.calls != callsBefore || lrclibCalls != 0 {
+		t.Fatalf("关闭歌词后不应请求官方源或 LRCLIB: fakeCalls=%d/%d lrclibCalls=%d", fake.calls, callsBefore, lrclibCalls)
+	}
+
+	// 即使官方源没有歌词，也不应回退 LRCLIB。
+	fake.byRef = map[string][]lyrics.Line{}
+	if res := svc.Lyrics(context.Background(), song); len(res.Lines) != 0 || lrclibCalls != 0 {
+		t.Fatalf("官方源为空时关闭歌词也不应触发 LRCLIB: res=%+v lrclibCalls=%d", res, lrclibCalls)
+	}
+
+	// ClearLyricBinding 恢复自动查找（此处官方源已清空，应回退到 LRCLIB）。
+	if err := svc.ClearLyricBinding(song.ID); err != nil {
+		t.Fatalf("解除关闭歌词失败: %v", err)
+	}
+	restored := svc.Lyrics(context.Background(), song)
+	if restored.Bound || restored.OffsetKey != store.BindingAuto || len(restored.Lines) != 1 || restored.Lines[0].Text != "LRCLIB 兜底" {
+		t.Fatalf("解除绑定后应恢复自动查找: %+v", restored)
+	}
+}

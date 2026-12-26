@@ -42,7 +42,7 @@ func browseKindNames() []string {
 }
 
 var Enums = []Enum{
-	{"BindingKind", []string{store.BindingKindSource, store.BindingKindLRCLIB, store.BindingKindLocalFile, store.BindingKindLocalSong}},
+	{"BindingKind", []string{store.BindingKindSource, store.BindingKindLRCLIB, store.BindingKindLocalFile, store.BindingKindLocalSong, store.BindingKindNone}},
 	{"BindingScope", []string{string(store.BindingAuto), string(store.BindingPortable), string(store.BindingLocal)}},
 	{"SourceID", []string{string(source.Bilibili), string(source.NetEase), string(source.Local)}},
 	{"BrowseKind", browseKindNames()},

@@ -39,7 +39,7 @@ type LyricsResult struct {
 
 // LyricCandidate 是歌词来源浮层里的一条候选。
 type LyricCandidate struct {
-	Kind       string // source | lrclib | local_file | local_song
+	Kind       string // source | lrclib | local_file | local_song | none
 	Source     source.ID
 	ExternalID string
 	Page       int
@@ -125,6 +125,17 @@ func (s *Service) Lyrics(ctx context.Context, song store.Song) LyricsResult {
 		if b, sc, err := s.store.LyricBinding(song.ID); err == nil && !b.Empty() {
 			binding = b
 			scope = sc
+		}
+		if binding.Kind == store.BindingKindNone {
+			bound := binding
+			out.Lines = nil
+			out.Source = "已关闭歌词"
+			out.Bound = true
+			out.Binding = &bound
+			out.BindingKind = scope
+			out.OffsetKey = scope
+			out.Degraded = false
+			return out
 		}
 		if entry, ok, err := s.store.GetLyricCache(song.ID); err == nil && ok &&
 			entry.Scope == string(scope) &&
@@ -602,6 +613,9 @@ type LyricPreview struct {
 
 // bindingFromCandidate 把候选转成可持久化的绑定。
 func bindingFromCandidate(song store.Song, cand LyricCandidate) store.LyricBinding {
+	if cand.Kind == store.BindingKindNone {
+		return store.LyricBinding{Kind: store.BindingKindNone}
+	}
 	binding := store.LyricBinding{
 		Kind:     cand.Kind,
 		Title:    cand.Title,
@@ -634,6 +648,9 @@ func (s *Service) PreviewLyricBinding(ctx context.Context, song store.Song, cand
 	if err := binding.Validate(); err != nil {
 		return LyricPreview{}, err
 	}
+	if binding.Kind == store.BindingKindNone {
+		return LyricPreview{Label: "已关闭歌词", Binding: binding}, nil
+	}
 	cfg, _ := localLyricsConfigAt(s.dataDir)
 	lines, label, err := s.linesForBinding(ctx, song, binding, cfg)
 	if err != nil {
@@ -653,6 +670,23 @@ func (s *Service) BindLyrics(ctx context.Context, song store.Song, cand LyricCan
 		return store.LyricBinding{}, false, fmt.Errorf("没有可用的存储")
 	}
 	song = store.NormalizeSong(song)
+	if cand.Kind == store.BindingKindNone {
+		binding := store.LyricBinding{
+			Kind:    store.BindingKindNone,
+			BoundAt: time.Now().Unix(),
+		}
+		// 同步清掉可能存在的本机绑定与缓存，确保关闭歌词立即生效。
+		if err := s.store.ClearLyricBinding(song.ID); err != nil {
+			return store.LyricBinding{}, false, err
+		}
+		if err := s.store.SaveLyricBinding(song.ID, binding); err != nil {
+			return store.LyricBinding{}, false, err
+		}
+		if song.Source != "local" {
+			bumpLibraryRevision()
+		}
+		return binding, false, nil
+	}
 	if cand.Kind == store.BindingKindSource && sameSongRef(song, cand) {
 		return store.LyricBinding{}, true, s.ClearLyricBinding(song.ID)
 	}

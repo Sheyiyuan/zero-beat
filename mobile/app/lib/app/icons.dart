@@ -41,6 +41,7 @@ abstract final class AppIcons {
   static const edit = LucideIcons.pencil;
   static const addToPlaylist = LucideIcons.listPlus;
   static const lyrics = LucideIcons.captions;
+  static const lyricsOff = LucideIcons.captionsOff;
   static const clip = LucideIcons.scissors;
   static const comments = LucideIcons.messageCircle;
   static const related = LucideIcons.sparkles;

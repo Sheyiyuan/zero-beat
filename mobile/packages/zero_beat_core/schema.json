@@ -666,6 +666,10 @@
       {
         "name": "Count",
         "type": "int"
+      },
+      {
+        "name": "ReadOnly",
+        "type": "bool"
       }
     ],
     "github.com/sheyiyuan/zero-beat/core/source.Ref": [
@@ -742,6 +746,10 @@
       {
         "name": "CID",
         "type": "int64"
+      },
+      {
+        "name": "PartCount",
+        "type": "int"
       },
       {
         "name": "Title",
@@ -990,6 +998,10 @@
         "type": "string"
       },
       {
+        "name": "CustomTitle",
+        "type": "string"
+      },
+      {
         "name": "Artist",
         "type": "string"
       },
@@ -1013,6 +1025,10 @@
     "github.com/sheyiyuan/zero-beat/core/store.SongAnnotation": [
       {
         "name": "SongID",
+        "type": "string"
+      },
+      {
+        "name": "CustomTitle",
         "type": "string"
       },
       {
@@ -1152,7 +1168,8 @@
         "source",
         "lrclib",
         "local_file",
-        "local_song"
+        "local_song",
+        "none"
       ]
     },
     {
@@ -1192,7 +1209,14 @@
         "popular",
         "ranking",
         "region",
-        "regions"
+        "regions",
+        "video-parts",
+        "season",
+        "series",
+        "favorite",
+        "watch-later",
+        "collected",
+        "user-collections"
       ]
     },
     {

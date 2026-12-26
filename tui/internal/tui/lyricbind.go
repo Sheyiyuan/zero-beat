@@ -161,6 +161,8 @@ func candidateLabel(c app.LyricCandidate) string {
 		return "本地 LRC · " + fileName(c.Path)
 	case store.BindingKindLocalSong:
 		return "本机曲目 · " + c.Title
+	case store.BindingKindNone:
+		return "已关闭歌词"
 	}
 	return c.Title
 }
@@ -279,6 +281,8 @@ func (m *Model) handleLyricBindSearch(key tea.Key) (tea.Model, tea.Cmd) {
 		b.inputHint = "粘贴链接/ID，或以 / ~ . 开头的本地文件路径"
 		b.err = ""
 		return m, nil
+	case isKey(key, "n"):
+		return m, m.bindLyricsCmd(b.song, app.LyricCandidate{Kind: store.BindingKindNone})
 	case isKey(key, "x"):
 		return m, m.clearLyricBindingCmd(b.song)
 	case isKey(key, "/"):
@@ -542,6 +546,8 @@ func (m *Model) handleLyricBindMsg(msg tea.Msg) (tea.Cmd, bool) {
 		m.lyricBind = nil
 		if v.cleared {
 			m.setNotice("已解除歌词绑定，回到自动来源", false)
+		} else if v.label == "已关闭歌词" {
+			m.setNotice("已关闭此歌曲歌词", false)
 		} else {
 			m.setNotice("已绑定歌词来源："+v.label, false)
 		}
@@ -659,7 +665,7 @@ func (m *Model) lyricBindLines() []string {
 		if b.editing {
 			out = append(out, boxLine(st.dim.Render(truncate("enter 搜索 · ←/→ 移动 · ctrl+u 清空 · esc 退出编辑", inner-1)), inner))
 		} else {
-			out = append(out, boxLine(st.dim.Render(truncate("enter 绑定并预览 · / 改搜索词 · tab 切源 · l 本地 · u 链接/ID · x 解除", inner-1)), inner))
+			out = append(out, boxLine(st.dim.Render(truncate("enter 绑定并预览 · / 改搜索词 · tab 切源 · l 本地 · u 链接/ID · n 关闭 · x 解除", inner-1)), inner))
 		}
 	}
 	out = append(out, boxBottom(width))

@@ -2148,7 +2148,7 @@ func (s *Store) SaveAnnotation(a SongAnnotation) error {
 			return err
 		}
 		if !b.Portable() {
-			return fmt.Errorf("store: 注释里的歌词绑定必须是平台或 LRCLIB 引用")
+			return fmt.Errorf("store: 注释里的歌词绑定必须是可同步类型")
 		}
 		if b.BoundAt <= 0 {
 			b.BoundAt = time.Now().Unix()

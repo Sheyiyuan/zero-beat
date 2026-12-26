@@ -293,3 +293,101 @@ func TestGetInvalidIDMakesNoRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestLookupRejectsUnrelatedTitle(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]map[string]any{{
+			"id": 100, "trackName": "完全不相关的歌", "artistName": "不才", "duration": 287,
+			"syncedLyrics": "[00:01.00]错误歌词",
+		}})
+	}))
+	defer srv.Close()
+
+	c := NewWithBaseURL(srv.URL)
+	if res, ok, err := c.Lookup(context.Background(), Track{
+		Title: "夜航星", Artist: "不才", Duration: 287 * time.Second,
+	}); err != nil || ok {
+		t.Fatalf("不相关标题应被拒绝: res=%+v ok=%v err=%v", res, ok, err)
+	}
+}
+
+func TestLookupRejectsLargeDurationMismatch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]map[string]any{{
+			"id": 101, "trackName": "夜航星", "artistName": "不才", "duration": 999,
+			"syncedLyrics": "[00:01.00]错误版本",
+		}})
+	}))
+	defer srv.Close()
+
+	c := NewWithBaseURL(srv.URL)
+	if res, ok, err := c.Lookup(context.Background(), Track{
+		Title: "夜航星", Artist: "不才", Duration: 287 * time.Second,
+	}); err != nil || ok {
+		t.Fatalf("时长相差超过 15 秒的唯一候选应被拒绝: res=%+v ok=%v err=%v", res, ok, err)
+	}
+}
+
+func TestLookupRejectsWeakPartialTitleMatch(t *testing.T) {
+	cases := []struct {
+		name     string
+		track    Track
+		duration float64
+	}{
+		{
+			name:     "unknown duration without artist match",
+			track:    Track{Title: "夜航星", Artist: "某UP主"},
+			duration: 287,
+		},
+		{
+			name:     "duration diff over 5s without artist match",
+			track:    Track{Title: "夜航星", Artist: "某UP主", Duration: 287 * time.Second},
+			duration: 297,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode([]map[string]any{{
+					"id": 102, "trackName": "夜航星 Remix 串烧", "artistName": "其他歌手", "duration": tc.duration,
+					"syncedLyrics": "[00:01.00]泛匹配",
+				}})
+			}))
+			defer srv.Close()
+
+			c := NewWithBaseURL(srv.URL)
+			if res, ok, err := c.Lookup(context.Background(), tc.track); err != nil || ok {
+				t.Fatalf("弱部分标题命中应被拒绝: res=%+v ok=%v err=%v", res, ok, err)
+			}
+		})
+	}
+}
+
+func TestLookupAcceptsExactTitleCloseDurationWithoutArtistMatch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("artist_name") != "" {
+			_ = json.NewEncoder(w).Encode([]map[string]any{})
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]any{{
+			"id": 202, "trackName": "夜航星", "artistName": "不才", "duration": 288,
+			"syncedLyrics": "[00:01.00]第一句",
+		}})
+	}))
+	defer srv.Close()
+
+	c := NewWithBaseURL(srv.URL)
+	res, ok, err := c.Lookup(context.Background(), Track{
+		Title: "【音乐】夜航星", Artist: "B站搬运UP主", Duration: 287 * time.Second,
+	})
+	if err != nil || !ok {
+		t.Fatalf("精确歌名+相近时长（无歌手匹配）应命中: ok=%v err=%v", ok, err)
+	}
+	if res.ID != 202 {
+		t.Fatalf("命中结果不符: %+v", res)
+	}
+}

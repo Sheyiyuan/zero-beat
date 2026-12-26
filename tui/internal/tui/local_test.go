@@ -210,6 +210,27 @@ func TestLyricBindKeys(t *testing.T) {
 	if m.lyricBind != nil {
 		t.Fatal("esc 应关闭浮层")
 	}
+
+	// 验证 n 键可直接关闭当前歌曲歌词，并正确展示标签。
+	if got := candidateLabel(app.LyricCandidate{Kind: store.BindingKindNone}); got != "已关闭歌词" {
+		t.Fatalf("BindingKindNone 标签不符: %q", got)
+	}
+	updated, _ = m.Update(keyPress("B", 'B'))
+	m = updated.(*Model)
+	updated, cmd = m.Update(keyPress("n", 'n'))
+	m = updated.(*Model)
+	if cmd == nil {
+		t.Fatal("n 应触发关闭此歌曲歌词的命令")
+	}
+	done := cmd()
+	updated, _ = m.Update(done)
+	m = updated.(*Model)
+	if m.lyricBind != nil {
+		t.Fatal("关闭歌词完成后应关闭浮层")
+	}
+	if b, scope, err := m.store.LyricBinding(song.ID); err != nil || scope != store.BindingPortable || b.Kind != store.BindingKindNone {
+		t.Fatalf("n 键应保存 BindingKindNone: %+v scope=%s err=%v", b, scope, err)
+	}
 }
 
 // TestLyricOffsetWritesBindingScope 验证 offset 随当前来源写入。
