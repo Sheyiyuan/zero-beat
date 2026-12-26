@@ -25,7 +25,7 @@ const (
 )
 
 // GUIVersion 默认与 mobile/app/pubspec.yaml 对齐，构建脚本可通过 -ldflags 注入。
-var GUIVersion = "0.1.2+3"
+var GUIVersion = "0.1.3+4"
 
 const (
 	CodeParse          = -32700
