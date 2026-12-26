@@ -74,6 +74,12 @@ android {
         checkReleaseBuilds = false
     }
 
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     buildTypes {
         configureEach {
             ndk.abiFilters.clear()
@@ -106,6 +112,22 @@ flutter {
     source = "../.."
 }
 
+// Exclude the 6 unused Lucide variable fonts (~1.5 MB compressed); the app only
+// references static LucideIcons.* glyphs backed by tree-shaken lucide.ttf.
+tasks.matching { it.name.startsWith("copyFlutterAssets") }.configureEach {
+    inputs.property("excludeLucideVariableFonts", true)
+    doLast {
+        outputs.files.files.forEach { root ->
+            if (!root.exists()) return@forEach
+            root.walkTopDown()
+                .filter { it.isFile && it.name.startsWith("LucideVariable-w") && it.name.endsWith(".ttf") }
+                .forEach { it.delete() }
+        }
+    }
+}
+
 dependencies {
+    implementation("androidx.media3:media3-exoplayer:1.9.2")
+    implementation("androidx.media3:media3-exoplayer-hls:1.9.2")
     testImplementation("junit:junit:4.13.2")
 }

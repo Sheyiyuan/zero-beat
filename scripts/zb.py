@@ -5,12 +5,10 @@ Zero external dependencies (Python 3 standard library only).
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,13 +22,6 @@ BIN_ZERO = ROOT / "bin" / "zero"
 ANDROID_RELEASE_APP_ID = "dev.sheyiyuan.zero_beat_gui"
 ANDROID_DEBUG_APP_ID = f"{ANDROID_RELEASE_APP_ID}.debug"
 ANDROID_MAIN_ACTIVITY = f"{ANDROID_RELEASE_APP_ID}.MainActivity"
-MEDIA_KIT_ANDROID_AUDIO_VERSION = "v1.1.8"
-MEDIA_KIT_ANDROID_AUDIO_JARS = {
-    "default-arm64-v8a.jar": "6f4af754ae94da8cbb24655fd66c07ed",
-    "default-armeabi-v7a.jar": "d8d1ba181d3d6ecb341e1e8d87506e17",
-    "default-x86_64.jar": "43ed7b0e6bdaa1a6ed2c1eee01f5e44a",
-    "default-x86.jar": "a2acb148c02d02f0892047f5c6c4f964",
-}
 UID = os.getuid() if hasattr(os, "getuid") else "user"
 STATE_DIR = Path(tempfile.gettempdir()) / f"zero-beat-dev-{UID}"
 LAST_ACTION_FILE = STATE_DIR / "last-action.json"
@@ -406,68 +397,6 @@ def ensure_ffmpeg_source() -> None:
     raise RuntimeError("所有 FFmpeg 7.1.1 下载源均失败或 SHA256 校验不匹配")
 
 
-def _md5_file(path: Path) -> str:
-    h = hashlib.md5()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def ensure_media_kit_jars() -> None:
-    """Pre-seed media_kit_libs_android_audio jars so Gradle doesn't time out on GitHub."""
-    cache_dir = MOBILE_DIR / "build/sources" / f"media_kit_{MEDIA_KIT_ANDROID_AUDIO_VERSION}"
-    build_dir = APP_DIR / "build/media_kit_libs_android_audio" / MEDIA_KIT_ANDROID_AUDIO_VERSION
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    build_dir.mkdir(parents=True, exist_ok=True)
-
-    missing = [
-        name
-        for name, expected in MEDIA_KIT_ANDROID_AUDIO_JARS.items()
-        if not (cache_dir / name).is_file() or _md5_file(cache_dir / name) != expected
-    ]
-    if missing:
-        print(f"==> 缓存 media_kit Android 音频库 ({MEDIA_KIT_ANDROID_AUDIO_VERSION}) ...")
-        gh_bin = shutil.which("gh")
-        if gh_bin:
-            run_cmd(
-                [
-                    gh_bin,
-                    "release",
-                    "download",
-                    MEDIA_KIT_ANDROID_AUDIO_VERSION,
-                    "-R",
-                    "media-kit/libmpv-android-audio-build",
-                    "-p",
-                    "default-*.jar",
-                    "--dir",
-                    str(cache_dir),
-                    "--clobber",
-                ],
-                cwd=ROOT,
-                allow_fail=True,
-            )
-        for name, expected in MEDIA_KIT_ANDROID_AUDIO_JARS.items():
-            target = cache_dir / name
-            if target.is_file() and _md5_file(target) == expected:
-                continue
-            url = f"https://github.com/media-kit/libmpv-android-audio-build/releases/download/{MEDIA_KIT_ANDROID_AUDIO_VERSION}/{name}"
-            rc = run_cmd(
-                ["curl", "-fSL", "--connect-timeout", "15", url, "-o", str(target)],
-                cwd=ROOT,
-                allow_fail=True,
-            )
-            if rc != 0 or not target.is_file() or _md5_file(target) != expected:
-                target.unlink(missing_ok=True)
-                raise RuntimeError(f"下载或校验 {name} 失败，请检查网络或 gh 登录状态")
-
-    for name, expected in MEDIA_KIT_ANDROID_AUDIO_JARS.items():
-        src = cache_dir / name
-        dst = build_dir / name
-        if not dst.is_file() or _md5_file(dst) != expected:
-            shutil.copy2(src, dst)
-
-
 def _pub_is_fresh() -> bool:
     pkg_cfg = APP_DIR / ".dart_tool/package_config.json"
     lock = APP_DIR / "pubspec.lock"
@@ -495,7 +424,6 @@ def cmd_apk(tc: dict[str, object], mode_arg: str | None, opts: dict[str, object]
         skip_native = bool(opts.get("fast")) and (jni_dir / "libzero.so").is_file() and (jni_dir / "libzeroremux.so").is_file()
         if not skip_native:
             ensure_ffmpeg_source()
-        ensure_media_kit_jars()
 
         flags: list[str] = []
         if skip_native:
@@ -547,7 +475,6 @@ def cmd_debug(tc: dict[str, object], action: str | None, opts: dict[str, object]
     if act == "run":
         jni_dir = APP_DIR / "android/app/src/main/jniLibs/arm64-v8a"
         skip_native = bool(opts.get("fast")) and (jni_dir / "libzero.so").is_file() and (jni_dir / "libzeroremux.so").is_file()
-        ensure_media_kit_jars()
         if skip_native:
             print(f"==> 复用现有原生库并启动 flutter run ({serial}, 零拍 Dev) ...")
         else:

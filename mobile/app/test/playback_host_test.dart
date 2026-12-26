@@ -119,7 +119,7 @@ void main() {
       expect(host.loudnormNotice, isEmpty);
     },
   );
-  test('linear user volume is inverted from mpv cubic softvol', () async {
+  test('linear user volume maps linearly to player volume percent', () async {
     final player = _FakePlayer();
     final host = PlaybackHost(
       createPlayer: () => player,
@@ -128,10 +128,10 @@ void main() {
     addTearDown(host.close);
     await host.load(_load('vol', volume: 0.05));
     await flush();
-    expect(player.lastVolume, closeTo(36.84, 0.1));
+    expect(player.lastVolume, closeTo(5.0, 0.1));
     await host.volume('vol', 0.5);
     await flush();
-    expect(player.lastVolume, closeTo(79.37, 0.1));
+    expect(player.lastVolume, closeTo(50.0, 0.1));
   });
 
   test(
@@ -240,7 +240,7 @@ void main() {
         await flush();
         expect(host.reportState().state, 'playing');
         expect(host.terminalEvents, isEmpty);
-        expect(player.lastVolume, closeTo(79.43, 0.1));
+        expect(player.lastVolume, closeTo(50.12, 0.1));
         expect(host.playbackNotice, isEmpty);
 
         player.listener!.onError('Failed to open https://example.test/quieter');

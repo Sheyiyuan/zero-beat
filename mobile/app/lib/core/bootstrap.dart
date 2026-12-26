@@ -7,10 +7,11 @@ import 'package:path_provider/path_provider.dart';
 import 'package:zero_beat_rpc/client.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
-import '../engine/media_kit_engine_player.dart';
+import '../engine/media3_engine_player.dart';
 import '../engine/playback_host.dart';
 import '../platform/android_audio.dart';
 import 'android_core_volume.dart';
+import 'developer_log.dart';
 import 'interruption_policy.dart';
 import 'audio_focus.dart';
 import 'native_start.dart';
@@ -56,33 +57,43 @@ class CoreRuntime {
   }
 
   Future<StartedCore> _reconnect() async {
-    final previous = _started;
-    if (previous == null) return _start();
-    final native = _native;
-    if (native == null) return _start();
-    final host = previous.host;
-    await previous.api.close();
-    await host.reset();
-    final api = await native.connect(host: host);
-    host.onEvent = (event) => _forwardEngine(api, event);
-    host.onFocusDenied = () {
-      unawaited(api.pause().catchError((Object _) {}));
-    };
+    DeveloperLog.instance.info('连接', '正在重新连接核心');
     try {
-      await api.playerState();
-      await _audio?.rebind(api);
-      if (_closing != null) throw StateError('核心正在关闭');
-    } catch (_) {
-      await api.close();
+      final previous = _started;
+      final native = _native;
+      if (previous == null || native == null) {
+        final started = await _start();
+        DeveloperLog.instance.info('连接', '重新连接核心成功');
+        return started;
+      }
+      final host = previous.host;
+      await previous.api.close();
+      await host.reset();
+      final api = await native.connect(host: host, onLog: _logRpcEvent);
+      host.onEvent = (event) => _forwardEngine(api, event);
+      host.onFocusDenied = () {
+        unawaited(api.pause().catchError((Object _) {}));
+      };
+      try {
+        await api.playerState();
+        await _audio?.rebind(api);
+        if (_closing != null) throw StateError('核心正在关闭');
+      } catch (_) {
+        await api.close();
+        rethrow;
+      }
+      DeveloperLog.instance.info('连接', '重新连接核心成功');
+      return _started = StartedCore(
+        api: api,
+        host: host,
+        policy: previous.policy,
+        platform: previous.platform,
+        capabilities: List<String>.unmodifiable(host.capabilities),
+      );
+    } catch (error) {
+      DeveloperLog.instance.error('连接', '重新连接核心失败：$error');
       rethrow;
     }
-    return _started = StartedCore(
-      api: api,
-      host: host,
-      policy: previous.policy,
-      platform: previous.platform,
-      capabilities: List<String>.unmodifiable(host.capabilities),
-    );
   }
 
   Future<void> close() {
@@ -142,7 +153,7 @@ class CoreRuntime {
   Future<StartedCore> _start() async {
     final platform = !kIsWeb && Platform.isIOS ? 'ios' : 'android';
     final android = !kIsWeb && Platform.isAndroid;
-    final host = PlaybackHost(createPlayer: MediaKitEnginePlayer.create);
+    final host = PlaybackHost(createPlayer: Media3EnginePlayer.create);
     RpcClient? api;
     try {
       await host.prepare();
@@ -154,7 +165,7 @@ class CoreRuntime {
         startNative: startZeroOffUiIsolate,
         stopNative: stopZeroOffUiIsolate,
       );
-      api = await _native!.connect(host: host);
+      api = await _native!.connect(host: host, onLog: _logRpcEvent);
       final connected = api;
       host.onEvent = (event) => _forwardEngine(connected, event);
       host.onFocusDenied = () {
@@ -163,9 +174,9 @@ class CoreRuntime {
       final policy = InterruptionPolicy();
       if (android) {
         // One startup-only write, not a rebuild listener. Android's
-        // STREAM_MUSIC is the final volume stage, so the core/mpv volume must
-        // be 1.0; otherwise the phone slider would still be scaled by the old
-        // persisted 0.55 (or similar). The setting is local-only and sync's
+        // STREAM_MUSIC is the final volume stage, so the core/player volume
+        // must be 1.0; otherwise the phone slider would still be scaled by the
+        // old persisted 0.55 (or similar). The setting is local-only and sync's
         // snapshot excludes settings.
         await alignAndroidCoreVolume(api);
       }
@@ -256,6 +267,10 @@ void _forwardEngine(RpcClient api, HostEvent event) {
         durationMs: report.durationMs,
       );
     case HostEventKind.failed:
+      DeveloperLog.instance.error(
+        '引擎',
+        '播放失败 (playbackId=$id)：${report.error}',
+      );
       api.sendEngineFailed(
         playbackId: id,
         seq: report.seq,
@@ -263,6 +278,25 @@ void _forwardEngine(RpcClient api, HostEvent event) {
         positionMs: report.positionMs,
         durationMs: report.durationMs,
       );
+  }
+}
+
+void _logRpcEvent(RpcLogEvent event) {
+  final log = DeveloperLog.instance;
+  final code = event.code != null ? ' [${event.code}]' : '';
+  switch (event.kind) {
+    case RpcLogKind.callTimeout:
+      log.error('RPC', '${event.method} 超时 (${event.elapsedMs}ms)：${event.message}');
+    case RpcLogKind.callError:
+      log.warning(
+        'RPC',
+        '${event.method} 失败 (${event.elapsedMs}ms)$code：${event.message}',
+      );
+    case RpcLogKind.callSlow:
+      final detail = event.message.isEmpty ? '' : '：${event.message}';
+      log.warning('RPC', '${event.method} 响应较慢 (${event.elapsedMs}ms)$detail');
+    case RpcLogKind.socketDrop:
+      log.error('RPC', '连接异常断开：${event.message}');
   }
 }
 

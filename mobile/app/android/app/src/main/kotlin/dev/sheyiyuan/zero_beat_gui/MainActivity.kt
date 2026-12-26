@@ -39,6 +39,7 @@ class MainActivity : AudioServiceActivity() {
         super.configureFlutterEngine(engine)
         WebLoginCookies.register(engine.dartExecutor.binaryMessenger)
         Haptics.register(engine, applicationContext)
+        Media3PlayerChannel.register(engine.dartExecutor.binaryMessenger, applicationContext)
         FloatingLyricsOverlay.register(engine.dartExecutor.binaryMessenger, applicationContext, this)
         // The activity can be recreated with a cached engine; replace the old
         // bridge instead of layering handlers on the same messenger.

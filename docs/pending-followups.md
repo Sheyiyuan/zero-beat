@@ -60,8 +60,8 @@
 
 ### 2. 分阶段迁移方案
 
-- **阶段 1：只替换播放引擎，保留现有 `ZeroAudioHandler`（变更半径最小）**
-  - 在 Android 原生侧基于 `androidx.media3:media3-exoplayer` 实现轻量 `Media3EnginePlayer`（Kotlin + `MethodChannel` / `EventChannel`），在 Dart 侧实现 [EnginePlayer](../mobile/app/lib/engine/engine_player.dart) 接口直接替换 [MediaKitEnginePlayer](../mobile/app/lib/engine/media_kit_engine_player.dart)。
+- **阶段 1：只替换播放引擎，保留现有 `ZeroAudioHandler`（已完成主体替换）**
+  - 已在 Android 原生侧基于 `androidx.media3:media3-exoplayer` 实现轻量 `Media3PlayerChannel`，并在 Dart 侧通过 [Media3EnginePlayer](../mobile/app/lib/engine/media3_engine_player.dart) 实现 [EnginePlayer](../mobile/app/lib/engine/engine_player.dart) 接口替换原 `MediaKitEnginePlayer`。
   - **不动 [android_audio.dart](../mobile/app/lib/platform/android_audio.dart)**（保留已完备测试的锁屏歌词、自定义按钮、封面修复与悬浮歌词联动）。
   - 顺带清理与增强：
     - 移除 `media_kit` / `media_kit_libs_android_audio` 依赖，缩减 APK 体积与构建摩擦；
