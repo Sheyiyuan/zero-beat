@@ -93,6 +93,23 @@ String _formatOffsetSeconds(int ms) {
   return '$prefix${seconds.toStringAsFixed(1)}s';
 }
 
+LyricCandidate _noneLyricCandidate() => LyricCandidate(
+  kind: BindingKind.valueNone,
+  source: const SourceID(''),
+  externalId: '',
+  page: 1,
+  cid: BigInt.zero,
+  lrclibId: BigInt.zero,
+  path: '',
+  songId: '',
+  title: '',
+  artist: '',
+  durationMs: 0,
+  hasSynced: false,
+  known: false,
+  mark: '',
+);
+
 class _LyricsView extends ConsumerStatefulWidget {
   const _LyricsView({
     required this.song,
@@ -153,6 +170,8 @@ class _LyricsViewState extends ConsumerState<_LyricsView>
   int? _pendingOffsetMs;
 
   bool get _autoReturnPaused => _selecting || _tuneSheetOpen;
+  bool get _lyricsDisabled =>
+      widget.data.binding?.kind == BindingKind.valueNone;
   bool get _hasTranslation =>
       widget.data.lines.any((line) => line.translation.trim().isNotEmpty);
 
@@ -483,7 +502,7 @@ class _LyricsViewState extends ConsumerState<_LyricsView>
   Future<void> _openTuneSheet() async {
     _autoReturnTimer?.cancel();
     setState(() => _tuneSheetOpen = true);
-    var shouldBind = false;
+    String? sheetAction;
     try {
       await showModalBottomSheet<void>(
         context: context,
@@ -620,12 +639,44 @@ class _LyricsViewState extends ConsumerState<_LyricsView>
                                 size: 18,
                               ),
                               onTap: () {
-                                shouldBind = true;
+                                sheetAction = 'bind';
                                 Navigator.pop(sheetContext);
                               },
                             ),
                           ),
                         ),
+                        if (_lyricsDisabled)
+                          MergeSemantics(
+                            child: Semantics(
+                              identifier: SemanticsIds.lyricsRestoreAuto,
+                              child: ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(AppIcons.restart),
+                                title: const Text('恢复自动查找歌词'),
+                                subtitle: const Text('取消关闭，按默认策略自动匹配歌词'),
+                                onTap: () {
+                                  sheetAction = 'restore';
+                                  Navigator.pop(sheetContext);
+                                },
+                              ),
+                            ),
+                          )
+                        else
+                          MergeSemantics(
+                            child: Semantics(
+                              identifier: SemanticsIds.lyricsDisable,
+                              child: ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(AppIcons.lyricsOff),
+                                title: const Text('关闭此曲歌词（设为无歌词）'),
+                                subtitle: const Text('不再自动匹配歌词，可随时恢复'),
+                                onTap: () {
+                                  sheetAction = 'disable';
+                                  Navigator.pop(sheetContext);
+                                },
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                   ),
@@ -643,9 +694,29 @@ class _LyricsViewState extends ConsumerState<_LyricsView>
         }
       }
     }
-    if (shouldBind && mounted) {
-      await _openBindingPage();
+    if (!mounted) return;
+    switch (sheetAction) {
+      case 'bind':
+        await _openBindingPage();
+      case 'disable':
+        await _disableLyricsForSong();
+      case 'restore':
+        await _restoreAutoLyrics();
     }
+  }
+
+  Future<void> _disableLyricsForSong() async {
+    await perform(context, () async {
+      await _api.bindLyrics(widget.song, _noneLyricCandidate());
+      if (mounted) widget.onReload();
+    });
+  }
+
+  Future<void> _restoreAutoLyrics() async {
+    await perform(context, () async {
+      await _api.unbindLyrics(widget.song.id);
+      if (mounted) widget.onReload();
+    });
   }
 
   Future<void> _openBindingPage() async {
@@ -753,22 +824,52 @@ class _LyricsViewState extends ConsumerState<_LyricsView>
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Text(
-                                  '暂无同步歌词，可尝试更换来源。',
+                                  _lyricsDisabled
+                                      ? '已关闭此歌曲歌词'
+                                      : '暂无同步歌词，可尝试更换来源。',
                                   style: TextStyle(
                                     color: context.zero.muted,
                                     fontSize: 15,
                                   ),
                                 ),
                                 const SizedBox(height: 16),
-                                MergeSemantics(
-                                  child: Semantics(
-                                    identifier: SemanticsIds.lyricsBind,
-                                    child: FilledButton.tonal(
-                                      onPressed: _openBindingPage,
-                                      child: const Text('更换歌词来源'),
+                                if (_lyricsDisabled)
+                                  Wrap(
+                                    spacing: 12,
+                                    runSpacing: 8,
+                                    alignment: WrapAlignment.center,
+                                    children: [
+                                      MergeSemantics(
+                                        child: Semantics(
+                                          identifier:
+                                              SemanticsIds.lyricsRestoreAuto,
+                                          child: FilledButton.tonal(
+                                            onPressed: _restoreAutoLyrics,
+                                            child: const Text('恢复自动查找'),
+                                          ),
+                                        ),
+                                      ),
+                                      MergeSemantics(
+                                        child: Semantics(
+                                          identifier: SemanticsIds.lyricsBind,
+                                          child: OutlinedButton(
+                                            onPressed: _openBindingPage,
+                                            child: const Text('切换歌词来源'),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  )
+                                else
+                                  MergeSemantics(
+                                    child: Semantics(
+                                      identifier: SemanticsIds.lyricsBind,
+                                      child: FilledButton.tonal(
+                                        onPressed: _openBindingPage,
+                                        child: const Text('更换歌词来源'),
+                                      ),
                                     ),
                                   ),
-                                ),
                               ],
                             ),
                           ),
@@ -1516,6 +1617,15 @@ class _LyricBindingBodyState extends ConsumerState<LyricBindingBody> {
     });
   }
 
+  Future<void> _disableLyrics() async {
+    await perform(context, () async {
+      await ref
+          .read(coreApiProvider)
+          .bindLyrics(widget.song, _noneLyricCandidate());
+      if (mounted) Navigator.pop(context);
+    });
+  }
+
   Future<void> _restoreAuto() async {
     await perform(context, () async {
       await ref.read(coreApiProvider).unbindLyrics(widget.song.id);
@@ -1552,6 +1662,17 @@ class _LyricBindingBodyState extends ConsumerState<LyricBindingBody> {
               onTap: () => Navigator.pop(sheetContext, 'link'),
             ),
             const Divider(height: 1),
+            MergeSemantics(
+              child: Semantics(
+                identifier: SemanticsIds.lyricsDisable,
+                child: ListTile(
+                  leading: const Icon(AppIcons.lyricsOff),
+                  title: const Text('关闭此曲歌词（设为无歌词）'),
+                  subtitle: const Text('不再自动匹配或显示歌词，可随时恢复'),
+                  onTap: () => Navigator.pop(sheetContext, 'none'),
+                ),
+              ),
+            ),
             ListTile(
               leading: const Icon(AppIcons.restart),
               title: const Text('恢复自动查找歌词'),
@@ -1570,6 +1691,8 @@ class _LyricBindingBodyState extends ConsumerState<LyricBindingBody> {
         await _useLocalSongLyrics();
       case 'link':
         await _bindByLinkOrId();
+      case 'none':
+        await _disableLyrics();
       case 'auto':
         await _restoreAuto();
     }

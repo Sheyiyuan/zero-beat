@@ -30,10 +30,10 @@ const (
 // LyricBinding 是用户为一首歌显式指定的歌词来源。
 //
 // 只存引用和展示信息，不存歌词正文：正文每次按引用重新取，平台更新后自然生效。
-// Kind 为 source / lrclib 时是可跨设备复现的 portable 绑定；local_file /
+// Kind 为 source / lrclib / none 时是可跨设备复现的 portable 绑定；local_file /
 // local_song 指向本机，永不参与同步。
 type LyricBinding struct {
-	Kind       string `json:"kind"` // source | lrclib | local_file | local_song
+	Kind       string `json:"kind"` // source | lrclib | local_file | local_song | none
 	Source     string `json:"source,omitempty"`
 	ExternalID string `json:"external_id,omitempty"`
 	Page       int    `json:"page,omitempty"`
@@ -54,11 +54,12 @@ const (
 	BindingKindLRCLIB    = "lrclib"
 	BindingKindLocalFile = "local_file"
 	BindingKindLocalSong = "local_song"
+	BindingKindNone      = "none"
 )
 
 // Portable 判断绑定是否可以跨设备复现。
 func (b LyricBinding) Portable() bool {
-	return b.Kind == BindingKindSource || b.Kind == BindingKindLRCLIB
+	return b.Kind == BindingKindSource || b.Kind == BindingKindLRCLIB || b.Kind == BindingKindNone
 }
 
 // Local 判断绑定是否指本机资源。
@@ -88,6 +89,8 @@ func (b LyricBinding) Validate() error {
 		if strings.TrimSpace(b.SongID) == "" {
 			return fmt.Errorf("store: 本机曲目绑定缺少歌曲 ID")
 		}
+	case BindingKindNone:
+		// 显式关闭此曲歌词，无额外必填字段。
 	default:
 		return fmt.Errorf("store: 未知歌词绑定类型 %q", b.Kind)
 	}

@@ -535,6 +535,48 @@ void main() {
         'playing': true,
       });
       expect(api.lyricsCalls, 1);
+
+      // Re-enable desktop lyrics, then simulate disabling lyrics for this song
+      // (BindingKind.valueNone -> empty lines + lyrics.changed).
+      desktopToggle.value = true;
+      await Future<void>.delayed(Duration.zero);
+      expect(updates.last['text'], '第二句原文');
+      expect(handler.mediaItem.value?.artist, '第二句原文');
+
+      api.lyricsBySongId['song-1'] = LyricsResult(
+        lines: const [],
+        offsetMs: 0,
+        offsetKey: BindingScope.valuePortable,
+        source: '已关闭歌词',
+        bound: true,
+        degraded: false,
+        hasWarning: false,
+        binding: LyricBinding(
+          kind: BindingKind.valueNone,
+          source: const SourceID(''),
+          externalId: '',
+          page: 0,
+          cid: BigInt.zero,
+          lrclibId: BigInt.zero,
+          path: '',
+          songId: '',
+          title: '',
+          artist: '',
+          durationMs: 0,
+          offsetMs: 0,
+          boundAt: DateTime.utc(2026, 1, 1),
+        ),
+        bindingKind: BindingScope.valuePortable,
+      );
+      api.emitChange('lyrics.changed');
+      await Future<void>.delayed(Duration.zero);
+      expect(handler.mediaItem.value?.artist, '原唱歌手');
+      expect(updates.last, {
+        'text': '',
+        'translation': '',
+        'active': true,
+        'playing': true,
+      });
     },
   );
 
@@ -618,6 +660,8 @@ class _LyricsCoreApi extends FakeCoreApi implements CoreFeatureTransport {
 
   @override
   Stream<String> get changes => _changes.stream;
+
+  void emitChange(String kind) => _changes.add(kind);
 
   @override
   Future<Map<String, Object?>> featureCall(

@@ -287,6 +287,53 @@ func TestAnnotationFileBindingFieldEncoding(t *testing.T) {
 	}
 }
 
+func TestSnapshotRoundTripsLyricBindingNone(t *testing.T) {
+	src := openTestStore(t)
+	const songID = "bilibili:BV1none:1"
+	if err := src.SaveLyricBinding(songID, store.LyricBinding{
+		Kind:    store.BindingKindNone,
+		BoundAt: 1761980000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := BuildSnapshot(SnapshotInput{Store: src, Now: time.Unix(1761980000, 0)})
+	if err != nil {
+		t.Fatalf("导出快照失败: %v", err)
+	}
+	raw, ok := snap.Files[AnnotationPath(songID)]
+	if !ok {
+		t.Fatalf("缺少注释文件 %s", AnnotationPath(songID))
+	}
+	var file AnnotationFile
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatalf("解析注释文件失败: %v", err)
+	}
+	if file.LyricBind == nil || file.LyricBind.Kind != store.BindingKindNone {
+		t.Fatalf("快照注释未包含 BindingKindNone: %+v", file)
+	}
+
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	if err := WriteSnapshot(repo, snap); err != nil {
+		t.Fatal(err)
+	}
+	dst := openTestStore(t)
+	res, err := ImportSnapshot(ImportInput{
+		Store: dst, Dir: repo, ArchiveDir: filepath.Join(dir, "sync"),
+		KeepLocal: true, Now: time.Unix(1761980000, 0),
+	})
+	if err != nil {
+		t.Fatalf("导入快照失败: %v", err)
+	}
+	if len(res.Warnings) != 0 {
+		t.Fatalf("导入不应产生警告: %+v", res.Warnings)
+	}
+	got, scope, err := dst.LyricBinding(songID)
+	if err != nil || scope != store.BindingPortable || got.Kind != store.BindingKindNone {
+		t.Fatalf("导入后 BindingKindNone 未生效: %+v scope=%s err=%v", got, scope, err)
+	}
+}
+
 // TestImportSkipsLocalSongAnnotation 仓库里出现本地曲目注释时只跳过并告警。
 func TestImportSkipsLocalSongAnnotation(t *testing.T) {
 	dst := openTestStore(t)

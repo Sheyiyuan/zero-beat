@@ -12,11 +12,13 @@ final class BindingKind {
   static const valueLrclib = BindingKind('lrclib');
   static const valueLocalFile = BindingKind('local_file');
   static const valueLocalSong = BindingKind('local_song');
+  static const valueNone = BindingKind('none');
   static const Set<String> knownValues = {
     'source',
     'lrclib',
     'local_file',
     'local_song',
+    'none',
   };
   bool get isKnown => knownValues.contains(value);
   @override
@@ -83,6 +85,13 @@ final class BrowseKind {
   static const valueRanking = BrowseKind('ranking');
   static const valueRegion = BrowseKind('region');
   static const valueRegions = BrowseKind('regions');
+  static const valueVideoParts = BrowseKind('video-parts');
+  static const valueSeason = BrowseKind('season');
+  static const valueSeries = BrowseKind('series');
+  static const valueFavorite = BrowseKind('favorite');
+  static const valueWatchLater = BrowseKind('watch-later');
+  static const valueCollected = BrowseKind('collected');
+  static const valueUserCollections = BrowseKind('user-collections');
   static const Set<String> knownValues = {
     'artist',
     'user',
@@ -103,6 +112,13 @@ final class BrowseKind {
     'ranking',
     'region',
     'regions',
+    'video-parts',
+    'season',
+    'series',
+    'favorite',
+    'watch-later',
+    'collected',
+    'user-collections',
   };
   bool get isKnown => knownValues.contains(value);
   @override

@@ -67,6 +67,8 @@ abstract final class SemanticsIds {
   // Lyrics
   static const lyricsSearch = 'zb.lyrics.search';
   static const lyricsBind = 'zb.lyrics.bind';
+  static const lyricsDisable = 'zb.lyrics.disable';
+  static const lyricsRestoreAuto = 'zb.lyrics.restore_auto';
   static const lyricsTranslate = 'zb.lyrics.translate';
   static const lyricsCopy = 'zb.lyrics.copy';
   static const lyricsTune = 'zb.lyrics.tune';

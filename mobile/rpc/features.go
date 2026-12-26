@@ -333,6 +333,15 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 	return result, err
 }
 func lyricCandidate(v wire.LyricCandidate) (app.LyricCandidate, error) {
+	if string(v.Kind) == store.BindingKindNone {
+		if v.CID != "" && v.CID != "0" {
+			return app.LyricCandidate{}, fmt.Errorf("歌词来源无效")
+		}
+		if v.LRCLIBID != "" && v.LRCLIBID != "0" {
+			return app.LyricCandidate{}, fmt.Errorf("歌词来源无效")
+		}
+		return app.LyricCandidate{Kind: store.BindingKindNone}, nil
+	}
 	cid, err := strconv.ParseInt(string(v.CID), 10, 64)
 	if err != nil {
 		return app.LyricCandidate{}, err

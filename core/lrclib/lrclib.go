@@ -220,31 +220,43 @@ func (c *Client) Get(ctx context.Context, id int64) (Result, bool, error) {
 	return it.result(), true, nil
 }
 
-// choose 在候选里挑一条：必须有 syncedLyrics，时长越接近越好，歌名/歌手匹配加分。
+// choose 在候选里挑一条：必须有 syncedLyrics、歌名匹配、时长接近且满足最低置信度。
 func choose(items []apiItem, title string, track Track) (Result, bool) {
 	wantTitle := normalize(title)
+	if wantTitle == "" {
+		return Result{}, false
+	}
 	wantArtist := normalize(track.Artist)
-	bestScore := -1
+	bestScore := 0
 	var best Result
 	for _, it := range items {
 		if it.Instrumental || strings.TrimSpace(it.SyncedLyrics) == "" {
 			continue
 		}
-		score := 0
 		gotTitle := normalize(it.TrackName)
+		if gotTitle == "" {
+			continue
+		}
+		titleScore := 0
 		switch {
 		case gotTitle == wantTitle:
-			score += 30
+			titleScore = 30
 		case strings.Contains(gotTitle, wantTitle) || strings.Contains(wantTitle, gotTitle):
-			score += 15
+			titleScore = 15
+		default:
+			continue
 		}
-		if wantArtist != "" && normalize(it.ArtistName) == wantArtist {
-			score += 20
-		}
-		if track.Duration > 0 && it.Duration > 0 {
-			diff := time.Duration(it.Duration*float64(time.Second)) - track.Duration
+		score := titleScore
+
+		durationKnown := track.Duration > 0 && it.Duration > 0
+		var diff time.Duration
+		if durationKnown {
+			diff = time.Duration(it.Duration*float64(time.Second)) - track.Duration
 			if diff < 0 {
 				diff = -diff
+			}
+			if diff > 15*time.Second {
+				continue
 			}
 			switch {
 			case diff <= 2*time.Second:
@@ -255,12 +267,22 @@ func choose(items []apiItem, title string, track Track) (Result, bool) {
 				score += 10
 			}
 		}
+
+		artistMatched := wantArtist != "" && normalize(it.ArtistName) == wantArtist
+		if artistMatched {
+			score += 20
+		}
+
+		// 仅靠部分标题命中时，至少需要歌手一致或时长误差在 5 秒以内，避免泛标题误配。
+		if titleScore < 30 && !artistMatched && (!durationKnown || diff > 5*time.Second) {
+			continue
+		}
 		if score > bestScore {
 			bestScore = score
 			best = it.result()
 		}
 	}
-	return best, bestScore >= 0
+	return best, bestScore > 0
 }
 
 var (

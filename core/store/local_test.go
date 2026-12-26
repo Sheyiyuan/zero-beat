@@ -330,6 +330,37 @@ func TestAnnotationLyricBinding(t *testing.T) {
 	}
 }
 
+func TestLyricBindingNoneRoundTripAndAnnotation(t *testing.T) {
+	st := openTestStore(t)
+	const songID = "bilibili:BV1none:1"
+	none := LyricBinding{Kind: BindingKindNone}
+	if err := none.Validate(); err != nil {
+		t.Fatalf("BindingKindNone 应通过校验: %v", err)
+	}
+	if !none.Portable() || none.Local() {
+		t.Fatalf("BindingKindNone 应为可同步绑定: portable=%v local=%v", none.Portable(), none.Local())
+	}
+	if err := st.SaveLyricBinding(songID, none); err != nil {
+		t.Fatalf("保存 BindingKindNone 失败: %v", err)
+	}
+	got, scope, err := st.LyricBinding(songID)
+	if err != nil || scope != BindingPortable || got.Kind != BindingKindNone {
+		t.Fatalf("读取 BindingKindNone 不符: %+v scope=%s err=%v", got, scope, err)
+	}
+	all, err := st.ListAnnotations()
+	if err != nil || len(all) != 1 || all[0].LyricBind == nil || all[0].LyricBind.Kind != BindingKindNone {
+		t.Fatalf("注释列表应包含 BindingKindNone: %+v err=%v", all, err)
+	}
+	// 通过 SaveAnnotation 写回也可正常往返。
+	dst := openTestStore(t)
+	if err := dst.SaveAnnotation(all[0]); err != nil {
+		t.Fatalf("SaveAnnotation(BindingKindNone) 失败: %v", err)
+	}
+	if imported, ok := dst.PortableLyricBinding(songID); !ok || imported.Kind != BindingKindNone {
+		t.Fatalf("导入后未保留 BindingKindNone: %+v ok=%v", imported, ok)
+	}
+}
+
 // TestListSyncAnnotationsSkipsLocal 验证本地曲目上的注释不进同步集合。
 func TestListSyncAnnotationsSkipsLocal(t *testing.T) {
 	st := openTestStore(t)
