@@ -227,6 +227,7 @@ type listScrollKey string
 const (
 	scrollLibraryPlaylists listScrollKey = "library-playlists"
 	scrollLibrarySongs     listScrollKey = "library-songs"
+	scrollLibraryManage    listScrollKey = "library-manage"
 	scrollQueue            listScrollKey = "queue"
 	scrollSearchSource     listScrollKey = "search-source"
 	scrollSearchLocal      listScrollKey = "search-local"

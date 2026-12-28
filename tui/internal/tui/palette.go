@@ -45,6 +45,7 @@ const (
 	palOpenSource       paletteAction = "open-source"
 	palOpenBilibili     paletteAction = palOpenSource
 	palVideoParts       paletteAction = "video-parts"
+	palManagePlaylist   paletteAction = "manage-playlist"
 	palDiscover         paletteAction = "discover"
 )
 
@@ -170,6 +171,11 @@ func (m *Model) paletteItems() []paletteItem {
 
 	if m.view == viewLibrary {
 		if p, ok := m.currentPlaylist(); ok {
+			items = append(items, paletteItem{
+				action: palManagePlaylist,
+				label:  "管理当前歌单曲目与分 P（含隐藏）",
+				desc:   "切换歌单管理树视图，展开多 P 目录与本地隐藏/解锁（不回源）",
+			})
 			switch p.Kind {
 			case "remote":
 				if !app.IsDailyPlaylist(p) {
@@ -350,6 +356,8 @@ func (m *Model) runPaletteAction(action paletteAction) tea.Cmd {
 		}
 		m.setNotice("当前页面没有选中的 B 站视频", true)
 		return nil
+	case palManagePlaylist:
+		return m.togglePlaylistManage()
 	case palBrowseLink, palBlank, palLocalOnly, palAddFolder, palSetFolderRoot:
 		m.palette = &paletteState{mode: paletteName, action: action}
 		return nil

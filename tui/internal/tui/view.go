@@ -330,21 +330,60 @@ func (m *Model) nowPlayingTitle() string {
 	return title
 }
 
-func (m *Model) renderNowPlaying() string {
-	icon := m.playbackIcon()
-	title := m.nowPlayingTitle()
+func (m *Model) nowPlayingPartBadge() string {
+	if m.current == nil || m.current.PartCount <= 1 {
+		return ""
+	}
+	page := m.current.Page
+	if page <= 0 {
+		page = 1
+	}
+	return fmt.Sprintf("[P%d/%d]", page, m.current.PartCount)
+}
 
+func (m *Model) nowPlayingLeftLayout(meta string) (iconPart, badge, titlePart string, badgeX, badgeW, leftW int) {
+	iconPart = " " + m.playbackIcon() + " "
+	iconW := visWidth(iconPart)
+	badge = m.nowPlayingPartBadge()
+	badgeExtra := 0
+	if badge != "" {
+		bw := visWidth(badge)
+		if iconW+bw+2 <= m.width {
+			badgeX = iconW
+			badgeW = bw
+			badgeExtra = bw + 1
+		} else {
+			badge = ""
+		}
+	}
+	titleMax := m.width - visWidth(meta) - 6 - badgeExtra
+	if titleMax < 0 {
+		titleMax = 0
+	}
+	titlePart = truncate(m.nowPlayingTitle(), titleMax)
+	leftW = iconW + badgeExtra + visWidth(titlePart)
+	return iconPart, badge, titlePart, badgeX, badgeW, leftW
+}
+
+func (m *Model) renderNowPlaying() string {
 	meta, _, _ := m.nowPlayingMeta()
 	if maxMeta := m.width - 6; maxMeta > 0 && visWidth(meta) > maxMeta {
 		meta = truncate(meta, maxMeta)
 	}
+	iconPart, badge, titlePart, _, _, leftW := m.nowPlayingLeftLayout(meta)
 
-	left := st.accent.Render(" "+icon+" ") + st.text.Render(truncate(title, m.width-visWidth(meta)-6))
-	gap := m.width - visWidth(left) - visWidth(meta) - 2
+	var left strings.Builder
+	left.WriteString(st.accent.Render(iconPart))
+	if badge != "" {
+		left.WriteString(st.accent.Render(badge))
+		left.WriteString(" ")
+	}
+	left.WriteString(st.text.Render(titlePart))
+	gap := m.width - leftW - visWidth(meta) - 2
 	if gap < 1 {
 		gap = 1
 	}
-	return left + strings.Repeat(" ", gap) + st.muted.Render(meta) + " "
+	return left.String() + strings.Repeat(" ", gap) + st.muted.Render(meta) + " "
 }
 
 func (m *Model) renderProgress() string {

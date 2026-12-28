@@ -23,6 +23,11 @@ func (m *Model) selectHit(zone hitZone) tea.Cmd {
 		m.libraryFocus = focusSongs
 		m.songIdx = zone.index
 		m.resetMarquee()
+	case hitManageRow:
+		m.libraryFocus = focusSongs
+		if m.manage != nil {
+			m.manage.cursor = clampInt(zone.index, 0, max(0, len(m.manage.rows)-1))
+		}
 	case hitDiscoverRow:
 		if m.discover != nil {
 			m.discover.cursor = zone.index
@@ -101,6 +106,7 @@ func (m *Model) openSongMenu(zone hitZone, x, y int) (tea.Model, tea.Cmd) {
 	case hitQueueSong:
 		items = append(items, menuItem{label: "从队列移除", hint: m.firstKey(keymap.Remove), act: actRemove})
 	case hitLibrarySong:
+		items = append(items, menuItem{label: "本地隐藏（不回源）", act: actHideSong})
 		items = append(items, menuItem{label: "从歌单移除", hint: m.firstKey(keymap.Remove), act: actRemove})
 		items = append(items, menuItem{label: "标记 / 取消标记", hint: m.firstKey(keymap.Select), act: actSelectToggle})
 	}
@@ -164,6 +170,7 @@ func (m *Model) openPlaylistMenu(zone hitZone, x, y int) (tea.Model, tea.Cmd) {
 	cmd := m.selectHit(zone)
 	items := []menuItem{
 		{label: "播放歌单", hint: "enter", act: actPlaylistPlay},
+		{label: "管理曲目与分 P（含隐藏）", hint: m.firstKey(keymap.ManagePlaylist), act: actManagePlaylist},
 	}
 	switch p.Kind {
 	case "remote":

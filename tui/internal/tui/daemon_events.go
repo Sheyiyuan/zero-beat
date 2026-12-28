@@ -431,6 +431,9 @@ func (m *Model) applyDaemonEvent(msg daemonEventMsg) tea.Cmd {
 			m.downloadsBusy = true
 			cmds = append(cmds, m.loadDownloadsCmd())
 		}
+		if m.inPlaylistManage() {
+			cmds = append(cmds, m.reloadPlaylistManageCmd())
+		}
 		return tea.Batch(cmds...)
 	}
 	return nil

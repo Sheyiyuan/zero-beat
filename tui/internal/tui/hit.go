@@ -9,12 +9,14 @@ const (
 	hitPageMenu
 	hitAccount
 	hitPlayPause
+	hitNowPlayingPart
 	hitMode
 	hitQuality
 	hitLyricStrip
 	hitLibraryPlaylist
 	hitLibraryPlaylistPane
 	hitLibrarySong
+	hitManageRow
 	hitDiscoverRow
 	hitQueueSong
 	hitSearchResult
@@ -72,9 +74,7 @@ func (m *Model) metaZone(meta string, seg metaSegment) (x, w int, ok bool) {
 	if maxMeta := m.width - 6; maxMeta > 0 && visWidth(meta) > maxMeta {
 		return 0, 0, false
 	}
-	icon := m.playbackIcon()
-	title := m.nowPlayingTitle()
-	leftW := visWidth(" "+icon+" ") + visWidth(truncate(title, m.width-visWidth(meta)-6))
+	_, _, _, _, _, leftW := m.nowPlayingLeftLayout(meta)
 	gap := m.width - leftW - visWidth(meta) - 2
 	if gap < 1 {
 		gap = 1
@@ -96,6 +96,19 @@ func (m *Model) modeZone() (x, w int, ok bool) {
 func (m *Model) qualityZone() (x, w int, ok bool) {
 	meta, _, quality := m.nowPlayingMeta()
 	return m.metaZone(meta, quality)
+}
+
+// partBadgeZone 返回底部多 P 徽标（如 [P1/2]）的位置；点击直接呼出当前视频的分 P 切集浏览。
+func (m *Model) partBadgeZone() (x, w int, ok bool) {
+	meta, _, _ := m.nowPlayingMeta()
+	if maxMeta := m.width - 6; maxMeta > 0 && visWidth(meta) > maxMeta {
+		meta = truncate(meta, maxMeta)
+	}
+	_, badge, _, bx, bw, _ := m.nowPlayingLeftLayout(meta)
+	if badge == "" || bw <= 0 || bx+bw > m.width {
+		return 0, 0, false
+	}
+	return bx, bw, true
 }
 
 func (m *Model) hitAt(x, y int) (hitZone, bool) {
@@ -153,6 +166,9 @@ func (m *Model) hitZones() []hitZone {
 		zones = append(zones, hitZone{
 			target: hitPlayPause, x: 0, y: m.height - 3, w: visWidth(" " + m.playbackIcon() + " "), h: 1,
 		})
+		if x, w, ok := m.partBadgeZone(); ok {
+			zones = append(zones, hitZone{target: hitNowPlayingPart, x: x, y: m.height - 3, w: w, h: 1})
+		}
 		if x, w, ok := m.qualityZone(); ok {
 			zones = append(zones, hitZone{target: hitQuality, x: x, y: m.height - 3, w: w, h: 1})
 		}
@@ -174,15 +190,19 @@ func (m *Model) libraryHitZones(top, bodyH int) []hitZone {
 			})
 		}
 	}
-	start, end := m.windowRangeKeep(scrollLibrarySongs, len(m.songs), m.songIdx, bodyH-1)
 	x := 0
 	if sideW > 0 {
 		x = sideW + 1
 	}
-	for i := start; i < end; i++ {
-		zones = append(zones, hitZone{
-			target: hitLibrarySong, x: x, y: top + 1 + (i - start), w: m.width - x, h: 1, index: i,
-		})
+	if m.inPlaylistManage() {
+		zones = append(zones, m.manageHitZones(top, bodyH, x, m.width-x)...)
+	} else {
+		start, end := m.windowRangeKeep(scrollLibrarySongs, len(m.songs), m.songIdx, bodyH-1)
+		for i := start; i < end; i++ {
+			zones = append(zones, hitZone{
+				target: hitLibrarySong, x: x, y: top + 1 + (i - start), w: m.width - x, h: 1, index: i,
+			})
+		}
 	}
 	if sideW > 0 {
 		zones = append(zones, hitZone{

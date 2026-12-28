@@ -111,6 +111,8 @@ func (m *Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 	switch zone.target {
 	case hitPlayPause:
 		return m, m.togglePlayback()
+	case hitNowPlayingPart:
+		return m, m.openCurrentVideoParts()
 	case hitMode:
 		return m, m.setMode((m.mode + 1) % modeCount)
 	case hitQuality:
@@ -125,7 +127,7 @@ func (m *Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 		}
 		m.focusLyricLine(zone.index)
 		return m, nil
-	case hitLibrarySong, hitDiscoverRow, hitQueueSong, hitSearchResult, hitDownloadRow:
+	case hitLibrarySong, hitManageRow, hitDiscoverRow, hitQueueSong, hitSearchResult, hitDownloadRow:
 		cmd := m.selectHit(zone)
 		if m.isDoubleClick(mouse, zone) {
 			return m, tea.Batch(cmd, m.playZone(zone))
@@ -157,7 +159,7 @@ func (m *Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 
 func isSongRow(target hitTarget) bool {
 	switch target {
-	case hitLibrarySong, hitDiscoverRow, hitQueueSong, hitSearchResult, hitDownloadRow:
+	case hitLibrarySong, hitManageRow, hitDiscoverRow, hitQueueSong, hitSearchResult, hitDownloadRow:
 		return true
 	}
 	return false
@@ -197,6 +199,12 @@ func (m *Model) playZone(zone hitZone) tea.Cmd {
 		m.libraryFocus = focusSongs
 		m.songIdx = zone.index
 		return m.playPlaylistIndex(zone.index)
+	case hitManageRow:
+		if m.manage != nil && zone.index >= 0 && zone.index < len(m.manage.rows) {
+			m.libraryFocus = focusSongs
+			m.manage.cursor = zone.index
+			return m.activateManageRow()
+		}
 	case hitDiscoverRow:
 		if m.discover != nil {
 			m.discover.cursor = zone.index
@@ -229,6 +237,8 @@ func (m *Model) handleRightClick(mouse tea.Mouse, zone hitZone, hit bool) (tea.M
 		return m.openPlaylistListMenu(mouse.X, mouse.Y)
 	case hitFolderRow:
 		return m.openFolderMenu(zone, mouse.X, mouse.Y)
+	case hitManageRow:
+		return m.openManageMenu(zone, mouse.X, mouse.Y)
 	case hitLibrarySong, hitDiscoverRow, hitQueueSong, hitSearchResult, hitDownloadRow:
 		return m.openSongMenu(zone, mouse.X, mouse.Y)
 	case hitLyricRow:

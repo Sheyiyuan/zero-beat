@@ -33,6 +33,10 @@ func (m *Model) handleKey(key tea.Key) (tea.Model, tea.Cmd) {
 			m.followLyricLine()
 			return m, nil
 		}
+		// 曲库管理树视图中，esc 退出回到常规歌单视图并刷新歌曲列表。
+		if m.inPlaylistManage() {
+			return m, m.exitPlaylistManage()
+		}
 		// 曲库里有批量选择时，esc 先取消选择，不直接离开页面。
 		if m.view == viewLibrary && m.hasSelection() {
 			m.clearSelection()
@@ -74,6 +78,12 @@ func (m *Model) handleKey(key tea.Key) (tea.Model, tea.Cmd) {
 		return m, m.handleSelectKey()
 	case m.match(keymap.SelectAll, key):
 		return m, m.handleSelectAllKey()
+	case m.view == viewLibrary && m.match(keymap.ManagePlaylist, key):
+		return m, m.togglePlaylistManage()
+	case m.inPlaylistManage() && m.libraryFocus == focusSongs && (key.Code == tea.KeySpace || key.Text == " "):
+		return m.handlePlaylistManageKey(key)
+	case m.manageOnGroupRow() && (isKey(key, "a") || isKey(key, "1") || isKey(key, "x")):
+		return m.handlePlaylistManageKey(key)
 	case m.view == viewMix && (key.Code == tea.KeySpace || key.Text == " "):
 		return m.handleMixKey(key)
 	case m.match(keymap.PlayPause, key):

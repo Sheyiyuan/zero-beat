@@ -13,6 +13,9 @@ import (
 )
 
 func (m *Model) handleLibraryKey(key tea.Key) (tea.Model, tea.Cmd) {
+	if m.inPlaylistManage() && m.libraryFocus == focusSongs {
+		return m.handlePlaylistManageKey(key)
+	}
 	switch {
 	case m.match(keymap.Left, key):
 		m.libraryFocus = focusPlaylists
@@ -371,6 +374,7 @@ func (m *Model) selectPlaylist(idx int) tea.Cmd {
 		return nil
 	}
 	m.clearSelection()
+	m.closePlaylistManage()
 	m.playlistIdx = idx
 	m.songIdx = 0
 	m.songs = nil

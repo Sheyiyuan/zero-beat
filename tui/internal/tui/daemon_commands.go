@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/sheyiyuan/zero-beat/core/app"
 	corecontrol "github.com/sheyiyuan/zero-beat/core/control"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
@@ -264,4 +265,161 @@ func (m *Model) daemonImportBrowse(ref source.BrowseRef, title string) tea.Cmd {
 
 func clampFloat(v, low, high float64) float64 {
 	return math.Max(low, math.Min(high, v))
+}
+
+// ---- Daemon 模式歌单管理树与多 P 分集 RPC 封装 ----
+
+type daemonManagedTrack struct {
+	ID            string         `json:"id"`
+	Source        string         `json:"source"`
+	Title         string         `json:"title"`
+	CustomTitle   string         `json:"custom_title,omitempty"`
+	OriginalTitle string         `json:"original_title,omitempty"`
+	Artist        string         `json:"artist"`
+	Album         string         `json:"album"`
+	DurationMS    int64          `json:"duration_ms"`
+	PartCount     int            `json:"part_count,omitempty"`
+	TrackRef      rpcLibrarySong `json:"track_ref"`
+}
+
+func (t daemonManagedTrack) toSong() store.Song {
+	title := strings.TrimSpace(t.OriginalTitle)
+	if title == "" {
+		title = t.Title
+	}
+	extID := strings.TrimSpace(t.TrackRef.ExternalID)
+	if extID == "" {
+		extID = strings.TrimSpace(t.TrackRef.RemoteID)
+	}
+	bvid := ""
+	if t.Source == string(source.Bilibili) {
+		bvid = extID
+	}
+	return store.NormalizeSong(store.Song{
+		ID:          t.ID,
+		Source:      t.Source,
+		RemoteID:    extID,
+		BVID:        bvid,
+		Page:        t.TrackRef.Page,
+		CID:         int64(t.TrackRef.CID),
+		PartCount:   t.PartCount,
+		Title:       title,
+		CustomTitle: strings.TrimSpace(t.CustomTitle),
+		Artist:      t.Artist,
+		Album:       t.Album,
+		Duration:    int(t.DurationMS / 1000),
+	})
+}
+
+type daemonManagedPartItem struct {
+	Song      daemonManagedTrack `json:"song"`
+	PartTitle string             `json:"part_title"`
+	Page      int                `json:"page"`
+	Hidden    bool               `json:"hidden"`
+	Unlocked  bool               `json:"unlocked"`
+}
+
+type daemonManagedEntry struct {
+	Song         daemonManagedTrack      `json:"song"`
+	Hidden       bool                    `json:"hidden"`
+	Inherited    bool                    `json:"inherited"`
+	IsMultiPart  bool                    `json:"is_multi_part"`
+	GroupTitle   string                  `json:"group_title,omitempty"`
+	PartCount    int                     `json:"part_count,omitempty"`
+	VisibleCount int                     `json:"visible_count,omitempty"`
+	PartsLoaded  bool                    `json:"parts_loaded,omitempty"`
+	Parts        []daemonManagedPartItem `json:"parts,omitempty"`
+}
+
+type daemonPlaylistManageResult struct {
+	Playlist     rpcLibraryPlaylist   `json:"playlist"`
+	Entries      []daemonManagedEntry `json:"entries"`
+	TotalVisible int                  `json:"total_visible"`
+	TotalHidden  int                  `json:"total_hidden"`
+}
+
+// PlaylistManage 通过 daemon RPC library.playlist.manage 拉取歌单管理视图。
+func (c *DaemonClient) PlaylistManage(ctx context.Context, playlistID string) (app.PlaylistManageView, error) {
+	var res daemonPlaylistManageResult
+	if err := c.Call(ctx, "library.playlist.manage", map[string]any{
+		"playlist_id": playlistID,
+	}, &res); err != nil {
+		return app.PlaylistManageView{}, err
+	}
+	entries := make([]app.ManagedEntry, 0, len(res.Entries))
+	for _, e := range res.Entries {
+		me := app.ManagedEntry{
+			Song:         e.Song.toSong(),
+			Hidden:       e.Hidden,
+			Inherited:    e.Inherited,
+			IsMultiPart:  e.IsMultiPart,
+			GroupTitle:   e.GroupTitle,
+			PartCount:    e.PartCount,
+			VisibleCount: e.VisibleCount,
+			PartsLoaded:  e.PartsLoaded,
+		}
+		if len(e.Parts) > 0 {
+			me.Parts = make([]app.ManagedPartItem, 0, len(e.Parts))
+			for _, p := range e.Parts {
+				me.Parts = append(me.Parts, app.ManagedPartItem{
+					Song:      p.Song.toSong(),
+					PartTitle: p.PartTitle,
+					Page:      p.Page,
+					Hidden:    p.Hidden,
+					Unlocked:  p.Unlocked,
+				})
+			}
+		}
+		entries = append(entries, me)
+	}
+	return app.PlaylistManageView{
+		Playlist: store.Playlist{
+			ID:           res.Playlist.ID,
+			Title:        res.Playlist.Title,
+			Kind:         res.Playlist.Kind,
+			Source:       res.Playlist.Source,
+			RemoteID:     res.Playlist.RemoteID,
+			Count:        res.Playlist.Count,
+			Frozen:       res.Playlist.Frozen,
+			SyncExcluded: res.Playlist.SyncExcluded,
+			ScanStatus:   res.Playlist.ScanStatus,
+		},
+		Entries:      entries,
+		TotalVisible: res.TotalVisible,
+		TotalHidden:  res.TotalHidden,
+	}, nil
+}
+
+// SetPlaylistSongHidden 通过 daemon RPC library.playlist.hide 隐藏或解锁歌单曲目（不回源）。
+func (c *DaemonClient) SetPlaylistSongHidden(ctx context.Context, playlistID string, song store.Song, hidden bool) error {
+	song = store.NormalizeSong(song)
+	params := map[string]any{
+		"playlist_id": playlistID,
+		"hidden":      hidden,
+	}
+	if song.ID != "" {
+		params["song_id"] = song.ID
+	} else if song.Source != "" && song.ExternalID() != "" {
+		params["track_ref"] = daemonTrackRefParam(song)
+	}
+	return c.Call(ctx, "library.playlist.hide", params, nil)
+}
+
+// EnsureVideoParts 通过 daemon RPC library.video_parts 触发或读取视频全部分 P。
+func (c *DaemonClient) EnsureVideoParts(ctx context.Context, src, externalID string, forceRefresh bool) error {
+	return c.Call(ctx, "library.video_parts", map[string]any{
+		"source":        src,
+		"external_id":   externalID,
+		"force_refresh": forceRefresh,
+	}, nil)
+}
+
+// SetVideoPartsMode 通过 daemon RPC library.playlist.parts_mode 批量设置视频分 P 可见模式。
+func (c *DaemonClient) SetVideoPartsMode(ctx context.Context, playlistID, src, externalID, mode string) error {
+	return c.Call(ctx, "library.playlist.parts_mode", map[string]any{
+		"playlist_id": playlistID,
+		"source":      src,
+		"external_id": externalID,
+		"mode":        mode,
+	}, nil)
 }

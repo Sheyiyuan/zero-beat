@@ -68,53 +68,22 @@ func init() {
 				return m.handleLibraryKey(key)
 			},
 			handleWheel: func(m *Model, mouse tea.Mouse, dir int) tea.Cmd {
-				step := dir * 3
-				sideW := m.librarySideWidth()
-				if sideW > 0 && mouse.X < sideW {
-					m.libraryFocus = focusPlaylists
-					return m.movePlaylist(step)
-				}
-				m.libraryFocus = focusSongs
-				m.songIdx = clampInt(m.songIdx+step, 0, max(0, len(m.songs)-1))
-				m.resetMarquee()
-				return nil
+				return m.libraryHandleWheel(mouse, dir)
 			},
 			pageMove: func(m *Model, delta int) tea.Cmd {
-				page := m.bodyHeight()
-				if m.libraryFocus == focusPlaylists {
-					return m.selectPlaylist(m.playlistIdx + delta*page)
-				}
-				m.songIdx = clampInt(m.songIdx+delta*page, 0, max(0, len(m.songs)-1))
-				m.resetMarquee()
-				return nil
+				return m.libraryPageMove(delta)
 			},
 			moveTop: func(m *Model) tea.Cmd {
-				if m.libraryFocus == focusPlaylists {
-					return m.selectPlaylist(0)
-				}
-				m.songIdx = 0
-				m.resetMarquee()
-				return nil
+				return m.libraryMoveTop()
 			},
 			moveBottom: func(m *Model) tea.Cmd {
-				if m.libraryFocus == focusPlaylists {
-					return m.selectPlaylist(len(m.playlists) - 1)
-				}
-				m.songIdx = max(0, len(m.songs)-1)
-				m.resetMarquee()
-				return nil
+				return m.libraryMoveBottom()
 			},
 			hitZones: func(m *Model, top, bodyH int) []hitZone {
 				return m.libraryHitZones(top, bodyH)
 			},
 			selectedSong: func(m *Model) (store.Song, bool) {
-				if m.libraryFocus == focusPlaylists {
-					return store.Song{}, false
-				}
-				if m.songIdx >= 0 && m.songIdx < len(m.songs) {
-					return m.songs[m.songIdx], true
-				}
-				return store.Song{}, false
+				return m.librarySelectedSong()
 			},
 		},
 		viewDiscover: {

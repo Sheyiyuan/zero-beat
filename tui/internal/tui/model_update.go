@@ -22,6 +22,9 @@ import (
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	previousSettings := m.playbackSettings()
 	defer func() { m.recordSettingsChanges(previousSettings) }()
+	if cmd, handled := m.handlePlaylistManageMsg(msg); handled {
+		return m, cmd
+	}
 	if cmd, handled := m.handleBrowseMsg(msg); handled {
 		return m, cmd
 	}
@@ -290,6 +293,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.currentPlaylistID() != oldPlaylistID {
 			m.clearSelection()
+			m.closePlaylistManage()
 		}
 		if msg.warn != nil {
 			m.setNotice(msg.warn.Error(), true)
@@ -301,6 +305,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.songs = nil
 			m.songsBusy = false
 			m.clearSelection()
+			m.closePlaylistManage()
 			return m, nil
 		}
 		return m, m.loadSongsCmd(false)

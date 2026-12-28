@@ -97,6 +97,8 @@ type Model struct {
 	remoteSyncProgress *app.RemoteSyncProgress
 	libraryFocus       libraryFocus
 	playingPlaylistID  string
+	manage             *playlistManageState
+	manageGen          int
 
 	// 歌曲列表的批量选择：按歌曲 ID 记录，并绑定所属歌单。
 	selectionIDs  map[string]bool

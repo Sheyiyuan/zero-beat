@@ -55,6 +55,14 @@ const (
 	actVideoParts
 	actEditAlias
 	actOpenSource
+	actHideSong
+	actManagePlaylist
+	actManagePlay
+	actManageToggleHide
+	actManageExpand
+	actManagePartsAll
+	actManagePartsFirst
+	actManagePartsNone
 	actOpenBilibili = actOpenSource
 )
 
@@ -325,6 +333,46 @@ func (m *Model) runMenuAction(menu menuState, item menuItem) (tea.Model, tea.Cmd
 		return m, nil
 	case actOpenSource:
 		return m, m.openInSource(menu.song)
+	case actHideSong:
+		return m, m.hideLibrarySong(menu.song)
+	case actManagePlaylist:
+		return m, m.enterPlaylistManageAt(menu.playlistIdx)
+	case actManagePlay:
+		if m.manage != nil {
+			m.manage.cursor = clampInt(menu.songIdx, 0, max(0, len(m.manage.rows)-1))
+			return m, m.activateManageRow()
+		}
+		return m, nil
+	case actManageToggleHide:
+		if m.manage != nil {
+			m.manage.cursor = clampInt(menu.songIdx, 0, max(0, len(m.manage.rows)-1))
+			return m, m.toggleManageCurrentHidden()
+		}
+		return m, nil
+	case actManageExpand:
+		if m.manage != nil {
+			m.manage.cursor = clampInt(menu.songIdx, 0, max(0, len(m.manage.rows)-1))
+			return m, m.toggleManageGroupExpand()
+		}
+		return m, nil
+	case actManagePartsAll:
+		if m.manage != nil {
+			m.manage.cursor = clampInt(menu.songIdx, 0, max(0, len(m.manage.rows)-1))
+			return m, m.applyManageGroupMode("all")
+		}
+		return m, nil
+	case actManagePartsFirst:
+		if m.manage != nil {
+			m.manage.cursor = clampInt(menu.songIdx, 0, max(0, len(m.manage.rows)-1))
+			return m, m.applyManageGroupMode("first_only")
+		}
+		return m, nil
+	case actManagePartsNone:
+		if m.manage != nil {
+			m.manage.cursor = clampInt(menu.songIdx, 0, max(0, len(m.manage.rows)-1))
+			return m, m.applyManageGroupMode("none")
+		}
+		return m, nil
 	case actRelated:
 		return m, m.openRelated(menu.song)
 	case actPlaylistPlay:

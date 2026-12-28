@@ -46,66 +46,71 @@ func (m *Model) renderLibrary(h int) []string {
 		}
 	}
 
-	main := make([]string, 0, h)
-	cur, hasCur := m.currentPlaylist()
-	header := fmt.Sprintf(" 曲目 · %d 首", len(m.songs))
-	if hasCur && strings.TrimSpace(cur.Title) != "" {
-		header = fmt.Sprintf(" %s · %d 首", cur.Title, len(m.songs))
-		if cur.Frozen && cur.Kind == "remote" {
-			header += " · 已冻结"
-		}
-		if cur.Kind == "remote" && app.IsNonWritableRemoteID(cur.RemoteID) {
-			header += " · 只读"
-		}
-		if cur.Kind == store.PlaylistKindFolder {
-			header += " · 文件夹 · 只读"
-			if cur.ScanStatus == "missing" || cur.ScanStatus == "error" {
-				header += " · 不可用"
-			}
-		}
-		if cur.SyncExcluded && cur.Kind != store.PlaylistKindFolder {
-			header += " · 仅本机"
-		}
-		if pr := m.remoteSyncProgress; pr != nil && pr.PlaylistID == cur.ID && pr.HasMore {
-			if pr.TotalCount > 0 {
-				header += fmt.Sprintf(" · 同步中 %d/%d", pr.FetchedCount, pr.TotalCount)
-			} else {
-				header += fmt.Sprintf(" · 同步中 第 %d 页", pr.Page)
-			}
-		}
-	}
-	if n := m.selectionCount(); n > 0 {
-		header += fmt.Sprintf(" · 已选 %d 首", n)
-	}
-	if m.songsBusy {
-		header = " 载入中…"
-	}
-	headerStyle := st.muted
-	if m.libraryFocus == focusSongs {
-		headerStyle = st.accent
-	}
-	main = append(main, headerStyle.Render(truncate(header, mainW)))
-
-	if len(m.songs) == 0 && !m.songsBusy {
-		main = append(main, "")
-		switch {
-		case hasCur && cur.Kind == store.PlaylistKindFolder:
-			main = append(main, st.dim.Render(" 文件夹里没有可用的音频文件"))
-			main = append(main, st.dim.Render(" 按 r 重新扫描；子文件夹不会被扫描"))
-		case hasCur && cur.Kind == "remote" && cur.Frozen:
-			main = append(main, st.dim.Render(" 登录失效或已退出，这个歌单已冻结"))
-			main = append(main, st.dim.Render(" 缓存曲目仍保留；重新登录后自动恢复同步"))
-		case len(m.playlists) == 0:
-			main = append(main, st.dim.Render(" 还没有歌单"))
-			main = append(main, st.dim.Render(" 按 N 新建歌单；搜索后按 a 会自动建一个"))
-		default:
-			main = append(main, st.dim.Render(" 这个歌单还是空的"))
-			main = append(main, st.dim.Render(" 按 ? 搜索音源，选中后按 a 加入歌单"))
-		}
+	var main []string
+	if m.inPlaylistManage() {
+		main = m.renderPlaylistManagePane(h, mainW)
 	} else {
-		start, end := m.windowRangeKeep(scrollLibrarySongs, len(m.songs), m.songIdx, h-1)
-		for i := start; i < end; i++ {
-			main = append(main, m.songRow(i, mainW))
+		main = make([]string, 0, h)
+		cur, hasCur := m.currentPlaylist()
+		header := fmt.Sprintf(" 曲目 · %d 首", len(m.songs))
+		if hasCur && strings.TrimSpace(cur.Title) != "" {
+			header = fmt.Sprintf(" %s · %d 首", cur.Title, len(m.songs))
+			if cur.Frozen && cur.Kind == "remote" {
+				header += " · 已冻结"
+			}
+			if cur.Kind == "remote" && app.IsNonWritableRemoteID(cur.RemoteID) {
+				header += " · 只读"
+			}
+			if cur.Kind == store.PlaylistKindFolder {
+				header += " · 文件夹 · 只读"
+				if cur.ScanStatus == "missing" || cur.ScanStatus == "error" {
+					header += " · 不可用"
+				}
+			}
+			if cur.SyncExcluded && cur.Kind != store.PlaylistKindFolder {
+				header += " · 仅本机"
+			}
+			if pr := m.remoteSyncProgress; pr != nil && pr.PlaylistID == cur.ID && pr.HasMore {
+				if pr.TotalCount > 0 {
+					header += fmt.Sprintf(" · 同步中 %d/%d", pr.FetchedCount, pr.TotalCount)
+				} else {
+					header += fmt.Sprintf(" · 同步中 第 %d 页", pr.Page)
+				}
+			}
+		}
+		if n := m.selectionCount(); n > 0 {
+			header += fmt.Sprintf(" · 已选 %d 首", n)
+		}
+		if m.songsBusy {
+			header = " 载入中…"
+		}
+		headerStyle := st.muted
+		if m.libraryFocus == focusSongs {
+			headerStyle = st.accent
+		}
+		main = append(main, headerStyle.Render(truncate(header, mainW)))
+
+		if len(m.songs) == 0 && !m.songsBusy {
+			main = append(main, "")
+			switch {
+			case hasCur && cur.Kind == store.PlaylistKindFolder:
+				main = append(main, st.dim.Render(" 文件夹里没有可用的音频文件"))
+				main = append(main, st.dim.Render(" 按 r 重新扫描；子文件夹不会被扫描"))
+			case hasCur && cur.Kind == "remote" && cur.Frozen:
+				main = append(main, st.dim.Render(" 登录失效或已退出，这个歌单已冻结"))
+				main = append(main, st.dim.Render(" 缓存曲目仍保留；重新登录后自动恢复同步"))
+			case len(m.playlists) == 0:
+				main = append(main, st.dim.Render(" 还没有歌单"))
+				main = append(main, st.dim.Render(" 按 N 新建歌单；搜索后按 a 会自动建一个"))
+			default:
+				main = append(main, st.dim.Render(" 这个歌单还是空的"))
+				main = append(main, st.dim.Render(" 按 ? 搜索音源，选中后按 a 加入歌单"))
+			}
+		} else {
+			start, end := m.windowRangeKeep(scrollLibrarySongs, len(m.songs), m.songIdx, h-1)
+			for i := start; i < end; i++ {
+				main = append(main, m.songRow(i, mainW))
+			}
 		}
 	}
 

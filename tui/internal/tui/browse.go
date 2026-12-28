@@ -299,7 +299,8 @@ func (m *Model) handleBrowseMsg(msg tea.Msg) (tea.Cmd, bool) {
 			}
 			return nil, true
 		}
-		b.result, b.cursor, b.err = v.result, 0, ""
+		b.result, b.err = v.result, ""
+		b.cursor = m.initialBrowseCursor(b.ref, v.result)
 		if b.song != nil && len(v.result.Entries) == 1 {
 			entry := v.result.Entries[0]
 			if entry.Track == nil && (entry.Ref.ID != "" || source.ValidateBrowseRef(entry.Ref) == nil) {
@@ -634,52 +635,6 @@ func (m *Model) handleBrowseKeyIn(slot **browseState, isOverlay bool, key tea.Ke
 	return m.handleCommonPlaybackKey(key)
 }
 
-func (m *Model) formatBrowseEntryLine(e source.BrowseEntry, tw int, selected bool) string {
-	prefix := "› "
-	srcID := e.Ref.Source
-	if e.Track != nil {
-		prefix = "♪ "
-		srcID = e.Track.Source
-	}
-	if mark := m.sourceMark(srcID); mark != "" && mark != "?" {
-		prefix += "[" + mark + "] "
-	}
-	if e.Track != nil && e.Track.PartCount > 1 {
-		prefix += fmt.Sprintf("[%dP] ", e.Track.PartCount)
-	}
-	line := prefix + contentOneLine(e.Title)
-	if e.Subtitle != "" {
-		line += " · " + contentOneLine(e.Subtitle)
-	} else if e.Track != nil && e.Track.Artist != "" {
-		line += " · " + contentOneLine(e.Track.Artist)
-	}
-	line = truncate(line, tw)
-	if selected {
-		return st.selected.Render(padRight(line, tw))
-	}
-	return line
-}
-
-func (m *Model) browseStatusLine(b *browseState) string {
-	status := fmt.Sprintf("第 %d 页 · %d 项", max(1, b.result.Page), len(b.result.Entries))
-	if b.result.HasMore {
-		status += " · ] 下一页"
-	}
-	if b.feedback != "" {
-		status = b.feedback
-	}
-	if b.result.Notice != "" {
-		status = b.result.Notice
-	}
-	if b.busy {
-		status = "加载中…"
-	}
-	if b.err != "" {
-		status = "加载失败：" + contentOneLine(b.err)
-	}
-	return status
-}
-
 func (m *Model) browseBodyHeight() int { return max(1, m.height-9) }
 func (m *Model) browseLines() []string {
 	b := m.browse
@@ -760,26 +715,4 @@ func (m *Model) browseLines() []string {
 	contentHint += " · " + m.firstKey(keymap.Refresh) + refreshLabel + " · esc 关闭"
 	out = append(out, boxLine(truncate(status, tw), inner), boxLine(truncate(hint, tw), inner), boxLine(truncate(contentHint, tw), inner), boxBottom(w))
 	return out
-}
-
-func (m *Model) browsePaletteAction(action paletteAction) (tea.Cmd, bool) {
-	raw := string(action)
-	if strings.HasPrefix(raw, "browse-root:") {
-		parts := strings.SplitN(strings.TrimPrefix(raw, "browse-root:"), ":", 3)
-		if len(parts) >= 2 && parts[0] != "" && parts[1] != "" {
-			ref := source.BrowseRef{Source: source.ID(parts[0]), Kind: source.BrowseKind(parts[1])}
-			if len(parts) == 3 {
-				ref.ID = parts[2]
-			}
-			return m.openBrowse(ref), true
-		}
-	}
-	if strings.HasPrefix(raw, "browse-user:") {
-		id := source.ID(strings.TrimPrefix(raw, "browse-user:"))
-		s := m.sources.Get(id)
-		if s != nil {
-			return m.openBrowse(source.BrowseRef{Source: id, Kind: source.BrowseUser, ID: s.User().ID}), true
-		}
-	}
-	return nil, false
 }
