@@ -87,6 +87,7 @@ const (
 	OpenSource       = core.OpenSource
 	Discover         = core.Discover
 	LibraryView      = core.LibraryView
+	ManagePlaylist   = core.ManagePlaylist
 )
 
 func Default() *Keymap                  { return &Keymap{core.Default()} }

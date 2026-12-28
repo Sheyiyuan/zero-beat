@@ -2197,6 +2197,10 @@
         "type": "int"
       },
       {
+        "name": "part_count",
+        "type": "int"
+      },
+      {
         "name": "cid",
         "type": "wire.Decimal"
       },

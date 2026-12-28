@@ -209,7 +209,8 @@ func (s *Store) Playlist(id string) (Playlist, error) {
 	row := s.db.QueryRow(`
 SELECT p.id, p.source, p.title, p.kind, p.remote_id, p.frozen, p.created_at,
        p.sync_excluded, p.root_path, p.scan_status, p.scan_error, p.scanned_at,
-       (SELECT COUNT(*) FROM playlist_items i WHERE i.playlist_id = p.id)
+       (SELECT COUNT(*) FROM playlist_items i WHERE i.playlist_id = p.id
+         AND NOT EXISTS (SELECT 1 FROM playlist_excludes e WHERE e.playlist_id = i.playlist_id AND e.song_id = i.song_id))
 FROM playlists p WHERE p.id = ?`, id)
 	var p Playlist
 	err := row.Scan(&p.ID, &p.Source, &p.Title, &p.Kind, &p.RemoteID, &p.Frozen, &p.CreatedAt,
@@ -235,7 +236,8 @@ func (s *Store) ListPlaylists() ([]Playlist, error) {
 	rows, err := s.db.Query(`
 SELECT p.id, p.source, p.title, p.kind, p.remote_id, p.frozen, p.created_at,
        p.sync_excluded, p.root_path, p.scan_status, p.scan_error, p.scanned_at,
-       (SELECT COUNT(*) FROM playlist_items i WHERE i.playlist_id = p.id)
+       (SELECT COUNT(*) FROM playlist_items i WHERE i.playlist_id = p.id
+         AND NOT EXISTS (SELECT 1 FROM playlist_excludes e WHERE e.playlist_id = i.playlist_id AND e.song_id = i.song_id))
 FROM playlists p
 ORDER BY CASE p.kind WHEN 'remote' THEN 0 WHEN 'mixin' THEN 1 ELSE 2 END, p.created_at`)
 	if err != nil {
@@ -283,28 +285,30 @@ func (s *Store) AddSongToPlaylist(playlistID string, song Song) error {
 	if song.Source == "local" && !p.SyncExcluded {
 		return fmt.Errorf("store: 本地曲目只能加入仅本机歌单")
 	}
-	stored, err := s.UpsertSong(song)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("store: 开启事务: %w", err)
+	}
+	defer tx.Rollback()
+	stored, addedUnix, err := upsertSongTx(tx, song, time.Now())
 	if err != nil {
 		return err
 	}
-	if p.Kind == "mixin" {
-		if _, err := s.db.Exec(`DELETE FROM playlist_excludes WHERE playlist_id = ? AND song_id = ?`, playlistID, stored.ID); err != nil {
-			return fmt.Errorf("store: 取消歌单隐藏: %w", err)
-		}
+	if _, err := tx.Exec(`DELETE FROM playlist_excludes WHERE playlist_id = ? AND song_id = ?`, playlistID, stored.ID); err != nil {
+		return fmt.Errorf("store: 取消歌单隐藏: %w", err)
 	}
 	var maxPos sql.NullInt64
-	if err := s.db.QueryRow(`SELECT MAX(position) FROM playlist_items WHERE playlist_id = ?`, playlistID).Scan(&maxPos); err != nil {
+	if err := tx.QueryRow(`SELECT MAX(position) FROM playlist_items WHERE playlist_id = ?`, playlistID).Scan(&maxPos); err != nil {
 		return fmt.Errorf("store: 读取歌单位置: %w", err)
 	}
 	pos := int(maxPos.Int64) + 1
-	_, err = s.db.Exec(`
+	if _, err := tx.Exec(`
 INSERT INTO playlist_items (playlist_id, song_id, position, added_at) VALUES (?, ?, ?, ?)
 ON CONFLICT(playlist_id, song_id) DO UPDATE SET position = excluded.position`,
-		playlistID, stored.ID, pos, time.Now().Unix())
-	if err != nil {
+		playlistID, stored.ID, pos, addedUnix); err != nil {
 		return fmt.Errorf("store: 加入歌单: %w", err)
 	}
-	return nil
+	return tx.Commit()
 }
 
 // RemoveSongFromPlaylist 从歌单移除一首歌；混合歌单中的继承曲目用 exclusion 隐藏，不修改源歌单。
@@ -359,7 +363,9 @@ func (s *Store) playlistSongsFor(p Playlist) ([]Song, error) {
 const playlistSongQuery = `
 SELECT s.id, s.source, s.remote_id, s.bvid, s.page, s.part_count, s.cid, s.title, s.artist, s.album, s.duration, s.cover, s.added_at
 FROM playlist_items i JOIN songs s ON s.id = i.song_id
-WHERE i.playlist_id = ? ORDER BY i.position`
+WHERE i.playlist_id = ?
+  AND NOT EXISTS (SELECT 1 FROM playlist_excludes e WHERE e.playlist_id = i.playlist_id AND e.song_id = i.song_id)
+ORDER BY i.position`
 
 func (s *Store) rawPlaylistSongs(playlistID string) ([]Song, error) {
 	rows, err := s.db.Query(playlistSongQuery, playlistID)
@@ -386,12 +392,13 @@ func (s *Store) rawPlaylistSongs(playlistID string) ([]Song, error) {
 	return out, nil
 }
 
-// CountPlaylistSongs 返回歌单自身条目数，不展开混合歌单。
+// CountPlaylistSongs 返回歌单自身可见条目数，不展开混合歌单。
 func (s *Store) CountPlaylistSongs(playlistID string) (int, error) {
 	var n int
 	err := s.db.QueryRow(`
 SELECT COUNT(*) FROM playlist_items i JOIN songs s ON s.id = i.song_id
-WHERE i.playlist_id = ?`, playlistID).Scan(&n)
+WHERE i.playlist_id = ?
+  AND NOT EXISTS (SELECT 1 FROM playlist_excludes e WHERE e.playlist_id = i.playlist_id AND e.song_id = i.song_id)`, playlistID).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("store: 统计歌单曲目: %w", err)
 	}
@@ -431,24 +438,56 @@ func (s *Store) PlaylistSongsPage(playlistID string, offset, limit int) ([]Song,
 }
 
 // ReplacePlaylistSongs 用一个完整列表替换歌单内容（用于远端收藏夹镜像同步）。
+// 严禁清空 playlist_excludes，并自动保留同视频已解锁的额外分 P（Page > 1）。
 func (s *Store) ReplacePlaylistSongs(playlistID string, songs []Song) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("store: 开启事务: %w", err)
 	}
 	defer tx.Rollback()
+
+	extraParts, err := loadExtraPartsTx(tx, playlistID)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM playlist_items WHERE playlist_id = ?`, playlistID); err != nil {
 		return fmt.Errorf("store: 清空歌单: %w", err)
 	}
+	incomingIDs := make(map[string]bool, len(songs))
+	for _, raw := range songs {
+		incomingIDs[NormalizeSong(raw).ID] = true
+	}
 	now := time.Now()
-	for i, raw := range songs {
+	inserted := make(map[string]bool, len(songs))
+	attachedVideo := make(map[videoPartKey]bool)
+	pos := 1
+	for _, raw := range songs {
 		song, addedUnix, err := upsertSongTx(tx, raw, now)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO playlist_items (playlist_id, song_id, position, added_at) VALUES (?, ?, ?, ?)`,
-			playlistID, song.ID, i+1, addedUnix); err != nil {
-			return fmt.Errorf("store: 写入歌单项: %w", err)
+		if !inserted[song.ID] {
+			inserted[song.ID] = true
+			if _, err := tx.Exec(`INSERT INTO playlist_items (playlist_id, song_id, position, added_at) VALUES (?, ?, ?, ?)`,
+				playlistID, song.ID, pos, addedUnix); err != nil {
+				return fmt.Errorf("store: 写入歌单项: %w", err)
+			}
+			pos++
+		}
+		key := videoPartKey{source: song.Source, externalID: song.ExternalID()}
+		if song.Page == 1 && !attachedVideo[key] {
+			attachedVideo[key] = true
+			for _, extra := range extraParts[key] {
+				if incomingIDs[extra.songID] || inserted[extra.songID] {
+					continue
+				}
+				inserted[extra.songID] = true
+				if _, err := tx.Exec(`INSERT INTO playlist_items (playlist_id, song_id, position, added_at) VALUES (?, ?, ?, ?)`,
+					playlistID, extra.songID, pos, extra.addedAt); err != nil {
+					return fmt.Errorf("store: 保留分 P 歌单项: %w", err)
+				}
+				pos++
+			}
 		}
 	}
 	return tx.Commit()

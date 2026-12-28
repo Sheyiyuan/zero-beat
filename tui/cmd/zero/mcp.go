@@ -137,6 +137,10 @@ func newMCPServer(call mcpRPC) *mcp.Server {
 	addMCPTool[mcpLibraryPlaylistIDInput](server, call, "library.refresh", "刷新指定远端或混合歌单的曲目内容。", false)
 	addMCPTool[mcpLibraryPlaylistIDInput](server, call, "library.unlock", "将已导入的远端同步歌单解锁为普通本地歌单（保留曲目并停止远端同步）。", false)
 	addMCPTool[mcpLibraryImportBrowseInput](server, call, "library.import_browse", "将可导入的浏览页面（如每日推荐、排行榜、电台、作者主页、B 站分 P/合集/系列/收藏夹/稍后再看或分区）作为动态远端歌单加入本地曲库。", false)
+	addMCPTool[mcpLibraryPlaylistIDInput](server, call, "library.playlist.manage", "查看指定歌单的管理视图（包含已隐藏曲目以及多 P 视频的分集展开状态与可见统计）。", true)
+	addMCPTool[mcpLibraryPlaylistHideInput](server, call, "library.playlist.hide", "在指定歌单内本地隐藏（hidden=true）或恢复/解锁显示（hidden=false）单首曲目或多 P 分集，严格不回源修改平台歌单。", false)
+	addMCPTool[mcpLibraryVideoPartsInput](server, call, "library.video_parts", "查询视频的全部分 P 列表（优先命中 7 天本地缓存，可传 force_refresh=true 强制刷新）。", true)
+	addMCPTool[mcpLibraryPartsModeInput](server, call, "library.playlist.parts_mode", "批量设置多 P 视频在指定歌单内的分集显示模式：all（全部解锁）、first_only（仅保留 P1）或 none（全部隐藏），严格不回源。", false)
 
 	return server
 }
@@ -389,6 +393,26 @@ type mcpLibraryRenameInput struct {
 
 type mcpLibraryPlaylistIDInput struct {
 	PlaylistID string `json:"playlist_id" jsonschema:"歌单 ID"`
+}
+
+type mcpLibraryPlaylistHideInput struct {
+	PlaylistID string       `json:"playlist_id" jsonschema:"歌单 ID"`
+	SongID     string       `json:"song_id,omitempty" jsonschema:"要隐藏或恢复的曲目 ID（如 bilibili:BV...:2），与 track_ref 二选一"`
+	TrackRef   *mcpTrackRef `json:"track_ref,omitempty" jsonschema:"要隐藏或解锁的曲目引用（与 song_id 二选一）"`
+	Hidden     bool         `json:"hidden" jsonschema:"true 为本地隐藏，false 为取消隐藏（未入歌单的多 P 子项将自动解锁入歌单）"`
+}
+
+type mcpLibraryVideoPartsInput struct {
+	Source       string `json:"source,omitempty" jsonschema:"音源标识，例如 bilibili（传 BV 号时可省略）"`
+	ExternalID   string `json:"external_id" jsonschema:"平台视频 ID（如 BV 号）"`
+	ForceRefresh bool   `json:"force_refresh,omitempty" jsonschema:"是否忽略本地 7 天缓存强制刷新分 P 列表"`
+}
+
+type mcpLibraryPartsModeInput struct {
+	PlaylistID string `json:"playlist_id" jsonschema:"歌单 ID"`
+	Source     string `json:"source,omitempty" jsonschema:"音源标识，例如 bilibili（传 BV 号时可省略）"`
+	ExternalID string `json:"external_id" jsonschema:"平台视频 ID（如 BV 号）"`
+	Mode       string `json:"mode" jsonschema:"分 P 模式：all（全部解锁）、first_only（仅保留 P1）或 none（全部隐藏）"`
 }
 
 type mcpLibraryImportBrowseInput struct {

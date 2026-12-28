@@ -80,12 +80,12 @@ WHERE i.playlist_id = ? ORDER BY i.position`, p.ID)
 			return PlaylistSnapshot{}, err
 		}
 		snap.Refs = refs
-		excludes, err := s.playlistExcludes(p.ID)
-		if err != nil {
-			return PlaylistSnapshot{}, err
-		}
-		snap.Excludes = excludes
 	}
+	excludes, err := s.playlistExcludes(p.ID)
+	if err != nil {
+		return PlaylistSnapshot{}, err
+	}
+	snap.Excludes = excludes
 	return snap, nil
 }
 

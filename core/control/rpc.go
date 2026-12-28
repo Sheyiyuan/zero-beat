@@ -46,6 +46,7 @@ var queryMethods = []string{
 	MethodCoreInfo,
 	"player.state", "player.queue", "events.read", "events.subscribe", "settings.get",
 	"library.playlists", "library.songs", "library.refs", "library.remote",
+	"library.playlist.manage", "library.video_parts",
 	"library.lyrics.get", "library.tags.get", "library.tags.untagged", "library.alias.get",
 	"search.local", "search.query", "search.semantic", "source.open_link",
 	"content.comments", "content.related", "browse.roots", "browse.page", "browse.parse", "browse.profiles",
@@ -61,6 +62,7 @@ var commandMethods = []string{
 	"library.batch", "library.create", "library.rename", "library.delete", "library.refresh",
 	"library.batch.start", "library.refs.set", "library.import_remote", "library.import_browse", "library.unlock", "library.folder.start",
 	"library.tags.set", "library.alias.set",
+	"library.playlist.hide", "library.playlist.parts_mode",
 	"tasks.cancel",
 }
 

@@ -8,3 +8,5 @@ export 'src/methods.dart';
 export 'src/models.dart';
 
 export 'src/features.dart';
+export 'src/manage_models.dart';
+export 'src/client_manage.dart';

@@ -37,7 +37,7 @@ Query 可以重新读取。Command 超时或断线后，客户端先用状态、
 }
 ```
 
-工具名以 `zero_` 开头，方法名中的点换成下划线，例如 `content.comments` 对应 `zero_content_comments`、`library.alias.set` 对应 `zero_library_alias_set`。`zero mcp` 已暴露核心生命周期/账号热重载、播放控制与队列、设置、搜索/链接解析、歌单/批量编辑/远端导入/混合引用/别名/歌词缓存/语义标签以及发现与浏览等 54 个常用工具；客户端可从工具列表读取实际可用的方法和输入。MCP 的 `zero_events_read` 支持按游标补读；实时订阅使用下面的 Unix socket 或 WebSocket 接口。 [MCP 入口](../tui/cmd/zero/mcp.go)
+工具名以 `zero_` 开头，方法名中的点换成下划线，例如 `content.comments` 对应 `zero_content_comments`、`library.alias.set` 对应 `zero_library_alias_set`。`zero mcp` 已暴露核心生命周期/账号热重载、播放控制与队列、设置、搜索/链接解析、歌单/批量编辑/远端导入/混合引用/别名/本地隐藏与多 P 分集管理/歌词缓存/语义标签以及发现与浏览等 58 个常用工具；客户端可从工具列表读取实际可用的方法和输入。MCP 的 `zero_events_read` 支持按游标补读；实时订阅使用下面的 Unix socket 或 WebSocket 接口。 [MCP 入口](../tui/cmd/zero/mcp.go)
 
 ## Query 清单
 
@@ -56,6 +56,8 @@ Query 可以重新读取。Command 超时或断线后，客户端先用状态、
 | `library.tags.get`、`library.tags.untagged` | 读取指定/当前曲目的结构化语义标签，或分页列出曲库/歌单中尚未打标的曲目。 |
 | `library.refs` | 读取混合歌单的引用列表。 |
 | `library.remote` | 列出指定音源的远端歌单/收藏夹/合集/稍后再看，传 `write: true` 可筛选可写目标。 |
+| `library.playlist.manage` | 读取指定歌单的管理视图（含本地隐藏项与多 P 分集展开状态）。 |
+| `library.video_parts` | 读取指定视频的全部分 P 缓存（未命中或 `force_refresh: true` 时拉取并落盘）。 |
 | `search.local` | 搜索本机已保存的曲目（含自定义歌名别名），可限定歌单并支持 `compact: true`。 |
 | `search.query` | 按关键词、页码、可选音源和类型（`track` / `radio` / `program`）搜索在线内容。结果提供可播放的曲目引用或可浏览引用。 |
 | `search.semantic` | 在本机曲库按元数据、歌名别名、结构化标签、摘要与缓存歌词执行语义检索。 |
@@ -110,6 +112,8 @@ Query 可以重新读取。Command 超时或断线后，客户端先用状态、
 | `library.refs.set`、`library.import_remote`、`library.import_browse`、`library.unlock` | 更新混合歌单引用、导入远端歌单或可导入浏览页面（如排行榜/电台/分 P/合集/收藏夹/稍后再看），或将同步歌单转为本地歌单。 |
 | `library.alias.set` | 为 `song_id` 设置或清除（空字符串）自定义歌名别名，自动刷新运行中快照与 MPRIS/托盘显示标题。 |
 | `library.tags.set` | 为单首或批量曲目写入结构化语义标签、摘要、纯音乐标记与能量等级。 |
+| `library.playlist.hide` | 在指定歌单内本地隐藏（`hidden: true`）或恢复/解锁（`hidden: false`）单曲或多 P 分集，严格不回源。 |
+| `library.playlist.parts_mode` | 批量设置多 P 视频在指定歌单中的分集模式（`all` / `first_only` / `none`），严格不回源。 |
 | `library.folder.start` | `action` 取 `add`、`rescan` 或 `replace`。添加时传 `path`，重扫时传 `playlist_id`，更换目录时传两者。返回 `task_id`。 |
 | `tasks.cancel` | 请求取消指定的后台任务。 |
 

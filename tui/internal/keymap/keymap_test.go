@@ -79,6 +79,11 @@ func TestDefaultBindings(t *testing.T) {
 	if len(km.Keys(Discover)) != 0 || len(km.Keys(LibraryView)) != 0 {
 		t.Fatalf("discover / library_view 默认应为空: %v %v", km.Keys(Discover), km.Keys(LibraryView))
 	}
+	if !km.Match(ManagePlaylist, tea.Key{Code: 'e', Mod: tea.ModCtrl}) ||
+		!km.Match(ManagePlaylist, tea.Key{Code: 'z', Text: "Z"}) ||
+		km.Match(ManagePlaylist, key("z", 'z')) {
+		t.Fatal("manage_playlist 应为 ctrl+e / Z")
+	}
 }
 
 func TestLoadOverrideAndDisable(t *testing.T) {

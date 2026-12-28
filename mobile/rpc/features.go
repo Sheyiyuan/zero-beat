@@ -29,6 +29,10 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 		return nil, errMethod
 	}
 	f := owner.Features()
+	switch method {
+	case "library.playlist.manage", "library.playlist.hide", "library.video_parts", "library.playlist.parts_mode":
+		return c.handleManageFeature(ctx, method, raw, f)
+	}
 	var p struct {
 		Subdirs  int    `json:"subdirs"`
 		FD       int    `json:"fd"`

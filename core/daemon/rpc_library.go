@@ -183,6 +183,9 @@ func (d *Daemon) handleLibraryRPC(req control.Invocation) {
 	case "library.alias.get", "library.alias.set":
 		d.handleLibraryAliasRPC(req)
 		return
+	case "library.playlist.manage", "library.playlist.hide", "library.video_parts", "library.playlist.parts_mode":
+		d.handlePlaylistManageRPC(req)
+		return
 	}
 	var p rpcLibraryParams
 	if err := control.DecodeParams(req.Params, &p); err != nil {

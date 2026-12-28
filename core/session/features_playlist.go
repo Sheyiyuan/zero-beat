@@ -314,3 +314,41 @@ func (f *Features) Batch(ctx context.Context, action, target string, in Selectio
 		return out, nil
 	})
 }
+
+// PlaylistManage 返回指定歌单的管理视图（含隐藏曲目与多 P 分集展开信息）。
+func (f *Features) PlaylistManage(ctx context.Context, playlistID string) (app.PlaylistManageView, error) {
+	return feature(f, ctx, func(context.Context) (app.PlaylistManageView, error) {
+		return f.s.svc.PlaylistManage(playlistID)
+	})
+}
+
+// SetPlaylistSongHidden 在歌单内本地隐藏或恢复显示指定曲目（严格不回源）。
+func (f *Features) SetPlaylistSongHidden(ctx context.Context, playlistID string, song store.Song, hidden bool) error {
+	_, err := feature(f, ctx, func(ctx context.Context) (struct{}, error) {
+		if err := f.s.svc.SetPlaylistSongHidden(ctx, playlistID, song, hidden); err != nil {
+			return struct{}{}, err
+		}
+		f.changed("library.changed")
+		return struct{}{}, nil
+	})
+	return err
+}
+
+// VideoParts 读取（或按需前台拉取）视频的全部分 P 信息。
+func (f *Features) VideoParts(ctx context.Context, src source.ID, externalID string, forceRefresh bool) ([]store.VideoPart, error) {
+	return feature(f, ctx, func(ctx context.Context) ([]store.VideoPart, error) {
+		return f.s.svc.EnsureVideoParts(ctx, src, externalID, forceRefresh, true)
+	})
+}
+
+// SetVideoPartsMode 批量调整多 P 视频在歌单中的分集模式（all / first_only / none）。
+func (f *Features) SetVideoPartsMode(ctx context.Context, playlistID, src, externalID, mode string) error {
+	_, err := feature(f, ctx, func(ctx context.Context) (struct{}, error) {
+		if err := f.s.svc.SetVideoPartsMode(ctx, playlistID, src, externalID, mode); err != nil {
+			return struct{}{}, err
+		}
+		f.changed("library.changed")
+		return struct{}{}, nil
+	})
+	return err
+}

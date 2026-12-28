@@ -132,6 +132,20 @@ CREATE TABLE IF NOT EXISTS track_tags (
 	energy       TEXT NOT NULL DEFAULT '',
 	updated_at   INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS video_parts (
+	source      TEXT NOT NULL,
+	external_id TEXT NOT NULL,
+	page        INTEGER NOT NULL,
+	cid         INTEGER NOT NULL DEFAULT 0,
+	title       TEXT NOT NULL DEFAULT '',
+	part_title  TEXT NOT NULL DEFAULT '',
+	duration    INTEGER NOT NULL DEFAULT 0,
+	artist      TEXT NOT NULL DEFAULT '',
+	cover       TEXT NOT NULL DEFAULT '',
+	total_parts INTEGER NOT NULL DEFAULT 0,
+	fetched_at  INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (source, external_id, page)
+);
 `
 
 // Open 打开（或创建）数据库并建表。

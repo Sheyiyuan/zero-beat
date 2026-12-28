@@ -12,6 +12,7 @@
         "source": "bilibili",
         "remote_id": "BV1demo",
         "page": 1,
+        "part_count": 0,
         "cid": "0",
         "title": "很长很长的示例标题用来检查单行省略时仍然保留完整语义",
         "custom_title": "",

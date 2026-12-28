@@ -486,6 +486,7 @@ func songFromWire(s wire.Song) (store.Song, error) {
 		Source:      string(s.Source),
 		RemoteID:    s.RemoteID,
 		Page:        s.Page,
+		PartCount:   s.PartCount,
 		CID:         cid,
 		Title:       s.Title,
 		CustomTitle: s.CustomTitle,

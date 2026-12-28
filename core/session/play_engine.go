@@ -90,6 +90,8 @@ func (s *Session) launchResolve(req int, song store.Song, at time.Duration, retr
 		}
 		if err != nil {
 			resolved = song
+		} else if hasCached && resolved.Source == string(source.Bilibili) {
+			s.svc.SchedulePartsBackfill([]store.Song{resolved})
 		}
 		s.post(func() {
 			s.finishResolve(gen, req, resolved, stream, at, retry, err)

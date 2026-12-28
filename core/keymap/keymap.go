@@ -75,24 +75,25 @@ const (
 	MixEdit          Action = "mix_edit"
 	EditClip         Action = "edit_clip"
 	// BindLyrics 打开歌词来源浮层：手动指定平台、LRCLIB 或本地歌词。
-	BindLyrics   Action = "bind_lyrics"
-	ClipSetStart Action = "clip_set_start"
-	ClipSetEnd   Action = "clip_set_end"
-	ClipClear    Action = "clip_clear"
-	Unlock       Action = "unlock"
-	Refresh      Action = "refresh"
-	QueueUp      Action = "queue_up"
-	QueueDown    Action = "queue_down"
-	Source       Action = "source"
-	LoginImage   Action = "login_image"
-	Logout       Action = "logout"
-	Back         Action = "back"
-	Sync         Action = "sync"
-	VideoParts   Action = "video_parts"
-	EditAlias    Action = "edit_alias"
-	OpenSource   Action = "open_source"
-	Discover     Action = "discover"
-	LibraryView  Action = "library_view"
+	BindLyrics     Action = "bind_lyrics"
+	ClipSetStart   Action = "clip_set_start"
+	ClipSetEnd     Action = "clip_set_end"
+	ClipClear      Action = "clip_clear"
+	Unlock         Action = "unlock"
+	Refresh        Action = "refresh"
+	QueueUp        Action = "queue_up"
+	QueueDown      Action = "queue_down"
+	Source         Action = "source"
+	LoginImage     Action = "login_image"
+	Logout         Action = "logout"
+	Back           Action = "back"
+	Sync           Action = "sync"
+	VideoParts     Action = "video_parts"
+	EditAlias      Action = "edit_alias"
+	OpenSource     Action = "open_source"
+	Discover       Action = "discover"
+	LibraryView    Action = "library_view"
+	ManagePlaylist Action = "manage_playlist"
 )
 
 // Defaults 是内置键位；配置文件按动作覆盖，不写出的动作继续使用这里。
@@ -173,6 +174,7 @@ var Defaults = map[Action][]string{
 	OpenSource:       {"ctrl+o"},
 	Discover:         {},
 	LibraryView:      {},
+	ManagePlaylist:   {"ctrl+e", "Z"},
 }
 
 var actionSet = func() map[Action]bool {

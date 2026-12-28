@@ -291,6 +291,7 @@ void main() {
   );
 
   expect(song.customTitle == '自定义歌名', 'song custom title');
+  expect(song.partCount == 3, 'song part_count');
   final multipartTrack = Track.fromJson(byName['multipart-track']!);
   expect(multipartTrack.partCount == 5, 'multipart track part_count');
   final annotation = SongAnnotation.fromJson(byName['annotation']!);

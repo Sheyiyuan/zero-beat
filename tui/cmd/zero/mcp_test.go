@@ -79,30 +79,34 @@ func TestMCPAllRegisteredToolsAndAnnotations(t *testing.T) {
 		"zero_settings_get": true,
 		"zero_settings_set": false,
 		// 搜索、链接解析与曲库
-		"zero_search_local":          true,
-		"zero_search_query":          true,
-		"zero_search_semantic":       true,
-		"zero_source_open_link":      true,
-		"zero_library_playlists":     true,
-		"zero_library_songs":         true,
-		"zero_library_alias_get":     true,
-		"zero_library_alias_set":     false,
-		"zero_library_lyrics_get":    true,
-		"zero_library_tags_get":      true,
-		"zero_library_tags_set":      false,
-		"zero_library_tags_untagged": true,
-		"zero_library_batch":         false,
-		"zero_library_batch_start":   false,
-		"zero_library_remote":        true,
-		"zero_library_import_remote": false,
-		"zero_library_refs":          true,
-		"zero_library_refs_set":      false,
-		"zero_library_create":        false,
-		"zero_library_rename":        false,
-		"zero_library_delete":        false,
-		"zero_library_refresh":       false,
-		"zero_library_unlock":        false,
-		"zero_library_import_browse": false,
+		"zero_search_local":                true,
+		"zero_search_query":                true,
+		"zero_search_semantic":             true,
+		"zero_source_open_link":            true,
+		"zero_library_playlists":           true,
+		"zero_library_songs":               true,
+		"zero_library_alias_get":           true,
+		"zero_library_alias_set":           false,
+		"zero_library_lyrics_get":          true,
+		"zero_library_tags_get":            true,
+		"zero_library_tags_set":            false,
+		"zero_library_tags_untagged":       true,
+		"zero_library_batch":               false,
+		"zero_library_batch_start":         false,
+		"zero_library_remote":              true,
+		"zero_library_import_remote":       false,
+		"zero_library_refs":                true,
+		"zero_library_refs_set":            false,
+		"zero_library_create":              false,
+		"zero_library_rename":              false,
+		"zero_library_delete":              false,
+		"zero_library_refresh":             false,
+		"zero_library_unlock":              false,
+		"zero_library_import_browse":       false,
+		"zero_library_playlist_manage":     true,
+		"zero_library_playlist_hide":       false,
+		"zero_library_video_parts":         true,
+		"zero_library_playlist_parts_mode": false,
 	}
 
 	gotTools := make(map[string]*mcp.Tool, len(list.Tools))
@@ -701,5 +705,47 @@ func TestMCPSemanticAndLyricsEndToEnd(t *testing.T) {
 	authBytes, _ := json.Marshal(authReply.StructuredContent)
 	if !strings.Contains(string(authBytes), `"reloaded"`) || !strings.Contains(string(authBytes), `"accounts"`) {
 		t.Fatalf("unexpected auth_reload result: %s", authBytes)
+	}
+
+	// 8. zero_library_playlist_manage / zero_library_playlist_hide 端到端闭环。
+	pl, err := d.Session().Store().CreatePlaylist("管理测试")
+	if err != nil {
+		t.Fatalf("CreatePlaylist: %v", err)
+	}
+	if err := d.Session().Store().AddSongToPlaylist(pl.ID, song); err != nil {
+		t.Fatalf("AddSongToPlaylist: %v", err)
+	}
+	hideReply, err := clientSession.CallTool(ctx, &mcp.CallToolParams{
+		Name: "zero_library_playlist_hide",
+		Arguments: map[string]any{
+			"playlist_id": pl.ID,
+			"song_id":     song.ID,
+			"hidden":      true,
+		},
+	})
+	if err != nil || hideReply.IsError {
+		t.Fatalf("zero_library_playlist_hide failed: %+v %v", hideReply, err)
+	}
+	manageReply, err := clientSession.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "zero_library_playlist_manage",
+		Arguments: map[string]any{"playlist_id": pl.ID},
+	})
+	if err != nil || manageReply.IsError {
+		t.Fatalf("zero_library_playlist_manage failed: %+v %v", manageReply, err)
+	}
+	manageBytes, _ := json.Marshal(manageReply.StructuredContent)
+	if !strings.Contains(string(manageBytes), `"total_hidden":1`) || !strings.Contains(string(manageBytes), `"hidden":true`) {
+		t.Fatalf("unexpected playlist_manage result: %s", manageBytes)
+	}
+	unhideReply, err := clientSession.CallTool(ctx, &mcp.CallToolParams{
+		Name: "zero_library_playlist_hide",
+		Arguments: map[string]any{
+			"playlist_id": pl.ID,
+			"song_id":     song.ID,
+			"hidden":      false,
+		},
+	})
+	if err != nil || unhideReply.IsError {
+		t.Fatalf("zero_library_playlist_hide unhide failed: %+v %v", unhideReply, err)
 	}
 }

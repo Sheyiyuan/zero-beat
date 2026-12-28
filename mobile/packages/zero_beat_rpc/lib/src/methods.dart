@@ -4,6 +4,10 @@ abstract final class RpcMethod {
   static const cancel = 'core.cancel';
   static const playlists = 'library.playlists';
   static const songs = 'library.songs';
+  static const playlistManage = 'library.playlist.manage';
+  static const playlistHide = 'library.playlist.hide';
+  static const videoParts = 'library.video_parts';
+  static const playlistPartsMode = 'library.playlist.parts_mode';
   static const search = 'search.query';
   static const openLink = 'source.open_link';
   static const play = 'player.play';

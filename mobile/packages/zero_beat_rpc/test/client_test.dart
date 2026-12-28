@@ -594,6 +594,7 @@ Map<String, Object?> _snapshot({int queueLength = 0}) => {
         'source': 'bilibili',
         'remote_id': 'BV${i.toString().padLeft(8, '0')}',
         'page': 1,
+        'part_count': 0,
         'cid': '${1000 + i}',
         'title': '回归测试队列曲目 $i',
         'custom_title': '',

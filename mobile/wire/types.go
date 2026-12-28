@@ -71,6 +71,7 @@ type Song struct {
 	Source      SourceID   `json:"source"`
 	RemoteID    string     `json:"remote_id"`
 	Page        int        `json:"page"`
+	PartCount   int        `json:"part_count"`
 	CID         Decimal    `json:"cid"`
 	Title       string     `json:"title"`
 	CustomTitle string     `json:"custom_title"`

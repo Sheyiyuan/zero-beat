@@ -52,7 +52,7 @@ func FromTrack(v source.Track) Track {
 }
 func FromSong(v store.Song) Song {
 	v = store.NormalizeSong(v)
-	return Song{v.ID, SourceID(v.Source), v.ExternalID(), v.Page, decimal(v.CID), v.Title, v.CustomTitle, v.Artist, v.Album, int64(v.Duration) * 1000, v.Cover, timestamp(v.AddedAt)}
+	return Song{v.ID, SourceID(v.Source), v.ExternalID(), v.Page, v.PartCount, decimal(v.CID), v.Title, v.CustomTitle, v.Artist, v.Album, int64(v.Duration) * 1000, v.Cover, timestamp(v.AddedAt)}
 }
 func FromCandidate(v source.Candidate) Candidate {
 	return Candidate{FromTrack(v.Track), decimal(v.Play), v.VIP}

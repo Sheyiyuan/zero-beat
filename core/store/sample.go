@@ -62,6 +62,7 @@ func (s *Store) SampleSongs(playlistID string, limit int) ([]Song, int, error) {
 			FROM playlist_items pi
 			JOIN songs s ON s.id = pi.song_id
 			WHERE pi.playlist_id = ?
+			  AND NOT EXISTS (SELECT 1 FROM playlist_excludes e WHERE e.playlist_id = pi.playlist_id AND e.song_id = pi.song_id)
 			ORDER BY RANDOM()
 			LIMIT ?`, pl.ID, limit)
 		if err != nil {

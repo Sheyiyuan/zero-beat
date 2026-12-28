@@ -87,6 +87,13 @@ func TestDefaultBindings(t *testing.T) {
 	if len(km.Keys(Discover)) != 0 || len(km.Keys(LibraryView)) != 0 {
 		t.Fatalf("discover 与 library_view 默认应无裸键: discover=%v library_view=%v", km.Keys(Discover), km.Keys(LibraryView))
 	}
+	if !km.Match(ManagePlaylist, Key{Code: 'e', Mod: ModCtrl}) ||
+		!km.Match(ManagePlaylist, key("Z", 'Z')) ||
+		!km.Match(ManagePlaylist, Key{Code: 'z', Text: "Z"}) ||
+		km.Match(ManagePlaylist, key("z", 'z')) ||
+		km.Match(ManagePlaylist, key("e", 'e')) {
+		t.Fatal("manage_playlist 默认应为 ctrl+e / Z 且不抢占 z / e")
+	}
 }
 
 func TestCustomDiscoverAndLibraryView(t *testing.T) {

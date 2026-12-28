@@ -430,4 +430,18 @@ func TestCustomTitlePartCountAndReadOnlyProjection(t *testing.T) {
 	if b, err := Marshal(ro); err != nil || !strings.Contains(string(b), `"read_only":true`) {
 		t.Fatalf("Marshal(RemotePlaylist): %s %v", b, err)
 	}
+
+	multiSong := FromSong(store.Song{
+		Source:    "bilibili",
+		RemoteID:  "BV1songparts",
+		Page:      1,
+		PartCount: 4,
+		Title:     "多P歌曲",
+	})
+	if multiSong.PartCount != 4 {
+		t.Fatalf("FromSong PartCount = %d, want 4", multiSong.PartCount)
+	}
+	if b, err := Marshal(multiSong); err != nil || !strings.Contains(string(b), `"part_count":4`) {
+		t.Fatalf("Marshal(Song): %s %v", b, err)
+	}
 }

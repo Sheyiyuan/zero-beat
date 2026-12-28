@@ -89,6 +89,7 @@ void main() {
         source: SourceID.valueNetease,
         remoteId: id,
         page: 1,
+        partCount: 0,
         cid: BigInt.zero,
         title: '测试 $id',
         customTitle: '',

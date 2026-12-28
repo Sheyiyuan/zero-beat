@@ -289,6 +289,7 @@ func (s *Service) PreparePlaylist(ctx context.Context, p store.Playlist, force b
 					warn = rerr
 				} else {
 					bumpLibraryRevision()
+					s.SchedulePartsBackfill(songs)
 				}
 			}
 		}
@@ -324,6 +325,7 @@ func (s *Service) SyncRemotePlaylist(ctx context.Context, p store.Playlist, opts
 	defer func() {
 		if wrote {
 			bumpLibraryRevision()
+			s.schedulePlaylistPartsBackfill(p)
 		}
 	}()
 

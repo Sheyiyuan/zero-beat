@@ -1263,6 +1263,7 @@ final class Song {
   final SourceID source;
   final String remoteId;
   final int page;
+  final int partCount;
   final BigInt cid;
   final String title;
   final String customTitle;
@@ -1276,6 +1277,7 @@ final class Song {
     required SourceID source,
     required String remoteId,
     required int page,
+    required int partCount,
     required BigInt cid,
     required String title,
     required String customTitle,
@@ -1288,6 +1290,7 @@ final class Song {
        source = source,
        remoteId = remoteId,
        page = page,
+       partCount = partCount,
        cid = cid,
        title = title,
        customTitle = customTitle,
@@ -1301,6 +1304,7 @@ final class Song {
     source: SourceID(readString(json['source'], 'Song.source')),
     remoteId: readString(json['remote_id'], 'Song.remote_id'),
     page: readInt(json['page'], 'Song.page'),
+    partCount: readInt(json['part_count'], 'Song.part_count'),
     cid: readDecimal(json['cid'], 'Song.cid'),
     title: readString(json['title'], 'Song.title'),
     customTitle: readString(json['custom_title'], 'Song.custom_title'),
@@ -1317,6 +1321,7 @@ final class Song {
     'source': source.value,
     'remote_id': remoteId,
     'page': writeInt(page),
+    'part_count': writeInt(partCount),
     'cid': writeDecimal(cid),
     'title': title,
     'custom_title': customTitle,

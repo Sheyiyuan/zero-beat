@@ -330,6 +330,9 @@ func (s *Session) Close() error {
 		if s.features != nil {
 			s.features.close()
 		}
+		if s.svc != nil {
+			s.svc.Close()
+		}
 		if s.store != nil {
 			err = s.store.Close()
 			s.store = nil

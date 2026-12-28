@@ -178,7 +178,8 @@ func (s *Store) MixinRefs(playlistID string) ([]Playlist, error) {
 	rows, err := s.db.Query(`
 SELECT p.id, p.source, p.title, p.kind, p.remote_id, p.frozen, p.created_at,
        p.sync_excluded, p.root_path, p.scan_status, p.scan_error, p.scanned_at,
-       (SELECT COUNT(*) FROM playlist_items i WHERE i.playlist_id = p.id)
+       (SELECT COUNT(*) FROM playlist_items i WHERE i.playlist_id = p.id
+         AND NOT EXISTS (SELECT 1 FROM playlist_excludes e WHERE e.playlist_id = i.playlist_id AND e.song_id = i.song_id))
 FROM playlist_refs r JOIN playlists p ON p.id = r.ref_id
 WHERE r.playlist_id = ? ORDER BY r.position`, playlistID)
 	if err != nil {

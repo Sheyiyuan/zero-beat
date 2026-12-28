@@ -28,7 +28,7 @@ func Fixtures() []Fixture {
 	now := time.Date(2026, 11, 17, 8, 9, 10, 123456789, time.FixedZone("UTC+8", 8*60*60))
 	track := source.Track{Source: source.NetEase, ExternalID: "program:2066770638", Page: 0, CID: 9223372036854775807, Title: "夜间节目", Artist: "播客主播", Album: "电台", Duration: 245, Cover: "https://example.invalid/cover.jpg"}
 	multipartTrack := source.Track{Source: source.Bilibili, ExternalID: "BV1parts", Page: 2, CID: 123456, PartCount: 5, Title: "多P合集", Artist: "UP 主", Duration: 312, Cover: "https://example.invalid/parts.jpg"}
-	song := store.Song{Source: "bilibili", BVID: "BV1example", CID: 9223372036854775807, Title: "旧版歌曲", CustomTitle: "自定义歌名", Artist: "UP 主", Duration: 123, AddedAt: now}
+	song := store.Song{Source: "bilibili", BVID: "BV1example", PartCount: 3, CID: 9223372036854775807, Title: "旧版歌曲", CustomTitle: "自定义歌名", Artist: "UP 主", Duration: 123, AddedAt: now}
 	candidate := source.Candidate{Track: track, Play: 9223372036854775807, VIP: true}
 	ref := source.BrowseRef{Source: source.NetEase, Kind: source.BrowseRadio, ID: "9223372036854775807"}
 	entry := source.BrowseEntry{Title: "四只烤翅", Subtitle: "播客电台", Cover: "https://example.invalid/radio.jpg", Ref: ref}

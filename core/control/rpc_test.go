@@ -76,10 +76,14 @@ func TestRPCHelloAdvertisesAvailableMethods(t *testing.T) {
 			!slices.Contains(caps.Query, "library.tags.get") ||
 			!slices.Contains(caps.Query, "library.tags.untagged") ||
 			!slices.Contains(caps.Query, "library.alias.get") ||
+			!slices.Contains(caps.Query, "library.playlist.manage") ||
+			!slices.Contains(caps.Query, "library.video_parts") ||
 			!slices.Contains(caps.Query, "search.semantic") ||
 			slices.Contains(caps.Command, "player.next") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "library.tags.set") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "library.alias.set") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "library.playlist.hide") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "library.playlist.parts_mode") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, MethodAuthReload) != (access == AccessCommand) ||
 			slices.Contains(caps.Command, MethodCoreShutdown) != (access == AccessCommand) {
 			t.Fatalf("capabilities for %v = %+v", access, caps)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/sheyiyuan/zero-beat/core/cover"
 	"github.com/sheyiyuan/zero-beat/core/lrclib"
+	"github.com/sheyiyuan/zero-beat/core/netguard"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
 )
@@ -23,6 +24,8 @@ type Service struct {
 	sources     *source.Registry
 	store       *store.Store
 	lrclib      *lrclib.Client
+	partsSF     netguard.FlightGroup
+	backfill    partsBackfiller
 }
 
 // New 构造业务服务；st 与 lrc 可以为 nil（测试或纯搜索场景）。
@@ -382,6 +385,7 @@ func (s *Service) ResolveWithLocal(ctx context.Context, song store.Song, quality
 	song = store.NormalizeSong(song)
 	if allowLocal && s.LocalFirstEnabled() {
 		if stream, ok := s.LocalStream(song); ok {
+			s.SchedulePartsBackfill([]store.Song{song})
 			return song, stream, nil
 		}
 	}
@@ -395,6 +399,7 @@ func (s *Service) ResolveWithLocal(ctx context.Context, song store.Song, quality
 			song = stored
 		}
 	}
+	s.SchedulePartsBackfill([]store.Song{song})
 	return song, stream, nil
 }
 
