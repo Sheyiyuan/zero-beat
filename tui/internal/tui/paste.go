@@ -3,22 +3,26 @@ package tui
 import (
 	"strings"
 	"unicode"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 // maxPasteRunes 限制粘贴写入输入框的长度，避免误贴整篇文章把界面和歌单名撑坏。
 const maxPasteRunes = 512
 
-// handlePaste 把终端粘贴内容写入当前激活的输入框。
-// 粘贴不是按键，不能走 handleKey；分支顺序要和 handleKey 保持一致。
-func (m *Model) handlePaste(content string) {
+// handlePaste 把终端粘贴内容写入当前激活的输入框；
+// 在非输入状态下粘贴受支持的平台链接（如合集/收藏夹/稍后再看/视频链接）时直接解析并打开。
+func (m *Model) handlePaste(content string) tea.Cmd {
 	text := sanitizePastedText(content)
 	if text == "" {
-		return
+		return nil
 	}
 	switch {
 	case m.palette != nil:
 		m.palette.input = appendInput(m.palette.input, text)
 		m.palette.idx = 0
+	case m.aliasEdit != nil:
+		m.aliasEdit.input = appendInput(m.aliasEdit.input, text)
 	case m.prompt != promptNone:
 		m.promptInput = appendInput(m.promptInput, text)
 	case m.view == viewSearch && m.searchEditing:
@@ -30,7 +34,14 @@ func (m *Model) handlePaste(content string) {
 		} else {
 			m.syncInput = appendInput(m.syncInput, text)
 		}
+	case !m.hardModal() && m.menu == nil && m.view != viewSync && m.view != viewConflicts && m.view != viewLogin:
+		if strings.HasPrefix(text, "http://") || strings.HasPrefix(text, "https://") {
+			if cmd, matched := m.openLink(text); matched {
+				return cmd
+			}
+		}
 	}
+	return nil
 }
 
 // sanitizePastedSecret 用于口令与 token：保留空格（不合并、不裁剪），

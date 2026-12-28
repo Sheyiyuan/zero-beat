@@ -51,9 +51,12 @@ type playlistsMsg struct {
 }
 
 type songsMsg struct {
-	playlistID string
-	items      []store.Song
-	err        error
+	playlistID   string
+	items        []store.Song
+	syncProgress *app.RemoteSyncProgress
+	syncPlaylist store.Playlist
+	syncGen      int
+	err          error
 }
 
 type foldersMsg struct {
@@ -248,19 +251,88 @@ func (m *Model) loadSongsCmd(force bool) tea.Cmd {
 	return m.loadSongsCmdFor(p, force)
 }
 
+func isPagedRemoteSync(p store.Playlist, sources *source.Registry) bool {
+	if p.Kind != "remote" || p.Frozen || app.IsDailyPlaylist(p) || app.IsBrowsePlaylist(p) || sources == nil {
+		return false
+	}
+	src := sources.GetString(p.Source)
+	if src == nil {
+		return false
+	}
+	_, ok := src.(source.PagedPlaylistReader)
+	return ok
+}
+
 func (m *Model) loadSongsCmdFor(p store.Playlist, force bool) tea.Cmd {
+	m.remoteSyncGen++
+	m.remoteSyncProgress = nil
+	gen := m.remoteSyncGen
 	svc := m.service()
+	if !force && p.Count == 0 && isPagedRemoteSync(p, m.sources) {
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			pr, syncErr := svc.SyncRemotePlaylist(ctx, p, app.RemoteSyncOptions{
+				InitialPages: 2,
+				StartPage:    1,
+			})
+			var items []store.Song
+			if svc.Store() != nil {
+				var rerr error
+				items, rerr = svc.Store().PlaylistSongs(p.ID)
+				if rerr != nil && syncErr == nil {
+					syncErr = rerr
+				}
+			}
+			return songsMsg{
+				playlistID:   p.ID,
+				items:        items,
+				syncProgress: &pr,
+				syncPlaylist: p,
+				syncGen:      gen,
+				err:          syncErr,
+			}
+		}
+	}
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 		items, warn, err := svc.PlaylistSongs(ctx, p, force)
 		if err != nil {
-			return songsMsg{playlistID: p.ID, err: err}
+			return songsMsg{playlistID: p.ID, syncGen: gen, err: err}
 		}
 		if warn != nil {
-			return songsMsg{playlistID: p.ID, items: items, err: warn}
+			return songsMsg{playlistID: p.ID, items: items, syncGen: gen, err: warn}
 		}
-		return songsMsg{playlistID: p.ID, items: items}
+		return songsMsg{playlistID: p.ID, items: items, syncGen: gen}
+	}
+}
+
+func (m *Model) loadRemoteSongsPageCmd(p store.Playlist, startPage, gen int) tea.Cmd {
+	svc := m.service()
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		pr, syncErr := svc.SyncRemotePlaylist(ctx, p, app.RemoteSyncOptions{
+			InitialPages: 2,
+			StartPage:    max(1, startPage),
+		})
+		var items []store.Song
+		if svc.Store() != nil {
+			var rerr error
+			items, rerr = svc.Store().PlaylistSongs(p.ID)
+			if rerr != nil && syncErr == nil {
+				syncErr = rerr
+			}
+		}
+		return songsMsg{
+			playlistID:   p.ID,
+			items:        items,
+			syncProgress: &pr,
+			syncPlaylist: p,
+			syncGen:      gen,
+			err:          syncErr,
+		}
 	}
 }
 

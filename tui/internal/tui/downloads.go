@@ -209,7 +209,7 @@ func humanSize(n int64) string {
 }
 
 func downloadTitle(item downloadItem) string {
-	title := strings.TrimSpace(item.entry.Song.Title)
+	title := strings.TrimSpace(item.entry.Song.DisplayTitle())
 	if title == "" {
 		title = item.entry.Download.SongID
 	}

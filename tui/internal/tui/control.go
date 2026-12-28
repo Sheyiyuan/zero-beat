@@ -57,7 +57,7 @@ type controlState struct {
 func songInfo(song store.Song) *controlSong {
 	return &controlSong{
 		ID:     song.ID,
-		Title:  song.Title,
+		Title:  song.DisplayTitle(),
 		Artist: song.Artist,
 		Source: string(song.Source),
 	}
@@ -118,6 +118,8 @@ func (m *Model) textInputFocused() bool {
 	case m.menu != nil, m.content != nil, m.browse != nil:
 		return false
 	case m.palette != nil:
+		return true
+	case m.aliasEdit != nil:
 		return true
 	case m.prompt != promptNone:
 		return true

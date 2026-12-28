@@ -260,7 +260,7 @@ func batchCloudTarget(target string, p store.Playlist) (source.ID, string, bool)
 }
 
 func batchRemoteWrite(ctx context.Context, svc *app.Service, src source.ID, remoteID string, song store.Song) error {
-	if source.ID(song.Source) != src || app.IsReadOnlyRemoteID(remoteID) || strings.HasPrefix(song.ExternalID(), "program:") {
+	if source.ID(song.Source) != src || app.IsNonWritableRemoteID(remoteID) || strings.HasPrefix(song.ExternalID(), "program:") {
 		return fmt.Errorf("只能向可写云端歌单添加同源歌曲")
 	}
 	return svc.AddToCloudPlaylist(ctx, song, remoteID)

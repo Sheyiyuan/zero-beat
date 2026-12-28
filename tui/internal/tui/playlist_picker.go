@@ -99,7 +99,7 @@ func (p *targetPickerState) displayTitle() string {
 		return fmt.Sprintf("加入歌单 · 已选 %d 首", len(songs))
 	}
 	if len(songs) == 1 {
-		return "加入歌单 · " + songs[0].Title
+		return "加入歌单 · " + songs[0].DisplayTitle()
 	}
 	return "加入歌单"
 }
@@ -245,7 +245,7 @@ func (m *Model) localTargets(mergeOnly bool, excludeID string) []playlistTarget 
 	src := m.sources.GetString(songSource)
 	writableCloud := src != nil && src.LoggedIn() && src.Caps().Has(source.CapPlaylistWrite) && !hasNetEaseProgram(m.pickerSongs())
 	for _, p := range m.playlists {
-		if !writableCloud || p.Kind != "remote" || p.RemoteID == "" || app.IsReadOnlyRemoteID(p.RemoteID) || p.Source != songSource {
+		if !writableCloud || p.Kind != "remote" || p.RemoteID == "" || app.IsNonWritableRemoteID(p.RemoteID) || p.Source != songSource {
 			continue
 		}
 		out = append(out, playlistTarget{

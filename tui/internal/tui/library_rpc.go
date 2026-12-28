@@ -60,18 +60,26 @@ func (cid *rpcLibraryCID) UnmarshalJSON(data []byte) error {
 }
 
 type rpcLibraryTrack struct {
-	ID         string         `json:"id"`
-	Source     string         `json:"source"`
-	Title      string         `json:"title"`
-	Artist     string         `json:"artist"`
-	Album      string         `json:"album"`
-	DurationMS int64          `json:"duration_ms"`
-	TrackRef   rpcLibrarySong `json:"track_ref"`
+	ID            string         `json:"id"`
+	Source        string         `json:"source"`
+	Title         string         `json:"title"`
+	CustomTitle   string         `json:"custom_title,omitempty"`
+	OriginalTitle string         `json:"original_title,omitempty"`
+	Artist        string         `json:"artist"`
+	Album         string         `json:"album"`
+	DurationMS    int64          `json:"duration_ms"`
+	TrackRef      rpcLibrarySong `json:"track_ref"`
 }
 
 func libraryTrack(song store.Song) rpcLibraryTrack {
 	song = store.NormalizeSong(song)
-	return rpcLibraryTrack{ID: song.ID, Source: song.Source, Title: song.Title,
+	custom := strings.TrimSpace(song.CustomTitle)
+	orig := ""
+	if custom != "" {
+		orig = song.Title
+	}
+	return rpcLibraryTrack{ID: song.ID, Source: song.Source, Title: song.DisplayTitle(),
+		CustomTitle: custom, OriginalTitle: orig,
 		Artist: song.Artist, Album: song.Album, DurationMS: int64(song.Duration) * 1000,
 		TrackRef: rpcLibrarySong{Source: source.ID(song.Source), ExternalID: song.ExternalID(), Page: song.Page, CID: rpcLibraryCID(song.CID)}}
 }
@@ -320,11 +328,17 @@ func queryLibrary(ctx context.Context, method string, p rpcLibraryParams, svc *a
 		return response, nil
 	case "source.open_link":
 		ref, ok, err := svc.Sources().ParseTarget(p.Text, 0)
-		if err != nil || !ok {
+		if err != nil {
 			return map[string]any{"matched": false, "kind": "unknown"}, err
 		}
-		track := libraryTrack(store.Song{Source: string(ref.Source), RemoteID: ref.ExternalID, Page: ref.Page, CID: ref.CID})
-		return map[string]any{"matched": true, "kind": "track", "ref": track.TrackRef, "song": track}, nil
+		if ok {
+			track := libraryTrack(store.Song{Source: string(ref.Source), RemoteID: ref.ExternalID, Page: ref.Page, CID: ref.CID})
+			return map[string]any{"matched": true, "kind": "track", "ref": track.TrackRef, "song": track}, nil
+		}
+		if browseRef, berr := source.ParseBrowseTarget(p.Text); berr == nil {
+			return map[string]any{"matched": true, "kind": "browse", "browse_ref": publicBrowseRef(browseRef)}, nil
+		}
+		return map[string]any{"matched": false, "kind": "unknown"}, nil
 	default:
 		return nil, fmt.Errorf("未知曲库方法 %q", method)
 	}
@@ -362,7 +376,7 @@ func queryLibrarySongs(st *store.Store, method string, p rpcLibraryParams) (any,
 	if method == "search.local" && id != "" {
 		query := strings.ToLower(strings.TrimSpace(p.Query))
 		songs = slices.DeleteFunc(songs, func(song store.Song) bool {
-			return !strings.Contains(strings.ToLower(song.Title+" "+song.Artist+" "+song.Album), query)
+			return !strings.Contains(strings.ToLower(song.Title+" "+song.CustomTitle+" "+song.Artist+" "+song.Album), query)
 		})
 	}
 	total = len(songs)

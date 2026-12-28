@@ -43,9 +43,10 @@ func TestMCPAllRegisteredToolsAndAnnotations(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTools := map[string]bool{
-		// Core
+		// Core 与账号
 		"zero_core_info":     true,
 		"zero_core_shutdown": false,
+		"zero_auth_reload":   false,
 		// 播放状态、队列与事件
 		"zero_player_state": true,
 		"zero_player_queue": true,
@@ -84,14 +85,23 @@ func TestMCPAllRegisteredToolsAndAnnotations(t *testing.T) {
 		"zero_source_open_link":      true,
 		"zero_library_playlists":     true,
 		"zero_library_songs":         true,
+		"zero_library_alias_get":     true,
+		"zero_library_alias_set":     false,
 		"zero_library_lyrics_get":    true,
 		"zero_library_tags_get":      true,
 		"zero_library_tags_set":      false,
 		"zero_library_tags_untagged": true,
+		"zero_library_batch":         false,
+		"zero_library_batch_start":   false,
+		"zero_library_remote":        true,
+		"zero_library_import_remote": false,
+		"zero_library_refs":          true,
+		"zero_library_refs_set":      false,
 		"zero_library_create":        false,
 		"zero_library_rename":        false,
 		"zero_library_delete":        false,
 		"zero_library_refresh":       false,
+		"zero_library_unlock":        false,
 		"zero_library_import_browse": false,
 	}
 
@@ -202,7 +212,7 @@ func TestMCPExpandedToolsParameterForwarding(t *testing.T) {
 		method string
 		params json.RawMessage
 	}
-	calls := make(chan invocation, 32)
+	calls := make(chan invocation, 64)
 	server := newMCPServer(func(_ context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
 		calls <- invocation{method, params}
 		if method == "player.state" {
@@ -230,6 +240,7 @@ func TestMCPExpandedToolsParameterForwarding(t *testing.T) {
 	}{
 		{"zero_core_info", "core.info", nil, map[string]any{}},
 		{"zero_core_shutdown", "core.shutdown", nil, map[string]any{}},
+		{"zero_auth_reload", "auth.reload", nil, map[string]any{}},
 		{"zero_player_toggle", "player.toggle", nil, map[string]any{}},
 		{"zero_player_stop", "player.stop", nil, map[string]any{}},
 		{"zero_player_prev", "player.prev", nil, map[string]any{}},
@@ -256,6 +267,16 @@ func TestMCPExpandedToolsParameterForwarding(t *testing.T) {
 		{"zero_library_tags_set", "library.tags.set", map[string]any{"song_id": "netease:1001", "tags": []string{"深夜", "民谣"}, "summary": "温柔民谣", "instrumental": false, "energy": "low"}, map[string]any{"song_id": "netease:1001", "tags": []string{"深夜", "民谣"}, "summary": "温柔民谣", "instrumental": false, "energy": "low"}},
 		{"zero_library_tags_set", "library.tags.set", map[string]any{"items": []map[string]any{{"song_id": "netease:1001", "tags": []string{"深夜"}, "energy": "low"}}}, map[string]any{"items": []map[string]any{{"song_id": "netease:1001", "tags": []string{"深夜"}, "energy": "low"}}}},
 		{"zero_library_tags_untagged", "library.tags.untagged", map[string]any{"playlist_id": "pl1", "limit": 20, "offset": 5}, map[string]any{"playlist_id": "pl1", "limit": 20, "offset": 5}},
+		{"zero_library_alias_get", "library.alias.get", map[string]any{"song_id": "bilibili:BV1xx411c7mD:1"}, map[string]any{"song_id": "bilibili:BV1xx411c7mD:1"}},
+		{"zero_library_alias_set", "library.alias.set", map[string]any{"song_id": "bilibili:BV1xx411c7mD:1", "custom_title": "晴天"}, map[string]any{"song_id": "bilibili:BV1xx411c7mD:1", "custom_title": "晴天"}},
+		{"zero_library_alias_set", "library.alias.set", map[string]any{"song_id": "bilibili:BV1xx411c7mD:1", "custom_title": ""}, map[string]any{"song_id": "bilibili:BV1xx411c7mD:1", "custom_title": ""}},
+		{"zero_library_batch", "library.batch", map[string]any{"action": "play", "playlist_id": "pl1"}, map[string]any{"action": "play", "playlist_id": "pl1"}},
+		{"zero_library_batch_start", "library.batch.start", map[string]any{"action": "add", "target": "pl2", "song_ids": []string{"netease:1001:1"}}, map[string]any{"action": "add", "target": "pl2", "song_ids": []string{"netease:1001:1"}}},
+		{"zero_library_remote", "library.remote", map[string]any{"source": "bilibili", "write": true}, map[string]any{"source": "bilibili", "write": true}},
+		{"zero_library_import_remote", "library.import_remote", map[string]any{"remote": map[string]any{"id": "bili-watchlater", "source": "bilibili", "remote_id": "watchlater", "title": "稍后再看"}}, map[string]any{"remote": map[string]any{"id": "bili-watchlater", "source": "bilibili", "remote_id": "watchlater", "title": "稍后再看"}}},
+		{"zero_library_refs", "library.refs", map[string]any{"playlist_id": "mix1"}, map[string]any{"playlist_id": "mix1"}},
+		{"zero_library_refs_set", "library.refs.set", map[string]any{"playlist_id": "mix1", "refs": []string{"pl1", "pl2"}}, map[string]any{"playlist_id": "mix1", "refs": []string{"pl1", "pl2"}}},
+		{"zero_library_unlock", "library.unlock", map[string]any{"playlist_id": "bili-fav-1"}, map[string]any{"playlist_id": "bili-fav-1"}},
 		{"zero_search_semantic", "search.semantic", map[string]any{"query": "雨后的长街", "tags": []string{"深夜"}, "match_any_tag": true, "instrumental": false, "energy": "low", "playlist_id": "pl1", "source": "netease", "has_lyrics": true, "limit": 10, "offset": 2}, map[string]any{"query": "雨后的长街", "tags": []string{"深夜"}, "match_any_tag": true, "instrumental": false, "energy": "low", "playlist_id": "pl1", "source": "netease", "has_lyrics": true, "limit": 10, "offset": 2}},
 	}
 
@@ -623,5 +644,62 @@ func TestMCPSemanticAndLyricsEndToEnd(t *testing.T) {
 	}
 	if sem.Items[0].SongID != song.ID || sem.Items[0].TrackRef.ExternalID != "8899" || !strings.Contains(sem.Items[0].LyricSnippet, "静谧的梦境") {
 		t.Fatalf("unexpected semantic search hit: %+v", sem.Items[0])
+	}
+
+	// 5. zero_library_alias_set / zero_library_alias_get 设置并清除歌名别名。
+	aliasSetReply, err := clientSession.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "zero_library_alias_set",
+		Arguments: map[string]any{"song_id": song.ID, "custom_title": "晴空"},
+	})
+	if err != nil || aliasSetReply.IsError {
+		t.Fatalf("zero_library_alias_set failed: %+v %v", aliasSetReply, err)
+	}
+	aliasGetReply, err := clientSession.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "zero_library_alias_get",
+		Arguments: map[string]any{"song_id": song.ID},
+	})
+	if err != nil || aliasGetReply.IsError {
+		t.Fatalf("zero_library_alias_get failed: %+v %v", aliasGetReply, err)
+	}
+	aliasBytes, _ := json.Marshal(aliasGetReply.StructuredContent)
+	if !strings.Contains(string(aliasBytes), `"custom_title":"晴空"`) || !strings.Contains(string(aliasBytes), `"original_title":"深夜晴空"`) {
+		t.Fatalf("unexpected alias_get result: %s", aliasBytes)
+	}
+
+	clearAliasReply, err := clientSession.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "zero_library_alias_set",
+		Arguments: map[string]any{"song_id": song.ID, "custom_title": ""},
+	})
+	if err != nil || clearAliasReply.IsError {
+		t.Fatalf("zero_library_alias_set clear failed: %+v %v", clearAliasReply, err)
+	}
+	clearBytes, _ := json.Marshal(clearAliasReply.StructuredContent)
+	if !strings.Contains(string(clearBytes), `"display_title":"深夜晴空"`) {
+		t.Fatalf("unexpected clear alias result: %s", clearBytes)
+	}
+
+	// 6. zero_source_open_link 识别 B 站合集链接为 browse。
+	linkReply, err := clientSession.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "zero_source_open_link",
+		Arguments: map[string]any{"text": "https://space.bilibili.com/123/channel/collectiondetail?sid=456"},
+	})
+	if err != nil || linkReply.IsError {
+		t.Fatalf("zero_source_open_link failed: %+v %v", linkReply, err)
+	}
+	linkBytes, _ := json.Marshal(linkReply.StructuredContent)
+	if !strings.Contains(string(linkBytes), `"kind":"browse"`) || !strings.Contains(string(linkBytes), `"kind":"season"`) {
+		t.Fatalf("unexpected open_link browse result: %s", linkBytes)
+	}
+
+	// 7. zero_auth_reload 正常执行并返回账号摘要。
+	authReply, err := clientSession.CallTool(ctx, &mcp.CallToolParams{
+		Name: "zero_auth_reload",
+	})
+	if err != nil || authReply.IsError {
+		t.Fatalf("zero_auth_reload failed: %+v %v", authReply, err)
+	}
+	authBytes, _ := json.Marshal(authReply.StructuredContent)
+	if !strings.Contains(string(authBytes), `"reloaded"`) || !strings.Contains(string(authBytes), `"accounts"`) {
+		t.Fatalf("unexpected auth_reload result: %s", authBytes)
 	}
 }

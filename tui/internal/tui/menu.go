@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sheyiyuan/zero-beat/core/app"
+	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
 	"github.com/sheyiyuan/zero-beat/tui/internal/keymap"
 )
@@ -52,6 +53,8 @@ const (
 	actComments
 	actRelated
 	actProfiles
+	actVideoParts
+	actEditAlias
 	actOpenBilibili
 	actDiscover
 )
@@ -308,6 +311,22 @@ func (m *Model) runMenuAction(menu menuState, item menuItem) (tea.Model, tea.Cmd
 		return m, m.openComments(menu.song)
 	case actProfiles:
 		return m, m.openProfiles(menu.song)
+	case actVideoParts:
+		if id := menu.song.ExternalID(); id != "" {
+			return m, m.openBrowse(source.BrowseRef{
+				Source: source.ID(menu.song.Source),
+				Kind:   source.BrowseVideoParts,
+				ID:     id,
+			})
+		}
+		return m, nil
+	case actEditAlias:
+		if menu.kind == menuLyrics && m.current != nil {
+			m.openAliasEditor(*m.current)
+			return m, nil
+		}
+		m.openAliasEditor(menu.song)
+		return m, nil
 	case actOpenBilibili:
 		return m, m.openBilibiliVideo(menu.song)
 	case actRelated:

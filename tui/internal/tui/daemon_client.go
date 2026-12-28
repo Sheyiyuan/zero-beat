@@ -308,10 +308,11 @@ func (c *DaemonClient) Call(ctx context.Context, method string, params any, out 
 // ---- Daemon RPC 数据结构与消息 ----
 
 type daemonSongInfo struct {
-	ID     string `json:"id"`
-	Title  string `json:"title"`
-	Artist string `json:"artist"`
-	Source string `json:"source"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	CustomTitle string `json:"custom_title,omitempty"`
+	Artist      string `json:"artist"`
+	Source      string `json:"source"`
 }
 
 type daemonQueueMeta struct {
@@ -593,6 +594,9 @@ func (m *Model) resolveDaemonSong(info *daemonSongInfo) *store.Song {
 			if song.Title == "" {
 				song.Title = info.Title
 			}
+			if info.CustomTitle != "" {
+				song.CustomTitle = info.CustomTitle
+			}
 			if song.Artist == "" {
 				song.Artist = info.Artist
 			}
@@ -602,14 +606,18 @@ func (m *Model) resolveDaemonSong(info *daemonSongInfo) *store.Song {
 	for i := range m.queue {
 		if m.queue[i].ID == info.ID {
 			s := m.queue[i]
+			if info.CustomTitle != "" || s.CustomTitle != "" {
+				s.CustomTitle = info.CustomTitle
+			}
 			return &s
 		}
 	}
 	s := store.Song{
-		ID:     info.ID,
-		Title:  info.Title,
-		Artist: info.Artist,
-		Source: info.Source,
+		ID:          info.ID,
+		Title:       info.Title,
+		CustomTitle: info.CustomTitle,
+		Artist:      info.Artist,
+		Source:      info.Source,
 	}
 	return &s
 }
@@ -863,6 +871,7 @@ func (m *Model) applyDaemonEvent(msg daemonEventMsg) tea.Cmd {
 		return nil
 
 	case "library.changed":
+		m.refreshStoredAliases()
 		return m.loadLocalPlaylistsCmd()
 	}
 	return nil
@@ -1324,6 +1333,39 @@ func (c *DaemonClient) SearchQuery(ctx context.Context, query string, src source
 	var out daemonSearchQueryResult
 	err := c.Call(ctx, "search.query", params, &out)
 	return out, err
+}
+
+func (m *Model) daemonSetAliasCmd(songID, customTitle string) tea.Cmd {
+	client := m.daemon
+	if client == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), daemonRPCTimeout)
+		defer cancel()
+		err := client.Call(ctx, "library.alias.set", map[string]any{
+			"song_id":      songID,
+			"custom_title": customTitle,
+		}, nil)
+		return aliasSavedMsg{
+			songID:      songID,
+			customTitle: customTitle,
+			err:         err,
+		}
+	}
+}
+
+func (m *Model) daemonReloadAuthCmd() tea.Cmd {
+	client := m.daemon
+	if client == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		defer cancel()
+		_ = client.Call(ctx, corecontrol.MethodAuthReload, nil, nil)
+		return nil
+	}
 }
 
 func (m *Model) daemonStartFM(src source.ID) tea.Cmd {

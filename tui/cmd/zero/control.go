@@ -194,3 +194,20 @@ func readCoreEvents(ctx context.Context, dir, after string, follow bool, receive
 	}
 	return control.ReadEvents(ctx, dir, after, follow, receive)
 }
+
+// notifyDaemonAuthReload 在本地账号凭据变更后，尽力通知运行中的 Core Daemon 热重载会话。
+// 守护进程未运行时静默忽略，绝不自动拉起新实例。
+func notifyDaemonAuthReload(dir string) {
+	if strings.TrimSpace(dir) == "" {
+		var err error
+		dir, err = config.DataDirPath()
+		if err != nil {
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	_ = control.CallRPC(ctx, dir, control.MethodAuthReload, nil, func(json.RawMessage) error {
+		return nil
+	})
+}

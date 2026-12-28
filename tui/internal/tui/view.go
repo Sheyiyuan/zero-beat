@@ -41,6 +41,9 @@ func (m *Model) View() tea.View {
 	if m.clip != nil {
 		frame = overlayBox(frame, m.clipLines(), m.width, m.height)
 	}
+	if m.aliasEdit != nil {
+		frame = overlayBox(frame, m.aliasEditLines(), m.width, m.height)
+	}
 	if m.browse != nil {
 		frame = overlayBox(frame, m.browseLines(), m.width, m.height)
 	}
@@ -63,8 +66,8 @@ func (m *Model) View() tea.View {
 }
 
 func (m *Model) windowTitle() string {
-	if m.current != nil && m.current.Title != "" {
-		return "zero · " + m.current.Title
+	if m.current != nil && m.current.DisplayTitle() != "" {
+		return "zero · " + m.current.DisplayTitle()
 	}
 	return "zero · " + m.viewTitle()
 }
@@ -358,8 +361,8 @@ func (m *Model) nowPlayingMeta() (text string, mode, quality metaSegment) {
 
 func (m *Model) nowPlayingTitle() string {
 	title := "未在播放"
-	if m.current != nil && m.current.Title != "" {
-		title = m.current.Title
+	if m.current != nil && m.current.DisplayTitle() != "" {
+		title = m.current.DisplayTitle()
 		if m.current.Artist != "" {
 			title += " — " + m.current.Artist
 		}
@@ -523,6 +526,9 @@ func (m *Model) renderLibrary(h int) []string {
 		if cur.Frozen && cur.Kind == "remote" {
 			header += " · 已冻结"
 		}
+		if cur.Kind == "remote" && app.IsNonWritableRemoteID(cur.RemoteID) {
+			header += " · 只读"
+		}
 		if cur.Kind == store.PlaylistKindFolder {
 			header += " · 文件夹 · 只读"
 			if cur.ScanStatus == "missing" || cur.ScanStatus == "error" {
@@ -531,6 +537,13 @@ func (m *Model) renderLibrary(h int) []string {
 		}
 		if cur.SyncExcluded && cur.Kind != store.PlaylistKindFolder {
 			header += " · 仅本机"
+		}
+		if pr := m.remoteSyncProgress; pr != nil && pr.PlaylistID == cur.ID && pr.HasMore {
+			if pr.TotalCount > 0 {
+				header += fmt.Sprintf(" · 同步中 %d/%d", pr.FetchedCount, pr.TotalCount)
+			} else {
+				header += fmt.Sprintf(" · 同步中 第 %d 页", pr.Page)
+			}
 		}
 	}
 	if n := m.selectionCount(); n > 0 {
@@ -597,7 +610,7 @@ func (m *Model) songRow(i, width int) string {
 		Marked:   m.isSongSelected(s),
 		Tag:      m.sourceMark(source.ID(s.Source)),
 		Index:    i + 1,
-		Title:    s.Title,
+		Title:    s.DisplayTitle(),
 		Artist:   s.Artist,
 		Meta:     formatDuration(time.Duration(s.Duration) * time.Second),
 		MetaW:    rowDurW,
@@ -726,6 +739,9 @@ func (m *Model) renderSearch(h int) []string {
 					if title == "" {
 						title = entry.Track.Title
 					}
+					if entry.Track.PartCount > 1 {
+						title = fmt.Sprintf("[%dP] %s", entry.Track.PartCount, title)
+					}
 					artist := entry.Subtitle
 					if artist == "" {
 						artist = entry.Track.Artist
@@ -775,12 +791,16 @@ func (m *Model) renderSearch(h int) []string {
 				extra = "《" + item.Album + "》"
 			}
 			song := m.searchResultSong(i)
+			title := item.Title
+			if item.PartCount > 1 {
+				title = fmt.Sprintf("[%dP] %s", item.PartCount, title)
+			}
 			out = append(out, m.renderSongRow(songRowSpec{
 				Playing:  m.current != nil && song.ID != "" && song.ID == m.current.ID,
 				Selected: i == m.searchIdx,
 				Tag:      m.sourceMark(item.Source),
 				Index:    i + 1,
-				Title:    item.Title,
+				Title:    title,
 				Artist:   item.Artist,
 				Meta:     formatDuration(time.Duration(item.Duration) * time.Second),
 				MetaW:    rowDurW,
@@ -805,7 +825,7 @@ func (m *Model) renderSearch(h int) []string {
 			Selected: i == m.searchIdx,
 			Tag:      m.sourceMark(source.ID(song.Source)),
 			Index:    i + 1,
-			Title:    song.Title,
+			Title:    song.DisplayTitle(),
 			Artist:   song.Artist,
 			Meta:     formatDuration(time.Duration(song.Duration) * time.Second),
 			MetaW:    rowDurW,
@@ -833,7 +853,7 @@ func (m *Model) renderQueue(h int) []string {
 			Selected: i == m.queueCursor,
 			Tag:      m.sourceMark(source.ID(s.Source)),
 			Index:    i + 1,
-			Title:    s.Title,
+			Title:    s.DisplayTitle(),
 			Artist:   s.Artist,
 			Meta:     formatDuration(time.Duration(s.Duration) * time.Second),
 			MetaW:    rowDurW,
@@ -930,11 +950,15 @@ func (m *Model) renderFolders(h int) []string {
 	start, end := m.windowRangeKeep(scrollFolders, len(m.folderItems), m.folderIdx, h-1)
 	for i := start; i < end; i++ {
 		p := m.folderItems[i]
+		title := p.Title
+		if p.ReadOnly || app.IsNonWritableRemoteID(p.RemoteID) {
+			title += " [只读]"
+		}
 		// ▶ 只表示正在播放；导入页的光标只用蓝底。
 		out = append(out, m.renderPlaylistRow(playlistRowSpec{
 			Selected: i == m.folderIdx,
 			Tag:      m.sourceMark(p.Source),
-			Title:    p.Title,
+			Title:    title,
 			Count:    p.Count,
 		}, m.width))
 	}
@@ -1060,7 +1084,11 @@ func (m *Model) lyricSourceLine() string {
 	if m.lyricDegraded {
 		label += "（已回退）"
 	}
-	left := st.dim.Render(" " + label + offset)
+	origNote := ""
+	if m.current != nil && strings.TrimSpace(m.current.CustomTitle) != "" && strings.TrimSpace(m.current.Title) != "" {
+		origNote = " · 原标题：" + contentOneLine(m.current.Title)
+	}
+	left := st.dim.Render(" " + label + offset + origNote)
 	right := st.dim.Render(m.firstKey(keymap.BindLyrics) + " 歌词来源 ")
 	gap := m.width - visWidth(left) - visWidth(right)
 	if gap < 1 {

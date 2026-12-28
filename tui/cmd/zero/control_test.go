@@ -157,3 +157,60 @@ func TestReadCoreEventsAutoStartsDaemon(t *testing.T) {
 		t.Fatalf("daemon did not exit after core.shutdown")
 	}
 }
+
+func TestNotifyDaemonAuthReloadBestEffort(t *testing.T) {
+	// 1. 无运行中守护进程时应静默返回，且绝不自动拉起守护进程。
+	emptyDir := t.TempDir()
+	notifyDaemonAuthReload(emptyDir)
+
+	// 2. 守护进程运行时，外部写入数据库后调用 notifyDaemonAuthReload 应触发热重载。
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	d, err := daemon.New(ctx, daemon.Options{
+		DataDir:      dir,
+		Version:      "1.0.0-auth-reload-test",
+		DisableAudio: true,
+		DisableTray:  true,
+		DisableMPRIS: true,
+	})
+	if err != nil {
+		t.Fatalf("daemon.New: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- d.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		_ = d.Close()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+		}
+	})
+
+	// 等待 socket 就绪。
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		probeCtx, probeCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		err := control.CallRPC(probeCtx, dir, control.MethodCoreInfo, nil, func(json.RawMessage) error { return nil })
+		probeCancel()
+		if err == nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	if err := d.Session().Store().SaveAccount("bilibili", []byte(`{"SESSDATA":"cli-cookie"}`)); err != nil {
+		t.Fatalf("SaveAccount: %v", err)
+	}
+	notifyDaemonAuthReload(dir)
+
+	biliSrc := d.Session().Service().Sources().Get("bilibili")
+	if biliSrc == nil || !biliSrc.LoggedIn() || biliSrc.Session()["SESSDATA"] != "cli-cookie" {
+		t.Fatalf("expected bilibili session reloaded via notifyDaemonAuthReload, got loggedIn=%v session=%v",
+			biliSrc != nil && biliSrc.LoggedIn(), biliSrc.Session())
+	}
+}

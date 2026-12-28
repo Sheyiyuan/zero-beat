@@ -37,24 +37,29 @@ Query 可以重新读取。Command 超时或断线后，客户端先用状态、
 }
 ```
 
-工具名以 `zero_` 开头，方法名中的点换成下划线，例如 `content.comments` 对应 `zero_content_comments`。客户端可从工具列表读取实际可用的方法和输入。MCP 的 `zero_events_read` 支持按游标补读；实时订阅使用下面的 Unix socket 或 WebSocket 接口。 [MCP 入口](../tui/cmd/zero/mcp.go)
+工具名以 `zero_` 开头，方法名中的点换成下划线，例如 `content.comments` 对应 `zero_content_comments`、`library.alias.set` 对应 `zero_library_alias_set`。`zero mcp` 已暴露核心生命周期/账号热重载、播放控制与队列、设置、搜索/链接解析、歌单/批量编辑/远端导入/混合引用/别名/歌词缓存/语义标签以及发现与浏览等 54 个常用工具；客户端可从工具列表读取实际可用的方法和输入。MCP 的 `zero_events_read` 支持按游标补读；实时订阅使用下面的 Unix socket 或 WebSocket 接口。 [MCP 入口](../tui/cmd/zero/mcp.go)
 
 ## Query 清单
 
 | 方法 | 输入与结果 |
 | --- | --- |
+| `core.info` | 返回运行中 Core Daemon 的 `version`、`pid`、`data_dir`、`socket_path`、可选 `ws_addr` 与 `capabilities`。 |
 | `player.state` | 返回当前曲目、播放状态、`position_ms`、`duration_ms`、模式、音量、静音、当前歌单、队列摘要和 `cursor`。快照与游标取自同一会话状态点。 |
 | `player.queue` | 按 `offset`、`limit` 分页返回队列项和当前索引，并返回 `queue_revision`。 |
 | `events.read` | 按可选的 `after` 游标补读一批事件。 |
 | `events.subscribe` | 按可选的 `after` 游标先补读，再推送后续事件。连接关闭时结束订阅。 |
 | `settings.get` | 读取音量、静音、音质、响度均衡、本地优先和睡眠定时等播放设置。 |
 | `library.playlists` | 读取本机已保存的歌单及导入副本。 |
-| `library.songs` | 按 `playlist_id`、`offset`、`limit` 读取歌单曲目。混合歌单返回已保存引用展开后的曲目。 |
+| `library.songs` | 按 `playlist_id`、`offset`、`limit` 读取歌单曲目，支持 `compact: true` 精简字段与 `sample: true` 随机抽样。混合歌单返回已保存引用展开后的曲目；设置了歌名别名时 `title` 返回展示名并附带 `custom_title`、`original_title`。 |
+| `library.alias.get` | 读取指定或当前播放曲目的自定义歌名别名，返回 `{song_id, custom_title, original_title?, display_title?}`。 |
+| `library.lyrics.get` | 获取指定或当前播放曲目的本机缓存歌词，支持 `fetch`（默认 `true`）与 `format`（`plain` / `synced` / `both`）。 |
+| `library.tags.get`、`library.tags.untagged` | 读取指定/当前曲目的结构化语义标签，或分页列出曲库/歌单中尚未打标的曲目。 |
 | `library.refs` | 读取混合歌单的引用列表。 |
-| `library.remote` | 列出指定音源的远端歌单，可以筛选可写目标。 |
-| `search.local` | 搜索本机已保存的曲目，可限定歌单。 |
-| `search.query` | 按关键词、页码和可选音源搜索在线曲目。结果提供可传给播放命令的曲目引用。 |
-| `source.open_link` | 解析支持的链接，返回曲目引用或匹配结果。 |
+| `library.remote` | 列出指定音源的远端歌单/收藏夹/合集/稍后再看，传 `write: true` 可筛选可写目标。 |
+| `search.local` | 搜索本机已保存的曲目（含自定义歌名别名），可限定歌单并支持 `compact: true`。 |
+| `search.query` | 按关键词、页码、可选音源和类型（`track` / `radio` / `program`）搜索在线内容。结果提供可播放的曲目引用或可浏览引用。 |
+| `search.semantic` | 在本机曲库按元数据、歌名别名、结构化标签、摘要与缓存歌词执行语义检索。 |
+| `source.open_link` | 解析支持的链接或曲目 ID，单曲返回 `kind: "track"`（含 `ref` 与 `song`），合集/收藏夹/稍后再看/主页/电台等浏览链接返回 `kind: "browse"`（含 `browse_ref`）。 |
 | `content.comments` | 分页查询评论或楼中楼回复。可传 `song_id` 或 `track_ref`、`page`（默认 1）、`comment_id`、`compact` 和 `include_replies`。使用平台默认排序和分页大小，返回 `track_ref`、`comments`、`page`、`has_more` 和 `notice`。 |
 | `content.related` | 用可选的 `song_id` 或 `track_ref` 查询相关推荐，可用 `size` 限制为 1–100 条。从 `candidates[].track.track_ref` 取可播放的引用。 |
 | `browse.roots` | 用可选的 `source` 筛选浏览入口，返回带 `browse_ref` 的 `entries`。 |
@@ -85,6 +90,8 @@ Query 可以重新读取。Command 超时或断线后，客户端先用状态、
 
 | 方法 | 输入与行为 |
 | --- | --- |
+| `core.shutdown` | 请求 Core Daemon 优雅退出，返回 `{shutting_down: true}`。 |
+| `auth.reload` | 从本地持久化存储热重载各音源账号会话（含登录、更新与登出清理），无需重启 `zero daemon`。返回 `{reloaded, accounts}`，其中 `reloaded` 为发生变化的音源 ID 列表，`accounts` 为各支持登录音源的 `{source, name, logged_in, user_id?, username?}` 摘要。 |
 | `player.play` | 从 `song_id`、`track_ref`、`queue_index` 中选择一种曲目定位方式，可带 `start_at_ms`。 |
 | `player.pause`、`player.resume`、`player.toggle` | 暂停、继续或切换当前播放状态。 |
 | `player.stop` | 停止播放，保留队列。 |
@@ -92,6 +99,7 @@ Query 可以重新读取。Command 超时或断线后，客户端先用状态、
 | `player.seek` | 按 `position_ms` 跳转到当前曲目的绝对位置。 |
 | `player.volume` | 设置 `volume`，范围为 `0–1`。 |
 | `player.mode` | 设置 `mode`，可用值为 `list_loop`、`loop_one`、`shuffle`、`ordered`。 |
+| `player.fm` | 开启指定音源（可选 `source`）或默认音源的个性化私人漫游 FM 播放。 |
 | `settings.set` | 用 `{key,value}` 更新播放偏好。支持 `muted`、`auto_gain`、`local_first`、`comp_db`、`song_comp_db`、`sleep_minutes` 和 `quality`。音质可设为 `auto`、`high` 或 `lossless`。 |
 | `player.enqueue`、`player.insert_next` | 将曲目追加到队尾，或插到当前曲目之后。 |
 | `player.queue_move`、`player.queue_remove` | 移动或移除队列项。 |
@@ -99,7 +107,9 @@ Query 可以重新读取。Command 超时或断线后，客户端先用状态、
 | `library.batch` | 对一张歌单或一组曲目执行 `play`、`enqueue` 或 `next`。`play` 替换队列并起播。 |
 | `library.create`、`library.rename`、`library.delete`、`library.refresh` | 创建、改名、删除本地歌单或导入副本，或刷新歌单内容。 |
 | `library.batch.start` | 对 `target` 歌单批量 `add` 或 `remove`，返回 `task_id`。用 `playlist_id` 或显式曲目列表选择输入。 |
-| `library.refs.set`、`library.import_remote`、`library.unlock` | 更新混合歌单引用、导入远端歌单或将同步歌单转为本地歌单。 |
+| `library.refs.set`、`library.import_remote`、`library.import_browse`、`library.unlock` | 更新混合歌单引用、导入远端歌单或可导入浏览页面（如排行榜/电台/分 P/合集/收藏夹/稍后再看），或将同步歌单转为本地歌单。 |
+| `library.alias.set` | 为 `song_id` 设置或清除（空字符串）自定义歌名别名，自动刷新运行中快照与 MPRIS/托盘显示标题。 |
+| `library.tags.set` | 为单首或批量曲目写入结构化语义标签、摘要、纯音乐标记与能量等级。 |
 | `library.folder.start` | `action` 取 `add`、`rescan` 或 `replace`。添加时传 `path`，重扫时传 `playlist_id`，更换目录时传两者。返回 `task_id`。 |
 | `tasks.cancel` | 请求取消指定的后台任务。 |
 
@@ -111,34 +121,32 @@ TUI 等待流解析或编辑播放片段时，暂停、继续、播放切换和�
 
 ## Event 清单
 
-事件外层为 `{seq, type, time, data}`。`seq` 在同一实例中递增，`time` 为 UTC 时间。下表的 `track` 含 `id`、`title`、`artist`、`source`。
+事件外层为 `{seq, type, time, data}`。`seq` 在同一实例中递增，`time` 为 UTC 时间。下表的 `track` 含 `id`、`title`、可选 `custom_title`、`artist`、`source`。除保留历史命名的 `active_playlist_changed` 外，Core Daemon 事件名统一采用点分命名（`<domain>.<event>`）。
 
 | 事件 | 触发条件与 `data` |
 | --- | --- |
-| `track_changed` | 第一次成功起播或实际换歌。含 `track`、`playlist_id`。 |
-| `playback_playing` | 开始或恢复播放。含 `track`、`playlist_id`、可选 `reason`，续播为 `resumed`。 |
-| `playback_paused` | 进入暂停。含 `track`、`playlist_id`、`reason`，目前为 `user` 或 `sleep_timer`。 |
-| `track_ended` | 曲目自然播完或选定的播放片段结束。含 `track`、`playlist_id`、`reason`，取 `natural_end` 或 `clip_end`。 |
-| `play_mode_changed` | 模式实际变化。含 `previous_mode`、`mode`。 |
-| `queue_changed` | 队列成员或顺序变化。含 `action`、`length`，动作取 `replace`、`enqueue`、`insert_next`、`reorder`、`remove`、`clear`。 |
-| `playlist_changed` | 歌单发生变化。含 `action`、`playlist_id`、可选 `title` 和 `count`。动作取 `created`、`updated`、`tracks_changed`、`deleted`、`cloud_tracks_added`。 |
-| `active_playlist_changed` | 队列关联的播放歌单变化。含 `previous_playlist_id`、`playlist_id`，空字符串表示无关联歌单。 |
-| `playback_buffering` | 开始加载曲目。含 `track`、可选 `request_id`。 |
-| `playback_stopped` | 主动停止，或移除当前项后队列为空。含 `reason` 和可选 `track`。 |
-| `playback_failed` | 起播或播放最终失败。含可选 `track`、`request_id`，以及 `code`、`message`。 |
-| `playback_cancelled` | 待起播请求被停止或被更新的请求替代。含 `request_id`、`reason`。 |
-| `playback_seeked` | 跳转已生效。含 `track`、`previous_position_ms`、`position_ms`。 |
-| `playback_settings_changed` | 音量、静音、音质等设置实际变化。`changes` 包含变化的字段。 |
-| `queue_ended` | 顺序模式播到队尾，紧跟最后一首曲目的 `track_ended`。 |
-| `task_changed` | 歌单后台任务状态变化。含 `task_id`、`kind`、`state`，按需带进度或错误。 |
+| `playback.track` | 当前曲目变化（起播、换歌或清空当前曲目）。含 `track`、`playlist_id`、`duration_ms`。 |
+| `playback.state` | 播放状态跳变（`idle`、`buffering`、`playing`、`paused`、`ended`、`failed`）。含 `state`、`position_ms`、`duration_ms`、`track`、`playlist_id`。正常匀速播放时的进度推进不会刷出该事件。 |
+| `playback.seeked` | 进度跳转已生效。含 `track`、`previous_position_ms`、`position_ms`、`duration_ms`、`state`。 |
+| `playback.mode` | 播放模式实际变化。含 `previous_mode`、`mode`。 |
+| `playback.settings` | 音量、静音、音质、响度均衡、本地优先、补偿或睡眠定时等设置实际变化。`changes` 包含变化的字段。 |
+| `playback.failed` | 播放器进入失败态（`failed`）时触发（离散去重，停留在失败态不会重复广播）。含 `track`、`notice`、`playlist_id`。 |
+| `track.ended` | 当前曲目自然播完或选定片段播完。含 `track`、`playlist_id`、`reason`（`natural_end` 或 `clip_end`）。 |
+| `queue.updated` | 队列成员或顺序变化。含 `length`、`index`、`queue_revision`。 |
+| `queue.ended` | 曲目播完且无下一首可自动续播（如顺序模式播到队尾），紧跟最后一首曲目的 `track.ended`。含 `track`、`playlist_id`、`length`、`mode`。 |
+| `library.changed` | 歌单或曲库发生变化。含 `action`（`created`、`updated`、`tracks_changed`、`deleted`、`cloud_tracks_added`），按需含 `playlist_id`、`title`、`count`。 |
+| `active_playlist_changed` | 队列关联的播放歌单变化（保留历史命名）。含 `previous_playlist_id`、`playlist_id`，空字符串表示无关联歌单。 |
+| `task.changed` | 歌单或文件夹后台任务状态变化。含 `task_id`、`kind`、`state`，失败时含 `message`。 |
+| `ui.activate` | 托盘点击等场景触发，用于唤起隐藏的 GUI 客户端。`data` 为 `{}`。 |
+| `core.shutting_down` | Core Daemon 优雅退出前广播，含 `reason`（`signal` 或 `shutdown`）。 |
 
-一次操作可以产生多条事件，例如播放整张歌单会改变队列、歌单来源和当前曲目。自然播完后切到另一首时，依次记录 `track_ended`、`track_changed` 和 `playback_playing`。单曲循环同一首时记录 `track_ended` 和 `playback_playing`。手动跳到另一首时记录新曲目的换歌和起播事件。`playlist_changed.count` 在 `cloud_tracks_added` 中表示本次新增数，其他场景通常为歌单曲目数。 [事件实现](../tui/internal/tui/events.go) [云端加歌回执](../tui/internal/tui/model.go#L834)
+一次操作可以产生多条事件，例如播放整张歌单会改变队列、歌单来源和当前曲目。自然播完后自动切到下一首时，依次记录 `track.ended`、`playback.track` 和 `playback.state`；单曲循环同一首时记录 `track.ended` 和 `playback.state`；顺序模式播到队尾时依次记录 `track.ended`、`queue.ended` 和 `playback.state`（`state: "ended"`）。`library.changed.count` 在 `cloud_tracks_added` 中表示本次新增数，其他场景通常为歌单曲目数。 [事件常量](../core/control/events.go) [守护进程事件同步](../core/daemon/sync.go)
 
 ## 消息和重连
 
-结构化请求采用 JSON-RPC 信封。现有 CLI 通过 `control.sock` 发送 `{kind: ...}` 请求，由原控制入口解析。共用协议按请求信封分派，并复用同一份事件日志。 [现有 Unix socket 信封](../tui/internal/control/control.go#L62)
+结构化请求采用 JSON-RPC 信封。现有 CLI 通过 `control.sock` 发送 `{kind: ...}` 请求，由原控制入口解析。共用协议按请求信封分派，并复用同一份事件日志。 [控制协议定义](../core/control/control.go)
 
-RPC 的 `id` 配对单次请求和响应。返回 `started: true` 表示异步播放请求已受理，`request_id` 用来关联最终的 `playback_playing`、`playback_failed` 或 `playback_cancelled`。异步跳转成功时通过 `playback_seeked` 确认。显式重新起播同一首的请求也通过带 `request_id` 的 `playback_playing` 确认。顺序模式在队尾请求下一首时，可以返回 `started: false`。后台任务用 `task_id` 查询状态和结果。
+RPC 的 `id` 配对单次请求和响应。返回 `started: true` 表示异步播放请求已受理，`request_id` 对应本次播放请求；客户端可结合 `playback.track`、`playback.state`、`playback.failed` 观察最终状态。跳转成功时通过 `playback.seeked` 确认。顺序模式在队尾请求下一首时，可以返回 `started: false`。后台任务用 `task_id` 查询状态和结果，并可通过 `task.changed` 跟踪状态变更。
 
 ```jsonl
 {"jsonrpc":"2.0","id":7,"method":"player.next","params":{}}
@@ -152,7 +160,7 @@ RPC 的 `id` 配对单次请求和响应。返回 `started: true` 表示异步�
   "events": [
     {
       "seq": 81,
-      "type": "play_mode_changed",
+      "type": "playback.mode",
       "time": "2026-12-08T02:00:00Z",
       "data": {"previous_mode": "list_loop", "mode": "ordered"}
     }
@@ -165,4 +173,4 @@ RPC 的 `id` 配对单次请求和响应。返回 `started: true` 表示异步�
 2. 按序处理批次，处理成功后保存 `cursor`。断线后用最后保存的游标补读或重新订阅。
 3. 收到 `reset` 时，从 `player.state` 取得新快照和游标，按需重读队列与歌单，然后续订。
 
-当前每个 TUI 实例在内存中保留最近 256 条事件。旧实例游标、已被覆盖的游标和无效游标分别返回 `instance_changed`、`cursor_expired`、`invalid_cursor`。当前 CLI 在重置批次返回新的末尾游标，可从该点继续监听。连续播放进度适合用 `player.state` 查询或即时通知，事件日志用于可补读的变化。 [事件缓冲区](../tui/internal/control/events.go) [CLI 游标用法](../tui/docs/reference/cli.md#播放事件)
+当前每个 Core Daemon 实例在内存中保留最近 256 条事件。旧实例游标、已被覆盖的游标和无效游标分别返回 `instance_changed`、`cursor_expired`、`invalid_cursor`。当前 CLI 在重置批次返回新的末尾游标，可从该点继续监听。连续播放进度适合用 `player.state` 查询或即时通知，事件日志用于可补读的离散状态变化。 [事件缓冲区](../core/control/events.go) [CLI 游标用法](../tui/docs/reference/cli.md#播放事件)

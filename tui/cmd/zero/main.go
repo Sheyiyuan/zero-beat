@@ -570,6 +570,7 @@ func runLogin(name string) error {
 			if err := st.SaveAccount(string(src.ID()), payload); err != nil {
 				return err
 			}
+			notifyDaemonAuthReload("")
 			fmt.Println("\n登录成功，cookie 已保存到本地")
 			return nil
 		}

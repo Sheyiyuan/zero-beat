@@ -263,7 +263,7 @@ func (m *Model) handleContentKey(key tea.Key) (tea.Model, tea.Cmd) {
 		return m, m.playSong(song)
 	case m.match(keymap.Enqueue, key):
 		cmd := m.enqueueSong(song)
-		c.feedback = "已加入队列：" + song.Title
+		c.feedback = "已加入队列：" + song.DisplayTitle()
 		return m, cmd
 	case m.match(keymap.PlayNext, key):
 		cmd := m.insertNext(song)
@@ -403,7 +403,7 @@ func (m *Model) contentLines() []string {
 	}
 	width, bodyH := m.contentWidth(), m.contentBodyHeight()
 	inner, textW := width-2, max(1, width-3)
-	out := []string{boxTop(truncate(c.title()+" · "+contentOneLine(c.song.Title), max(1, width-4)), width)}
+	out := []string{boxTop(truncate(c.title()+" · "+contentOneLine(c.song.DisplayTitle()), max(1, width-4)), width)}
 	subtitle := "↑/↓ 滚动 · [ / ] 翻页"
 	if c.kind == contentRelated {
 		subtitle = "↑/↓ 选择 · " + m.firstKey(keymap.Profiles) + " 当前播放作者"
@@ -433,7 +433,11 @@ func (m *Model) contentLines() []string {
 		status = fmt.Sprintf("%d 条推荐", len(c.related))
 		for i := start; i < min(len(c.related), start+bodyH); i++ {
 			item := c.related[i]
-			line := fmt.Sprintf("%d. %s · %s", i+1, contentOneLine(item.Title), contentOneLine(item.Artist))
+			title := contentOneLine(item.Title)
+			if item.PartCount > 1 {
+				title = fmt.Sprintf("[%dP] %s", item.PartCount, title)
+			}
+			line := fmt.Sprintf("%d. %s · %s", i+1, title, contentOneLine(item.Artist))
 			if item.VIP {
 				line += " · VIP"
 			}

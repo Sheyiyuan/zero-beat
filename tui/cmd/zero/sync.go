@@ -199,6 +199,9 @@ func runSyncInit(args []string) error {
 	if out.ReusedKey {
 		fmt.Println("已复用本机已有密钥（口令未更改）。")
 	}
+	if out.Synced.Accounts > 0 {
+		notifyDaemonAuthReload("")
+	}
 	printSyncResult(out.Synced)
 	return nil
 }
@@ -287,6 +290,9 @@ func runSyncOnce(verb string) error {
 		fmt.Println("拉取完成。")
 	} else {
 		fmt.Println("同步完成。")
+	}
+	if res.Accounts > 0 {
+		notifyDaemonAuthReload("")
 	}
 	printSyncResult(res)
 	return nil
@@ -440,6 +446,9 @@ func runSyncResolve(args []string) error {
 		return err
 	}
 	fmt.Println("冲突已解决并推送。")
+	if res.Accounts > 0 {
+		notifyDaemonAuthReload("")
+	}
 	printSyncResult(res)
 	return nil
 }
@@ -487,6 +496,9 @@ func runSyncAccounts(args []string) error {
 		return err
 	}
 	fmt.Println("已开启登录态同步。")
+	if out.Synced.Accounts > 0 {
+		notifyDaemonAuthReload("")
+	}
 	printSyncResult(out.Synced)
 	return nil
 }

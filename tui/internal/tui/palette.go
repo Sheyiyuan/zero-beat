@@ -41,6 +41,7 @@ const (
 	palSelectedProfiles paletteAction = "selected-profiles"
 	palComments         paletteAction = "comments"
 	palRelated          paletteAction = "related"
+	palEditAlias        paletteAction = "edit-alias"
 	palOpenBilibili     paletteAction = "open-bilibili"
 	palDiscover         paletteAction = "discover"
 )
@@ -88,8 +89,9 @@ func (m *Model) paletteItems() []paletteItem {
 		{action: palAbout, label: "关于 zero-beat", desc: "版本、许可证与项目地址"},
 		{action: palSync, label: "跨设备同步", desc: "git 仓库、加密登录态与冲突处理"},
 		{action: palProfiles, label: "当前播放的作者主页", desc: "多位作者先选择，只有一位直接进入"},
-		{action: palSelectedProfiles, label: "选中歌曲的歌手 / 用户主页", desc: "浏览选中歌曲的关联主页"},
-		{action: palBrowseLink, label: "打开主页 / 电台链接", desc: "粘贴网易云歌手、用户、电台或 B 站空间链接"},
+		{action: palSelectedProfiles, label: "选中歌曲的歌手 / 用户主页", desc: "浏览选中歌曲的关联主页、分 P 或合集"},
+		{action: palEditAlias, label: "设置歌名别名", desc: "为选中或当前播放曲目设置/清除自定义歌名"},
+		{action: palBrowseLink, label: "打开主页 / 电台 / 合集链接", desc: "粘贴网易云歌手、电台或 B 站空间、合集、收藏夹、稍后再看、视频链接"},
 	}
 	if m.current != nil {
 		items = append(items, paletteItem{action: palRestart, label: "从头播放当前曲目", desc: "回到曲目或片段起点，保持播放或暂停状态"})
@@ -127,6 +129,24 @@ func (m *Model) paletteItems() []paletteItem {
 						desc:      desc,
 						browseRef: &ref,
 					})
+				}
+				if src.ID() == source.Bilibili && src.LoggedIn() {
+					colRef := source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseCollected}
+					wlRef := source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseWatchLater}
+					items = append(items,
+						paletteItem{
+							action:    paletteAction("browse-root:" + colRef.String()),
+							label:     "B 站 · 订阅的收藏夹与合集",
+							desc:      "浏览订阅的他人收藏夹与合集",
+							browseRef: &colRef,
+						},
+						paletteItem{
+							action:    paletteAction("browse-root:" + wlRef.String()),
+							label:     "B 站 · 稍后再看",
+							desc:      "浏览 B 站稍后再看列表，支持加入曲库",
+							browseRef: &wlRef,
+						},
+					)
 				}
 				if u := src.User(); u.ID != "" && u.LoggedIn {
 					items = append(items, paletteItem{
@@ -269,6 +289,17 @@ func (m *Model) runPaletteAction(action paletteAction) tea.Cmd {
 		return m.openSelectedContent(contentComments)
 	case palRelated:
 		return m.openSelectedContent(contentRelated)
+	case palEditAlias:
+		if song, ok := m.selectedContentSong(); ok {
+			m.openAliasEditor(song)
+			return nil
+		}
+		if m.current != nil {
+			m.openAliasEditor(*m.current)
+			return nil
+		}
+		m.setNotice("当前页面没有选中的歌曲", true)
+		return nil
 	case palOpenBilibili:
 		if song, ok := m.selectedContentSong(); ok {
 			return m.openBilibiliVideo(song)
@@ -351,6 +382,9 @@ func (m *Model) commitPaletteName() tea.Cmd {
 	}
 	switch action {
 	case palBrowseLink:
+		if cmd, matched := m.openLink(title); matched {
+			return cmd
+		}
 		ref, err := source.ParseBrowseTarget(title)
 		if err != nil {
 			m.setError(err)

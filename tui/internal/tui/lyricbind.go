@@ -579,7 +579,7 @@ func (m *Model) lyricBindLines() []string {
 		width = max(16, m.width-2)
 	}
 	inner := width - 2
-	title := "歌词来源 · " + truncate(b.song.Title+" · "+b.song.Artist, width-12)
+	title := "歌词来源 · " + truncate(b.song.DisplayTitle()+" · "+b.song.Artist, width-12)
 	out := []string{boxTop(title, width)}
 
 	current := "自动"
@@ -628,7 +628,7 @@ func (m *Model) lyricBindLines() []string {
 		start, end := windowAround(len(b.localSongs), b.localIdx, 8)
 		for i := start; i < end; i++ {
 			song := b.localSongs[i]
-			line := truncate(song.Title+" · "+song.Artist, inner-1)
+			line := truncate(song.DisplayTitle()+" · "+song.Artist, inner-1)
 			if i == b.localIdx {
 				out = append(out, boxLine(st.selected.Render(padRight(line, inner-1)), inner))
 			} else {

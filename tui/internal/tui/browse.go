@@ -65,9 +65,47 @@ func (m *Model) allBrowseRoots() []source.BrowseEntry {
 	for _, src := range m.sources.All() {
 		if browser := m.browseSource(src.ID()); browser != nil {
 			out = append(out, browser.BrowseRoots()...)
+			if src.ID() == source.Bilibili && src.LoggedIn() {
+				out = append(out,
+					source.BrowseEntry{
+						Title:    "B 站 · 订阅的收藏夹与合集",
+						Subtitle: "浏览订阅的他人收藏夹与合集",
+						Ref:      source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseCollected},
+					},
+					source.BrowseEntry{
+						Title:    "B 站 · 稍后再看",
+						Subtitle: "浏览 B 站稍后再看列表，支持加入曲库",
+						Ref:      source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseWatchLater},
+					},
+				)
+			}
 		}
 	}
 	return out
+}
+
+// openLink 解析单曲或浏览页面链接（与 session.OpenLink 口径一致）：
+// 优先匹配单曲引用直接播放，未命中时回退识别 BrowseRef 并打开浏览浮层。
+func (m *Model) openLink(raw string) (tea.Cmd, bool) {
+	text := strings.TrimSpace(raw)
+	if text == "" {
+		return nil, false
+	}
+	if m.sources != nil {
+		if ref, matched, err := m.sources.ParseTarget(text, 0); matched && err == nil {
+			song := store.NormalizeSong(store.Song{
+				Source:   string(ref.Source),
+				RemoteID: ref.ExternalID,
+				Page:     ref.Page,
+				CID:      ref.CID,
+			})
+			return m.playSong(song), true
+		}
+	}
+	if browseRef, err := source.ParseBrowseTarget(text); err == nil {
+		return m.openBrowse(browseRef), true
+	}
+	return nil, false
 }
 
 func (m *Model) openBrowseRoots() tea.Cmd {
@@ -175,11 +213,12 @@ func (m *Model) requestBrowse(page int) tea.Cmd {
 		var result source.BrowsePage
 		var err error
 		if song != nil {
-			result.Title = "歌手 / 用户主页 · " + song.Title
+			displayTitle := song.DisplayTitle()
+			result.Title = "歌手 / 用户主页 · " + displayTitle
 			result.Page = 1
 			result.Entries, err = src.TrackProfiles(ctx, app.RefFromSong(*song))
 			if authorsOnly {
-				result.Title = "当前播放 · 作者 · " + song.Title
+				result.Title = "当前播放 · 作者 · " + displayTitle
 				var authors []source.BrowseEntry
 				seen := map[source.BrowseRef]bool{}
 				for _, entry := range result.Entries {
@@ -253,7 +292,7 @@ func (m *Model) handleBrowseMsg(msg tea.Msg) (tea.Cmd, bool) {
 		b.result, b.cursor, b.err = v.result, 0, ""
 		if b.song != nil && len(v.result.Entries) == 1 {
 			entry := v.result.Entries[0]
-			if entry.Track == nil && entry.Ref.ID != "" {
+			if entry.Track == nil && (entry.Ref.ID != "" || source.ValidateBrowseRef(entry.Ref) == nil) {
 				// 跳过单项选择层，失败后重试目标主页，返回时也不出现多余的一层。
 				m.browse = &browseState{ref: entry.Ref, history: b.history, result: source.BrowsePage{Title: entry.Title}}
 				return m.requestBrowse(1), true
@@ -497,8 +536,14 @@ func (m *Model) handleBrowseKey(key tea.Key) (tea.Model, tea.Cmd) {
 		return m, m.activateBrowseEntry()
 	case m.match(keymap.Enqueue, key):
 		cmd := m.enqueueSong(song)
-		b.feedback = "已加入队列：" + song.Title
+		b.feedback = "已加入队列：" + song.DisplayTitle()
 		return m, cmd
+	case isKey(key, "P") && item.Track.PartCount > 1 && item.Track.Source == source.Bilibili && item.Track.ExternalID != "":
+		return m, m.enterBrowse(source.BrowseRef{
+			Source: source.Bilibili,
+			Kind:   source.BrowseVideoParts,
+			ID:     item.Track.ExternalID,
+		})
 	case m.match(keymap.PlayNext, key):
 		cmd := m.insertNext(song)
 		b.feedback = m.note.text
@@ -540,6 +585,9 @@ func (m *Model) browseLines() []string {
 		}
 		if mark := m.sourceMark(srcID); mark != "" && mark != "?" {
 			prefix += "[" + mark + "] "
+		}
+		if e.Track != nil && e.Track.PartCount > 1 {
+			prefix += fmt.Sprintf("[%dP] ", e.Track.PartCount)
 		}
 		line := prefix + contentOneLine(e.Title)
 		if e.Subtitle != "" {
@@ -609,7 +657,11 @@ func (m *Model) browseLines() []string {
 	hint := strings.Join(hintParts, " · ")
 	contentHint := m.firstKey(keymap.Profiles) + " 当前作者"
 	if cursor < len(b.result.Entries) && b.result.Entries[cursor].Track != nil {
-		song := app.SongFromTrack(*b.result.Entries[cursor].Track)
+		track := b.result.Entries[cursor].Track
+		song := app.SongFromTrack(*track)
+		if track.PartCount > 1 && track.Source == source.Bilibili && track.ExternalID != "" {
+			contentHint += " · P 全部分 P"
+		}
 		if m.supportsContent(song, contentComments) {
 			contentHint += " · " + m.firstKey(keymap.Comments) + " 评论"
 		}

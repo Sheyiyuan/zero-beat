@@ -280,6 +280,7 @@ func (m *Model) handleMouseWheel(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 func (m *Model) hardModal() bool {
 	return m.daemonDisconnected ||
 		m.palette != nil ||
+		m.aliasEdit != nil ||
 		m.prompt != promptNone ||
 		m.lyricBind != nil ||
 		m.clip != nil ||
@@ -352,6 +353,11 @@ func (m *Model) handleOverlayClick(mouse tea.Mouse) (bool, tea.Cmd) {
 		}
 	case m.clip != nil:
 		lines, cancel = m.clipLines(), m.cancelClipEditor
+	case m.aliasEdit != nil:
+		lines, cancel = m.aliasEditLines(), func() tea.Cmd {
+			m.aliasEdit = nil
+			return nil
+		}
 	case m.picker != nil:
 		lines, cancel = m.targetPickerLines(), func() tea.Cmd {
 			m.picker = nil

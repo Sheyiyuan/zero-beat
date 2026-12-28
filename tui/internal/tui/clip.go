@@ -399,8 +399,8 @@ func (m *Model) clipLines() []string {
 	}
 	inner := width - 2
 	title := "片段"
-	if m.current != nil && m.current.Title != "" {
-		title = "片段 · " + m.current.Title
+	if m.current != nil && m.current.DisplayTitle() != "" {
+		title = "片段 · " + m.current.DisplayTitle()
 	}
 	out := []string{boxTop(truncate(title, width-2), width)}
 

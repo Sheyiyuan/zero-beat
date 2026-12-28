@@ -222,13 +222,15 @@ type Model struct {
 	// nextSessionRefresh 是下一次主动续期登录态的时间。
 	nextSessionRefresh time.Time
 
-	playlists         []store.Playlist
-	playlistIdx       int
-	songs             []store.Song
-	songIdx           int
-	songsBusy         bool
-	libraryFocus      libraryFocus
-	playingPlaylistID string
+	playlists          []store.Playlist
+	playlistIdx        int
+	songs              []store.Song
+	songIdx            int
+	songsBusy          bool
+	remoteSyncGen      int
+	remoteSyncProgress *app.RemoteSyncProgress
+	libraryFocus       libraryFocus
+	playingPlaylistID  string
 
 	// 歌曲列表的批量选择：按歌曲 ID 记录，并绑定所属歌单。
 	selectionIDs  map[string]bool
@@ -369,7 +371,8 @@ type Model struct {
 
 	picker *targetPickerState
 
-	palette *paletteState
+	palette   *paletteState
+	aliasEdit *aliasEditState
 
 	marqueeSong   string
 	marqueeOffset int
@@ -625,8 +628,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.daemonDisconnected {
 			return m, nil
 		}
-		m.handlePaste(msg.Content)
-		return m, nil
+		return m, m.handlePaste(msg.Content)
+
+	case aliasSavedMsg:
+		if msg.err != nil {
+			m.setError(msg.err)
+			return m, nil
+		}
+		return m, m.applySongAliasChange(msg.songID, msg.customTitle)
 
 	case tea.MouseClickMsg:
 		return m.handleMouseClick(tea.Mouse(msg))
@@ -837,9 +846,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.loadSongsCmd(false)
 
 	case songsMsg:
+		if msg.syncGen != 0 && msg.syncGen != m.remoteSyncGen {
+			return m, nil
+		}
 		m.songsBusy = false
 		check := m.sessionCheckCmd(msg.err)
 		if msg.err != nil {
+			m.remoteSyncProgress = nil
 			if len(msg.items) == 0 {
 				m.setError(msg.err)
 				return m, check
@@ -851,6 +864,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.recordPlaylistTracks(msg.playlistID, msg.items)
 		m.syncPlaylistCount(msg.playlistID, len(msg.items))
 		if msg.playlistID != m.currentPlaylistID() {
+			if m.remoteSyncProgress != nil && m.remoteSyncProgress.PlaylistID == msg.playlistID {
+				m.remoteSyncProgress = nil
+			}
 			return m, check
 		}
 		m.songs = msg.items
@@ -858,15 +874,23 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.songIdx = max(0, len(m.songs)-1)
 		}
 		m.pruneSelection()
+		var nextSyncCmd tea.Cmd
+		if msg.err == nil && msg.syncProgress != nil && msg.syncProgress.HasMore && msg.syncPlaylist.ID == msg.playlistID {
+			pr := *msg.syncProgress
+			m.remoteSyncProgress = &pr
+			nextSyncCmd = m.loadRemoteSongsPageCmd(msg.syncPlaylist, pr.Page+1, msg.syncGen)
+		} else {
+			m.remoteSyncProgress = nil
+		}
 		if m.pendingPlayPlaylist {
 			m.pendingPlayPlaylist = false
 			if len(m.songs) == 0 {
 				m.setNotice("这个歌单还是空的", false)
-				return m, check
+				return m, tea.Batch(check, nextSyncCmd)
 			}
-			return m, tea.Batch(check, m.playPlaylistFromStart())
+			return m, tea.Batch(check, nextSyncCmd, m.playPlaylistFromStart())
 		}
-		return m, check
+		return m, tea.Batch(check, nextSyncCmd)
 
 	case foldersMsg:
 		if msg.source != m.folderSource {
@@ -909,7 +933,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		for _, p := range msg.items {
-			if app.IsReadOnlyRemoteID(p.RemoteID) || seen[p.ID] || seen["remote:"+p.RemoteID] {
+			if p.ReadOnly || app.IsNonWritableRemoteID(p.RemoteID) || seen[p.ID] || seen["remote:"+p.RemoteID] {
 				continue
 			}
 			m.picker.items = append(m.picker.items, playlistTarget{
@@ -1174,7 +1198,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.qrASCIICompact = ""
 			m.qrPath = ""
 			m.qrStatus = ""
-			return m, tea.Batch(m.loadUsersCmd(), m.loadPlaylistsCmd())
+			return m, tea.Batch(m.loadUsersCmd(), m.loadPlaylistsCmd(), m.daemonReloadAuthCmd())
 		}
 		if msg.status.Expired {
 			if entry != nil {
@@ -1356,6 +1380,9 @@ func (m *Model) handleKey(key tea.Key) (tea.Model, tea.Cmd) {
 	}
 	if m.palette != nil {
 		return m.handlePaletteKey(key)
+	}
+	if m.aliasEdit != nil {
+		return m.handleAliasEditKey(key)
 	}
 	if m.prompt != promptNone {
 		return m.handlePromptKey(key)
@@ -2087,6 +2114,7 @@ func (m *Model) runLocalSearch() tea.Cmd {
 
 func songMatches(song store.Song, lowerQuery string) bool {
 	return strings.Contains(strings.ToLower(song.Title), lowerQuery) ||
+		strings.Contains(strings.ToLower(song.CustomTitle), lowerQuery) ||
 		strings.Contains(strings.ToLower(song.Artist), lowerQuery) ||
 		strings.Contains(strings.ToLower(song.Album), lowerQuery)
 }
@@ -2240,6 +2268,10 @@ func (m *Model) handleSearchInput(key tea.Key) (tea.Model, tea.Cmd) {
 			if keyword == "" {
 				m.searchBusy = false
 				return m, nil
+			}
+			if cmd, matched := m.openLink(keyword); matched {
+				m.searchBusy = false
+				return m, cmd
 			}
 			m.searchBusy = true
 			return m, m.searchCmd(keyword, 1)
@@ -2820,7 +2852,7 @@ func (m *Model) publishNowPlaying() {
 	}
 	if m.current != nil {
 		snap.TrackID = m.current.ID
-		snap.Title = m.current.Title
+		snap.Title = m.current.DisplayTitle()
 		snap.Artist = m.current.Artist
 		snap.Album = m.current.Album
 		if snap.Duration <= 0 && m.current.Duration > 0 {
@@ -4069,7 +4101,7 @@ func (m *Model) logout(srcID source.ID) tea.Cmd {
 		label = src.Name() + " 已退出登录，远端歌单已冻结；本地歌单与队列保留"
 	}
 	m.setNotice(label, false)
-	return tea.Batch(m.loadUsersCmd(), m.loadLocalPlaylistsCmd(), m.ensureLoginQR())
+	return tea.Batch(m.loadUsersCmd(), m.loadLocalPlaylistsCmd(), m.ensureLoginQR(), m.daemonReloadAuthCmd())
 }
 
 // sessionCheckCmd 在业务请求返回「登录态过期」时立即触发账号校验。
@@ -4104,6 +4136,9 @@ func (m *Model) handleExpiredSessions(ids []source.ID) tea.Cmd {
 	}
 	m.setWarn(strings.Join(names, "、") + " 登录已过期，已自动退出并冻结远端歌单；重新登录后自动恢复")
 	var cmds []tea.Cmd
+	if cmd := m.daemonReloadAuthCmd(); cmd != nil {
+		cmds = append(cmds, cmd)
+	}
 	if m.store != nil {
 		cmds = append(cmds, m.loadLocalPlaylistsCmd())
 	}

@@ -2,11 +2,12 @@ package tui
 
 import (
 	"fmt"
-	"github.com/sheyiyuan/zero-beat/core/source"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sheyiyuan/zero-beat/core/app"
+	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
 	"github.com/sheyiyuan/zero-beat/tui/internal/keymap"
 )
@@ -75,6 +76,13 @@ func (m *Model) openSongMenu(zone hitZone, x, y int) (tea.Model, tea.Cmd) {
 		{label: "加入队列末尾", hint: m.firstKey(keymap.Enqueue), act: actEnqueue},
 		{label: "加入歌单", hint: m.firstKey(keymap.AddPlaylist), act: actAddPlaylist},
 		{label: "下载", hint: m.firstKey(keymap.DownloadSelected), act: actDownload},
+		{label: "设置歌名别名", act: actEditAlias},
+	}
+	if zone.target == hitSearchResult && m.searchMode == searchSource && m.activeSearchKind() == source.SearchTracks &&
+		zone.index >= 0 && zone.index < len(m.searchResults) {
+		if pc := m.searchResults[zone.index].PartCount; pc > 1 && m.browseSource(source.ID(song.Source)) != nil {
+			items = append(items, menuItem{label: fmt.Sprintf("查看全部 %d 个分 P", pc), act: actVideoParts})
+		}
 	}
 	items = append(items, m.contentMenuItems(song)...)
 	switch zone.target {
@@ -84,7 +92,10 @@ func (m *Model) openSongMenu(zone hitZone, x, y int) (tea.Model, tea.Cmd) {
 		items = append(items, menuItem{label: "从歌单移除", hint: m.firstKey(keymap.Remove), act: actRemove})
 		items = append(items, menuItem{label: "标记 / 取消标记", hint: m.firstKey(keymap.Select), act: actSelectToggle})
 	}
-	menu := newMenu(menuSong, "歌曲 · "+song.Title, items, x, y, m.width)
+	if strings.TrimSpace(song.CustomTitle) != "" && strings.TrimSpace(song.Title) != "" {
+		items = append(items, menuItem{label: "原标题：" + truncate(song.Title, 32), disabled: true})
+	}
+	menu := newMenu(menuSong, "歌曲 · "+song.DisplayTitle(), items, x, y, m.width)
 	menu.song = song
 	menu.songIdx = zone.index
 	menu.origin = origin
@@ -210,7 +221,11 @@ func (m *Model) openFolderMenu(zone hitZone, x, y int) (tea.Model, tea.Cmd) {
 	items := []menuItem{
 		{label: "添加这个歌单", hint: m.firstKey(keymap.PlaySelected), act: actFolderAdd},
 	}
-	menu := newMenu(menuPlaylist, "导入 · "+p.Title, items, x, y, m.width)
+	title := "导入 · " + p.Title
+	if p.ReadOnly || app.IsNonWritableRemoteID(p.RemoteID) {
+		title += " [只读]"
+	}
+	menu := newMenu(menuPlaylist, title, items, x, y, m.width)
 	menu.playlist = store.Playlist{ID: p.ID, Title: p.Title, Count: p.Count, Source: string(p.Source)}
 	menu.playlistIdx = zone.index
 	m.menu = menu
@@ -235,9 +250,14 @@ func (m *Model) openLyricsMenu(line int, x, y int) {
 		items = append(items, menuItem{label: "歌词偏移归零", hint: m.firstKey(keymap.OffsetReset), act: actOffsetReset})
 	}
 	if m.current != nil {
+		items = append(items, menuItem{label: "设置歌名别名", act: actEditAlias})
 		items = append(items, m.contentMenuItems(*m.current)...)
 	}
-	menu := newMenu(menuLyrics, "歌词", items, x, y, m.width)
+	title := "歌词"
+	if m.current != nil && m.current.DisplayTitle() != "" {
+		title = "歌词 · " + m.current.DisplayTitle()
+	}
+	menu := newMenu(menuLyrics, title, items, x, y, m.width)
 	if m.current != nil {
 		menu.song = *m.current
 	}

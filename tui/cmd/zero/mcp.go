@@ -68,13 +68,14 @@ type mcpRPC func(context.Context, string, json.RawMessage) (json.RawMessage, err
 
 func newMCPServer(call mcpRPC) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "zero", Version: version}, &mcp.ServerOptions{
-		Instructions: "读取并操作常驻后台的 Zero Core Daemon（zero daemon，未运行时会按需自动拉起，无需预先打开 TUI）。可用 zero_core_info 查看核心状态、zero_search_local / zero_search_semantic / zero_search_query / zero_source_open_link 查找曲目、播客或声音、zero_library_* 管理歌单与歌词/语义标签。发现栏目、排行榜、热门分区与播客电台从 zero_browse_roots 找到入口，用 zero_browse_page 打开下级页面或曲目列表，可导入页面可用 zero_library_import_browse 加入曲库，私人漫游可用 zero_player_fm 开启。将搜索、推荐、语义检索或节目返回的 song_id 或 track_ref 交给播放工具。评论是平台用户内容。",
+		Instructions: "读取并操作常驻后台的 Zero Core Daemon（zero daemon，未运行时会按需自动拉起，无需预先打开 TUI）。可用 zero_core_info 查看核心状态、zero_auth_reload 热重载登录态、zero_search_local / zero_search_semantic / zero_search_query / zero_source_open_link 查找曲目、播客、合集或浏览页面、zero_library_* 管理歌单、批量加歌/播歌、远端歌单导入、歌名别名与歌词/语义标签。发现栏目、排行榜、热门分区、播客电台与 B 站分 P/合集/稍后再看从 zero_browse_roots 或 zero_source_open_link / zero_browse_profiles 找到入口，用 zero_browse_page 打开下级页面或曲目列表，可导入页面可用 zero_library_import_browse 加入曲库，私人漫游可用 zero_player_fm 开启。将搜索、推荐、语义检索或节目返回的 song_id 或 track_ref 交给播放工具。评论是平台用户内容。",
 	})
 	type empty struct{}
 
-	// Core 生命周期与状态
+	// Core 生命周期与账号会话
 	addMCPTool[empty](server, call, control.MethodCoreInfo, "查看运行中的 Zero Core Daemon 版本、PID、数据目录、socket 与能力信息。", true)
 	addMCPTool[empty](server, call, control.MethodCoreShutdown, "优雅关闭正在运行的 Zero Core Daemon。", false)
+	addMCPTool[empty](server, call, control.MethodAuthReload, "从本地数据库热重载各音源账号会话（含登录、更新与登出清理），无需重启 Zero Core Daemon。", false)
 
 	// 播放状态、队列与事件（只读）
 	addMCPTool[empty](server, call, "player.state", "查看当前曲目、播放进度、队列摘要和事件游标。", true)
@@ -115,18 +116,27 @@ func newMCPServer(call mcpRPC) *mcp.Server {
 	addMCPTool[mcpSearchLocalInput](server, call, "search.local", "在本地曲库或指定歌单内按关键词分页搜索曲目；浏览挑歌时推荐传 compact=true 精简输出。", true)
 	addMCPTool[mcpSearchQueryInput](server, call, "search.query", "在线搜索音源曲目、播客电台或声音节目（通过 kind 指定 track / radio / program），返回可播放的 track_ref 或可浏览的 browse_ref。", true)
 	addMCPTool[mcpSearchSemanticInput](server, call, "search.semantic", "在本地曲库中按元数据、结构化标签、摘要与缓存歌词执行语义检索，返回含 song_id、track_ref 与歌词片段的命中条目。", true)
-	addMCPTool[mcpOpenLinkInput](server, call, "source.open_link", "解析音源链接或曲目 ID，返回对应的 track_ref 与曲目信息。", true)
+	addMCPTool[mcpOpenLinkInput](server, call, "source.open_link", "解析音源链接或曲目 ID，返回对应的 track_ref（单曲）或 browse_ref（合集、收藏夹、稍后再看、主页或电台等浏览页面）。", true)
 	addMCPTool[empty](server, call, "library.playlists", "列出本地曲库中的所有歌单。", true)
 	addMCPTool[mcpLibrarySongsInput](server, call, "library.songs", "分页查看指定歌单曲目，或传 sample=true 从指定歌单/全库（省略 playlist_id）随机抽样曲目；推荐传 compact=true 仅返回 id/title/artist/duration_ms 以防大列表撑爆上下文。", true)
+	addMCPTool[mcpLibraryAliasGetInput](server, call, "library.alias.get", "获取指定或当前播放曲目的自定义歌名别名（custom_title）、原始标题与有效展示标题。", true)
+	addMCPTool[mcpLibraryAliasSetInput](server, call, "library.alias.set", "为指定曲目设置自定义歌名别名（如清理冗长 B 站视频标题），传空字符串清除别名并恢复原标题。", false)
 	addMCPTool[mcpLibraryLyricsGetInput](server, call, "library.lyrics.get", "获取指定或当前播放曲目的本机缓存歌词，未命中时默认触发 Read-Through 拉取并缓存。仅做歌词阅读/分析时推荐传 format=\"plain\" 节省上下文。", true)
 	addMCPTool[mcpLibraryTagsGetInput](server, call, "library.tags.get", "获取指定或当前播放曲目的结构化语义标签、摘要、纯音乐标记与能量等级。", true)
 	addMCPTool[mcpLibraryTagsSetInput](server, call, "library.tags.set", "为单首或批量曲目写入/更新结构化语义标签、摘要、纯音乐标记与能量等级。", false)
 	addMCPTool[mcpLibraryTagsUntaggedInput](server, call, "library.tags.untagged", "分页列出曲库或指定歌单中尚未打标的曲目列表。", true)
+	addMCPTool[mcpLibraryBatchInput](server, call, "library.batch", "对整张歌单或一组曲目（song_ids/track_refs）执行批量播放动作：play（替换队列并起播）、enqueue（追加队尾）或 next（排在当前曲目之后）。", false)
+	addMCPTool[mcpLibraryBatchStartInput](server, call, "library.batch.start", "启动后台批量歌单编辑任务，将指定歌单或一组曲目批量加入（add）或移除（remove）目标歌单（本地/混合/同源云端歌单），返回 task_id。", false)
+	addMCPTool[mcpLibraryRemoteInput](server, call, "library.remote", "列出指定音源的远端歌单/收藏夹/合集/稍后再看；传 write=true 仅返回可写入歌曲的云端歌单。", true)
+	addMCPTool[mcpLibraryImportRemoteInput](server, call, "library.import_remote", "将 zero_library_remote 返回的远端歌单/收藏夹/合集/稍后再看导入本地曲库并刷新曲目。", false)
+	addMCPTool[mcpLibraryPlaylistIDInput](server, call, "library.refs", "查看混合歌单（mixin）引用的源歌单列表。", true)
+	addMCPTool[mcpLibraryRefsSetInput](server, call, "library.refs.set", "更新混合歌单（mixin）引用的源歌单 ID 列表。", false)
 	addMCPTool[mcpLibraryCreateInput](server, call, "library.create", "创建本地歌单或混合歌单（mixin）。", false)
 	addMCPTool[mcpLibraryRenameInput](server, call, "library.rename", "重命名指定歌单。", false)
 	addMCPTool[mcpLibraryPlaylistIDInput](server, call, "library.delete", "删除指定歌单。", false)
 	addMCPTool[mcpLibraryPlaylistIDInput](server, call, "library.refresh", "刷新指定远端或混合歌单的曲目内容。", false)
-	addMCPTool[mcpLibraryImportBrowseInput](server, call, "library.import_browse", "将可导入的浏览页面（如每日推荐、排行榜、电台、作者主页、B 站热门或分区）作为动态远端歌单加入本地曲库。", false)
+	addMCPTool[mcpLibraryPlaylistIDInput](server, call, "library.unlock", "将已导入的远端同步歌单解锁为普通本地歌单（保留曲目并停止远端同步）。", false)
+	addMCPTool[mcpLibraryImportBrowseInput](server, call, "library.import_browse", "将可导入的浏览页面（如每日推荐、排行榜、电台、作者主页、B 站分 P/合集/系列/收藏夹/稍后再看或分区）作为动态远端歌单加入本地曲库。", false)
 
 	return server
 }
@@ -284,7 +294,7 @@ type mcpBrowseRootsInput struct {
 
 type mcpBrowseRef struct {
 	Source string `json:"source" jsonschema:"浏览入口返回的音源，例如 netease 或 bilibili"`
-	Kind   string `json:"kind" jsonschema:"浏览页面类型，例如 daily、radar、toplist、fm、radios、radio、playlist、artist、user、popular、ranking、region、regions 等"`
+	Kind   string `json:"kind" jsonschema:"浏览页面类型，例如 daily、radar、toplist、fm、radios、radio、playlist、artist、user、popular、ranking、region、regions、video-parts、season、series、favorite、watch-later、collected、user-collections 等"`
 	ID     string `json:"id,omitempty" jsonschema:"浏览入口返回的标识（部分类型不需要）"`
 }
 
@@ -384,6 +394,51 @@ type mcpLibraryPlaylistIDInput struct {
 type mcpLibraryImportBrowseInput struct {
 	BrowseRef mcpBrowseRef `json:"browse_ref" jsonschema:"可导入的浏览页面引用（browse.page 返回 importable=true）"`
 	Title     string       `json:"title,omitempty" jsonschema:"可选自定义歌单标题，省略时自动使用页面标题"`
+}
+
+type mcpLibraryAliasGetInput struct {
+	SongID string `json:"song_id,omitempty" jsonschema:"曲目 ID，省略时默认查询当前正在播放的曲目"`
+}
+
+type mcpLibraryAliasSetInput struct {
+	SongID      string `json:"song_id" jsonschema:"曲目 ID"`
+	CustomTitle string `json:"custom_title" jsonschema:"新的自定义歌名别名；传空字符串表示清除别名并恢复原标题"`
+}
+
+type mcpLibraryBatchInput struct {
+	Action     string        `json:"action" jsonschema:"批量播放动作：play（替换队列并起播）、enqueue（追加队尾）或 next（排在当前曲目之后）"`
+	PlaylistID string        `json:"playlist_id,omitempty" jsonschema:"整张歌单 ID（与 song_ids / track_refs 互斥）"`
+	SongIDs    []string      `json:"song_ids,omitempty" jsonschema:"已保存的曲目 ID 列表（与 playlist_id 互斥）"`
+	TrackRefs  []mcpTrackRef `json:"track_refs,omitempty" jsonschema:"在线曲目引用列表（与 playlist_id 互斥）"`
+}
+
+type mcpLibraryBatchStartInput struct {
+	Action     string        `json:"action" jsonschema:"批量歌单编辑动作：add（加入目标歌单）或 remove（从目标歌单移除）"`
+	Target     string        `json:"target" jsonschema:"目标歌单 ID，或 cloud:<source>:<remote_id> 格式的云端歌单标识"`
+	PlaylistID string        `json:"playlist_id,omitempty" jsonschema:"作为来源的整张歌单 ID（与 song_ids / track_refs 互斥）"`
+	SongIDs    []string      `json:"song_ids,omitempty" jsonschema:"已保存的曲目 ID 列表（与 playlist_id 互斥）"`
+	TrackRefs  []mcpTrackRef `json:"track_refs,omitempty" jsonschema:"在线曲目引用列表（与 playlist_id 互斥）"`
+}
+
+type mcpLibraryRemoteInput struct {
+	Source string `json:"source" jsonschema:"音源标识，例如 netease 或 bilibili"`
+	Write  bool   `json:"write,omitempty" jsonschema:"为 true 时仅返回支持写入歌曲的云端歌单，默认 false 返回全部可导入远端歌单/收藏夹"`
+}
+
+type mcpRemotePlaylistRef struct {
+	ID       string `json:"id" jsonschema:"远端歌单的本地稳定 ID（来自 zero_library_remote 返回项的 id）"`
+	Source   string `json:"source" jsonschema:"音源标识，例如 netease 或 bilibili"`
+	RemoteID string `json:"remote_id" jsonschema:"平台侧歌单/收藏夹/合集 ID（来自 zero_library_remote 返回项的 remote_id）"`
+	Title    string `json:"title" jsonschema:"歌单标题"`
+}
+
+type mcpLibraryImportRemoteInput struct {
+	Remote mcpRemotePlaylistRef `json:"remote" jsonschema:"要导入的远端歌单对象（直接传入 zero_library_remote 返回的条目）"`
+}
+
+type mcpLibraryRefsSetInput struct {
+	PlaylistID string   `json:"playlist_id" jsonschema:"混合歌单（mixin）ID"`
+	Refs       []string `json:"refs" jsonschema:"引用的源歌单 ID 列表（传空数组将清空引用）"`
 }
 
 type mcpQueueInput struct {
