@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sheyiyuan/zero-beat/core/netguard"
 )
 
 const (
@@ -95,6 +97,13 @@ func (c *Client) sched() *requestScheduler {
 	sched := c.scheduler
 	c.mu.RUnlock()
 	return sched
+}
+
+func (c *Client) pool() *netguard.Pool {
+	if s := c.sched(); s != nil {
+		return s.pool
+	}
+	return nil
 }
 
 // SetBaseURL 覆盖默认 API 域名（主要用于测试指向本地 mock 服务）。
@@ -298,29 +307,18 @@ type envelope struct {
 
 // rawEnvelope 取回接口原始信封，业务错误码由调用方判断。
 func (c *Client) rawEnvelope(ctx context.Context, rawURL, referer string) (envelope, error) {
+	return c.rawEnvelopeWithKey(ctx, "", rawURL, referer)
+}
+
+func (c *Client) rawEnvelopeWithKey(ctx context.Context, key, rawURL, referer string) (envelope, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	sched := c.sched()
-	maxRetries := sched.maxRetries(ctx)
-	for attempt := 0; ; attempt++ {
-		if err := sched.acquire(ctx); err != nil {
-			return envelope{}, err
-		}
-		env, err := c.rawEnvelopeOnce(ctx, rawURL, referer)
+	return netguard.Do(c.pool(), ctx, key, func(runCtx context.Context) (envelope, bool, error) {
+		env, err := c.rawEnvelopeOnce(runCtx, rawURL, referer)
 		riskHit := (err != nil && isRiskControl(err)) || (err == nil && isRiskControlCode(env.Code))
-		if riskHit {
-			sched.recordRiskControl()
-			if attempt < maxRetries {
-				continue
-			}
-			return env, err
-		}
-		if err == nil {
-			sched.recordSuccess()
-		}
-		return env, err
-	}
+		return env, riskHit, err
+	})
 }
 
 func (c *Client) rawEnvelopeOnce(ctx context.Context, rawURL, referer string) (envelope, error) {
@@ -350,7 +348,11 @@ func (c *Client) rawEnvelopeOnce(ctx context.Context, rawURL, referer string) (e
 }
 
 func (c *Client) getJSON(ctx context.Context, rawURL, referer string, out any) error {
-	env, err := c.rawEnvelope(ctx, rawURL, referer)
+	return c.getJSONWithKey(ctx, "", rawURL, referer, out)
+}
+
+func (c *Client) getJSONWithKey(ctx context.Context, key, rawURL, referer string, out any) error {
+	env, err := c.rawEnvelopeWithKey(ctx, key, rawURL, referer)
 	if err != nil {
 		return err
 	}
@@ -372,25 +374,11 @@ func (c *Client) postForm(ctx context.Context, rawURL, referer string, form url.
 		ctx = context.Background()
 	}
 	encoded := form.Encode()
-	sched := c.sched()
-	maxRetries := sched.maxRetries(ctx)
-	for attempt := 0; ; attempt++ {
-		if err := sched.acquire(ctx); err != nil {
-			return err
-		}
-		err := c.postFormOnce(ctx, rawURL, referer, encoded, out)
-		if err != nil && isRiskControl(err) {
-			sched.recordRiskControl()
-			if attempt < maxRetries {
-				continue
-			}
-			return err
-		}
-		if err == nil {
-			sched.recordSuccess()
-		}
-		return err
-	}
+	_, err := netguard.Do(c.pool(), ctx, "", func(runCtx context.Context) (struct{}, bool, error) {
+		err := c.postFormOnce(runCtx, rawURL, referer, encoded, out)
+		return struct{}{}, err != nil && isRiskControl(err), err
+	})
+	return err
 }
 
 func (c *Client) postFormOnce(ctx context.Context, rawURL, referer, encoded string, out any) error {

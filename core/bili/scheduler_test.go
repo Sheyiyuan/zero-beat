@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/sheyiyuan/zero-beat/core/netguard"
 )
 
 type fakeClock struct {
@@ -400,4 +402,146 @@ func TestSchedulerConcurrentRaceSafety(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+func TestVideoInfoSingleflightDedup(t *testing.T) {
+	var hits atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/x/web-interface/view" {
+			http.NotFound(w, r)
+			return
+		}
+		if hits.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		_, _ = w.Write([]byte(`{"code":0,"data":{"aid":1,"bvid":"BV1xx411c7mD","videos":1,"title":"测试视频","owner":{"name":"UP","mid":9},"pages":[{"cid":100,"page":1,"part":"P1","duration":60}]}}`))
+	}))
+	defer srv.Close()
+
+	c := New()
+	c.SetBaseURL(srv.URL)
+	c.SetSchedulerOptions(SchedulerOptions{
+		MaxInFlight:        1,
+		ForegroundInterval: -1,
+		BackgroundInterval: -1,
+	})
+
+	const callers = 4
+	results := make([]Video, callers)
+	errs := make([]error, callers)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		results[0], errs[0] = c.VideoInfo(context.Background(), "BV1xx411c7mD")
+	}()
+	<-started
+
+	for i := 1; i < callers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			results[idx], errs[idx] = c.VideoInfo(context.Background(), "BV1xx411c7mD")
+		}(i)
+	}
+	time.Sleep(15 * time.Millisecond)
+	close(release)
+	wg.Wait()
+
+	if hits.Load() != 1 {
+		t.Fatalf("view endpoint hits = %d, want 1 (singleflight dedup)", hits.Load())
+	}
+	for i := 0; i < callers; i++ {
+		if errs[i] != nil {
+			t.Fatalf("caller %d err = %v", i, errs[i])
+		}
+		if results[i].BVID != "BV1xx411c7mD" || len(results[i].Pages) != 1 || results[i].Pages[0].CID != 100 {
+			t.Fatalf("caller %d video = %+v", i, results[i])
+		}
+	}
+}
+
+func TestClientSerialInFlightAndBackgroundCircuitBreaker(t *testing.T) {
+	clk := newFakeClock()
+	var inFlight, maxInFlight atomic.Int32
+	var allowOK atomic.Bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := inFlight.Add(1)
+		for {
+			prev := maxInFlight.Load()
+			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		defer inFlight.Add(-1)
+		if r.URL.Path == "/x/slow" {
+			time.Sleep(10 * time.Millisecond)
+			_, _ = w.Write([]byte(`{"code":0,"data":{"ok":true}}`))
+			return
+		}
+		if !allowOK.Load() {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte(`{"code":0,"data":{"ok":true}}`))
+	}))
+	defer srv.Close()
+
+	c := New()
+	c.SetBaseURL(srv.URL)
+	c.SetSchedulerOptions(SchedulerOptions{
+		MaxInFlight:        1,
+		ForegroundInterval: -1,
+		BackgroundInterval: -1,
+		CooldownBase:       2 * time.Second,
+		CooldownMax:        8 * time.Second,
+		ForegroundRetries:  -1,
+		BackgroundRetries:  -1,
+		CircuitThreshold:   4,
+		CircuitCooldown:    5 * time.Minute,
+		Now:                clk.Now,
+		Sleep:              clk.Sleep,
+	})
+
+	// 并发慢请求必须严格串行（maxInFlight == 1）。
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var out map[string]any
+			if err := c.getJSON(context.Background(), srv.URL+"/x/slow", "https://www.bilibili.com", &out); err != nil {
+				t.Errorf("slow req failed: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if maxInFlight.Load() != 1 {
+		t.Fatalf("max inFlight = %d, want 1", maxInFlight.Load())
+	}
+
+	// 连续 4 次 HTTP 429 触发后台熔断，第 5 次后台请求立即返回 ErrBackgroundCircuitOpen。
+	for i := 0; i < 4; i++ {
+		var out map[string]any
+		_ = c.getJSON(context.Background(), srv.URL+"/x/risk", "https://www.bilibili.com", &out)
+	}
+	var out map[string]any
+	err := c.getJSON(WithBackground(context.Background()), srv.URL+"/x/risk", "https://www.bilibili.com", &out)
+	if !netguard.IsBackgroundCircuitOpen(err) {
+		t.Fatalf("background err = %v, want ErrBackgroundCircuitOpen", err)
+	}
+
+	// 前台成功后自动重置风控和熔断态。
+	allowOK.Store(true)
+	if err := c.getJSON(context.Background(), srv.URL+"/x/risk", "https://www.bilibili.com", &out); err != nil {
+		t.Fatalf("foreground recovery failed: %v", err)
+	}
+	if err := c.getJSON(WithBackground(context.Background()), srv.URL+"/x/risk", "https://www.bilibili.com", &out); err != nil {
+		t.Fatalf("background after recovery failed: %v", err)
+	}
 }

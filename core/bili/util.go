@@ -49,7 +49,7 @@ func normalizeURL(raw string) string {
 }
 
 func isRiskControlCode(code int) bool {
-	return code == 412 || code == -412 || code == -799 || code == -352 || code == -403
+	return code == 412 || code == 429 || code == -412 || code == -799 || code == -352 || code == -403
 }
 
 func isRiskControl(err error) bool {

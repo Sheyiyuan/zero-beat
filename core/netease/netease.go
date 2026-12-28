@@ -19,6 +19,7 @@ import (
 
 	neautil "github.com/go-musicfox/netease-music/util"
 
+	"github.com/sheyiyuan/zero-beat/core/netguard"
 	"github.com/sheyiyuan/zero-beat/core/source"
 )
 
@@ -86,12 +87,16 @@ type Client struct {
 	jar     http.CookieJar
 	cookies map[string]string
 	user    source.User
+	pool    *netguard.Pool
 }
 
 // New 创建客户端并初始化协议层。
 func New() *Client {
 	configure()
-	c := &Client{cookies: map[string]string{}}
+	c := &Client{
+		cookies: map[string]string{},
+		pool:    netguard.NewPool(DefaultPoolOptions()),
+	}
 	c.SetSession(nil)
 	return c
 }

@@ -15,6 +15,7 @@ import (
 	neautil "github.com/go-musicfox/netease-music/util"
 
 	"github.com/sheyiyuan/zero-beat/core/lyrics"
+	"github.com/sheyiyuan/zero-beat/core/netguard"
 	"github.com/sheyiyuan/zero-beat/core/source"
 )
 
@@ -32,8 +33,6 @@ func (c *Client) Lyrics(ctx context.Context, ref source.Ref) ([]lyrics.Line, str
 	if strings.HasPrefix(ref.ExternalID, programPrefix) {
 		return nil, "", ctx.Err()
 	}
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
@@ -49,54 +48,60 @@ func (c *Client) Lyrics(ctx context.Context, ref source.Ref) ([]lyrics.Line, str
 }
 
 func (c *Client) fetchLyrics(ctx context.Context, id string) ([]byte, error) {
-	jar := neautil.GetGlobalCookieJar()
-	params, err := neautil.ApiParamsEncode(map[string]interface{}{
-		"id":         id,
-		"cp":         false,
-		"tv":         0,
-		"lv":         0,
-		"rv":         0,
-		"kv":         0,
-		"yv":         0,
-		"ytv":        0,
-		"yrv":        0,
-		"os":         sessionOS,
-		"csrf_token": neautil.GetCsrfToken(jar),
+	return netguard.Do(c.guardPool(), ctx, "", func(runCtx context.Context) ([]byte, bool, error) {
+		c.opMu.Lock()
+		jar := neautil.GetGlobalCookieJar()
+		csrf := neautil.GetCsrfToken(jar)
+		c.opMu.Unlock()
+
+		params, err := neautil.ApiParamsEncode(map[string]interface{}{
+			"id":         id,
+			"cp":         false,
+			"tv":         0,
+			"lv":         0,
+			"rv":         0,
+			"kv":         0,
+			"yv":         0,
+			"ytv":        0,
+			"yrv":        0,
+			"os":         sessionOS,
+			"csrf_token": csrf,
+		})
+		if err != nil {
+			return nil, false, fmt.Errorf("netease: 编码歌词请求: %w", err)
+		}
+		form := url.Values{}
+		for k, v := range params {
+			form.Set(k, v)
+		}
+		req, err := http.NewRequestWithContext(runCtx, http.MethodPost, lyricAPI, strings.NewReader(form.Encode()))
+		if err != nil {
+			return nil, false, fmt.Errorf("netease: 构造歌词请求: %w", err)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("User-Agent", defaultUA)
+		req.Header.Set("Referer", musicHost)
+
+		timeout := neautil.HTTPClientTimeout
+		if timeout <= 0 {
+			timeout = 20 * time.Second
+		}
+		client := &http.Client{Timeout: timeout, Jar: jar}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, false, fmt.Errorf("netease: 请求歌词失败: %w", err)
+		}
+		defer resp.Body.Close()
+
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		if err != nil {
+			return nil, false, fmt.Errorf("netease: 读取歌词响应: %w", err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, isRiskControlCode(resp.StatusCode), fmt.Errorf("netease: 歌词接口返回 HTTP %d", resp.StatusCode)
+		}
+		return body, isRiskControlCode(responseBodyCode(body)), nil
 	})
-	if err != nil {
-		return nil, fmt.Errorf("netease: 编码歌词请求: %w", err)
-	}
-	form := url.Values{}
-	for k, v := range params {
-		form.Set(k, v)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, lyricAPI, strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, fmt.Errorf("netease: 构造歌词请求: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("User-Agent", defaultUA)
-	req.Header.Set("Referer", musicHost)
-
-	timeout := neautil.HTTPClientTimeout
-	if timeout <= 0 {
-		timeout = 20 * time.Second
-	}
-	client := &http.Client{Timeout: timeout, Jar: jar}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("netease: 请求歌词失败: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil, fmt.Errorf("netease: 读取歌词响应: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("netease: 歌词接口返回 HTTP %d", resp.StatusCode)
-	}
-	return body, nil
 }
 
 func parseLyrics(body []byte) ([]lyrics.Line, error) {

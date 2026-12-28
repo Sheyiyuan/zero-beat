@@ -172,7 +172,11 @@ func (c *Client) VideoInfo(ctx context.Context, bvid string) (Video, error) {
 			} `json:"sections"`
 		} `json:"ugc_season"`
 	}
-	if err := c.getJSON(ctx, c.apiBase()+"/x/web-interface/view?bvid="+url.QueryEscape(bvid), videoReferer(bvid), &data); err != nil {
+	key := ""
+	if bvid != "" {
+		key = "view:" + bvid
+	}
+	if err := c.getJSONWithKey(ctx, key, c.apiBase()+"/x/web-interface/view?bvid="+url.QueryEscape(bvid), videoReferer(bvid), &data); err != nil {
 		return Video{}, err
 	}
 	v := Video{

@@ -148,8 +148,6 @@ func normalizeURL(raw string) string {
 
 // Search 实现 source.Source。
 func (c *Client) Search(ctx context.Context, keyword string, page int) (source.SearchPage, error) {
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
 	if strings.TrimSpace(keyword) == "" {
 		return source.SearchPage{Page: 1}, nil
 	}
@@ -166,7 +164,10 @@ func (c *Client) Search(ctx context.Context, keyword string, page int) (source.S
 		Limit:  strconv.Itoa(limit),
 		Offset: strconv.Itoa((page - 1) * limit),
 	}
-	code, body := svc.Search()
+	code, body, err := c.callCodeBody(ctx, "", svc.Search)
+	if err != nil {
+		return source.SearchPage{}, err
+	}
 	if code != 200 {
 		return source.SearchPage{}, &APIError{Code: int(code), Message: "搜索失败", Path: "cloudsearch"}
 	}
@@ -206,12 +207,10 @@ func parseSearch(body []byte, page, limit int) (source.SearchPage, error) {
 
 // Resolve 实现 source.Source。
 func (c *Client) Resolve(ctx context.Context, ref source.Ref, quality source.Quality) (source.Resolved, error) {
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
 	audioID := ref.ExternalID
 	var program *source.Track
 	if strings.HasPrefix(audioID, programPrefix) {
-		p, err := c.programLocked(ctx, audioID)
+		p, err := c.fetchProgram(ctx, audioID)
 		if err != nil {
 			return source.Resolved{}, err
 		}
@@ -233,15 +232,18 @@ func (c *Client) Resolve(ctx context.Context, ref source.Ref, quality source.Qua
 		// 节目 mainSong 使用标准取流接口；V1 会对公开节目返回 -462。
 		// 避免使用 netease-music 默认的 linuxapi（上游网关已返回 502），改走 weapi。
 		path = "song/enhance/player/url"
-		code, body, _ = neautil.CreateRequest("POST", musicHost+"/weapi/song/enhance/player/url", map[string]string{
-			"ids": "[" + strconv.FormatInt(id, 10) + "]",
-			"br":  "320000",
-		}, &neautil.Options{
-			Crypto: "weapi",
+		code, body, err = c.callCodeBody(ctx, "", func() (float64, []byte) {
+			c, b, _ := neautil.CreateRequest("POST", musicHost+"/weapi/song/enhance/player/url", map[string]string{
+				"ids": "[" + strconv.FormatInt(id, 10) + "]",
+				"br":  "320000",
+			}, &neautil.Options{
+				Crypto: "weapi",
+			})
+			return c, b
 		})
 	} else {
 		svc := &neaservice.SongUrlV1Service{ID: strconv.FormatInt(id, 10), Level: levelFor(quality), SkipUNM: true, EncodeType: encodeTypeFor(quality)}
-		code, body, err = svc.SongUrl()
+		code, body, err = c.callCodeBodyErr(ctx, "", svc.SongUrl)
 	}
 	if err := ctx.Err(); err != nil {
 		return source.Resolved{}, err
@@ -277,13 +279,11 @@ func (c *Client) Resolve(ctx context.Context, ref source.Ref, quality source.Qua
 
 // Track 读取单曲或节目元数据，供下载等非 TUI 场景使用。
 func (c *Client) Track(ctx context.Context, ref source.Ref) (source.Track, error) {
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return source.Track{}, err
 	}
 	if strings.HasPrefix(ref.ExternalID, programPrefix) {
-		p, err := c.programLocked(ctx, ref.ExternalID)
+		p, err := c.fetchProgram(ctx, ref.ExternalID)
 		return p.track(), err
 	}
 	id, err := strconv.ParseInt(ref.ExternalID, 10, 64)
@@ -291,7 +291,10 @@ func (c *Client) Track(ctx context.Context, ref source.Ref) (source.Track, error
 		return source.Track{}, fmt.Errorf("netease: 歌曲 ID 无效: %s", ref.ExternalID)
 	}
 	svc := &neaservice.SongDetailService{Ids: strconv.FormatInt(id, 10)}
-	code, body := svc.SongDetail()
+	code, body, err := c.callCodeBody(ctx, "", svc.SongDetail)
+	if err != nil {
+		return source.Track{}, err
+	}
 	if code != 200 {
 		return source.Track{}, &APIError{Code: int(code), Message: "歌曲信息不可用", Path: "song/detail"}
 	}

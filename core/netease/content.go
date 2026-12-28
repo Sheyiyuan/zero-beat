@@ -15,8 +15,6 @@ import (
 
 // Comments 实现 source.CommentReader，读取网易云歌曲评论。
 func (c *Client) Comments(ctx context.Context, ref source.Ref, page int) (source.CommentPage, error) {
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
 	if ref.Source != source.NetEase {
 		return source.CommentPage{}, fmt.Errorf("netease: 评论引用来源不是网易云")
 	}
@@ -33,13 +31,14 @@ func (c *Client) Comments(ctx context.Context, ref source.Ref, page int) (source
 	svc := &neaservice.CommentMusicService{ID: ref.ExternalID, Limit: strconv.Itoa(limit), Offset: strconv.Itoa((page - 1) * limit)}
 	var code float64
 	var body []byte
+	var err error
 	if strings.HasPrefix(ref.ExternalID, programPrefix) {
 		dj := &neaservice.CommentDjService{ID: strings.TrimPrefix(ref.ExternalID, programPrefix), Limit: svc.Limit, Offset: svc.Offset}
-		code, body = dj.CommentDj()
+		code, body, err = c.callCodeBody(ctx, "", dj.CommentDj)
 	} else {
-		code, body = svc.CommentMusic()
+		code, body, err = c.callCodeBody(ctx, "", svc.CommentMusic)
 	}
-	if err := ctx.Err(); err != nil {
+	if err != nil {
 		return source.CommentPage{}, err
 	}
 	if code != 200 {
@@ -81,17 +80,18 @@ func (c *Client) CommentReplies(ctx context.Context, ref source.Ref, rootID stri
 
 // 平台只接受上一页末条回复的时间。顺序翻页复用游标，跳页时每次只锁住一次协议调用。
 func (c *Client) readCommentFloor(ctx context.Context, cur *commentFloorCursor, page int) (source.CommentPage, error) {
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return source.CommentPage{}, err
 	}
+	c.opMu.Lock()
 	if cached := c.floorCursor; cur.page == 1 && cached.externalID == cur.externalID && cached.rootID == cur.rootID && cached.page <= page {
 		*cur = cached
 	}
+	c.opMu.Unlock()
+
 	svc := cur.service()
-	code, body := svc.CommentFloor()
-	if err := ctx.Err(); err != nil {
+	code, body, err := c.callCodeBody(ctx, "", svc.CommentFloor)
+	if err != nil {
 		return source.CommentPage{}, err
 	}
 	if code != 200 {
@@ -109,14 +109,17 @@ func (c *Client) readCommentFloor(ctx context.Context, cur *commentFloorCursor, 
 			out.Comments[i].RootID = cur.rootID
 		}
 	}
+	c.opMu.Lock()
 	c.floorCursor = commentFloorCursor{}
 	if out.HasMore {
 		last := out.Comments[len(out.Comments)-1].CreatedAt
 		next := strconv.FormatInt(last.UnixMilli(), 10)
 		if next == cur.time || (last.IsZero() && cur.page < page) {
+			c.opMu.Unlock()
 			return source.CommentPage{}, fmt.Errorf("netease: 楼中楼分页时间无效")
 		}
 		if last.IsZero() {
+			c.opMu.Unlock()
 			// 当前页仍按接口返回 hasMore，缺少时间时无法缓存下一页的游标。
 			return out, nil
 		}
@@ -124,6 +127,7 @@ func (c *Client) readCommentFloor(ctx context.Context, cur *commentFloorCursor, 
 		cur.time = next
 		c.floorCursor = *cur
 	}
+	c.opMu.Unlock()
 	return out, nil
 }
 
@@ -141,8 +145,6 @@ func (c *Client) Related(ctx context.Context, ref source.Ref) ([]source.Candidat
 	if strings.HasPrefix(ref.ExternalID, programPrefix) {
 		return nil, fmt.Errorf("netease: 播客暂无相似歌曲，请在主页入口浏览所属电台")
 	}
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
 	if ref.Source != source.NetEase {
 		return nil, fmt.Errorf("netease: 推荐引用来源不是网易云")
 	}
@@ -153,8 +155,8 @@ func (c *Client) Related(ctx context.Context, ref source.Ref) ([]source.Candidat
 		return nil, err
 	}
 	svc := &neaservice.SimiSongService{ID: ref.ExternalID, Limit: "30"}
-	code, body := svc.SimiSong()
-	if err := ctx.Err(); err != nil {
+	code, body, err := c.callCodeBody(ctx, "", svc.SimiSong)
+	if err != nil {
 		return nil, err
 	}
 	if code != 200 {

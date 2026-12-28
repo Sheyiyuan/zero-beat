@@ -13,7 +13,10 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/sheyiyuan/zero-beat/core/netguard"
 )
 
 const defaultBaseURL = "https://lrclib.net"
@@ -38,20 +41,61 @@ type Result struct {
 	Instrumental bool
 }
 
+// DefaultPoolOptions 返回 LRCLIB 客户端默认请求防护池配置。
+func DefaultPoolOptions() netguard.Options {
+	return netguard.Options{
+		MaxInFlight:        2,
+		ForegroundInterval: 20 * time.Millisecond,
+		BackgroundInterval: 150 * time.Millisecond,
+		BackgroundJitter:   50 * time.Millisecond,
+		CooldownBase:       1 * time.Second,
+		CooldownMax:        15 * time.Second,
+		ForegroundRetries:  1,
+		BackgroundRetries:  2,
+		CircuitThreshold:   4,
+		CircuitCooldown:    3 * time.Minute,
+	}
+}
+
+func isRateLimited(_ error, statusCode int) bool {
+	return statusCode == http.StatusTooManyRequests || statusCode == http.StatusServiceUnavailable
+}
+
 // Client 是 LRCLIB 客户端。
 type Client struct {
 	BaseURL   string
 	HTTP      *http.Client
 	UserAgent string
+
+	mu               sync.Mutex
+	pool             *netguard.Pool
+	transportWrapped bool
 }
 
 // New 创建使用默认地址的客户端。
 func New() *Client {
+	pool := netguard.NewPool(DefaultPoolOptions())
 	return &Client{
-		BaseURL:   defaultBaseURL,
-		HTTP:      &http.Client{Timeout: 10 * time.Second},
-		UserAgent: "zero-beat/0.2 (https://github.com/Sheyiyuan/zero-beat)",
+		BaseURL: defaultBaseURL,
+		HTTP: &http.Client{
+			Timeout:   10 * time.Second,
+			Transport: netguard.WrapTransport(nil, pool, netguard.WithRiskClassifier(isRateLimited)),
+		},
+		UserAgent:        "zero-beat/0.2 (https://github.com/Sheyiyuan/zero-beat)",
+		pool:             pool,
+		transportWrapped: true,
 	}
+}
+
+// SetPoolOptions 配置请求池参数（含测试用假时钟、禁用开关与退避参数）。
+func (c *Client) SetPoolOptions(opts netguard.Options) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.pool == nil {
+		c.pool = netguard.NewPool(opts)
+		return
+	}
+	c.pool.SetOptions(opts)
 }
 
 // NewWithBaseURL 用于测试或自建实例。
@@ -117,11 +161,25 @@ func (c *Client) Lookup(ctx context.Context, track Track) (Result, bool, error) 
 // normalize 补齐零值，调用方直接构造 Client{} 或只填 BaseURL 也能用。
 // 放在需要发请求的地方调用，保持原先 Lookup 在空标题时不碰默认值的语义。
 func (c *Client) normalize() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.BaseURL == "" {
 		c.BaseURL = defaultBaseURL
 	}
+	if c.pool == nil {
+		c.pool = netguard.NewPool(DefaultPoolOptions())
+	}
 	if c.HTTP == nil {
-		c.HTTP = &http.Client{Timeout: 10 * time.Second}
+		c.HTTP = &http.Client{
+			Timeout:   10 * time.Second,
+			Transport: netguard.WrapTransport(nil, c.pool, netguard.WithRiskClassifier(isRateLimited)),
+		}
+		c.transportWrapped = true
+		return
+	}
+	if !c.transportWrapped {
+		c.HTTP.Transport = netguard.WrapTransport(c.HTTP.Transport, c.pool, netguard.WithRiskClassifier(isRateLimited))
+		c.transportWrapped = true
 	}
 }
 

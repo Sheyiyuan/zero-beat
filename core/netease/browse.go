@@ -106,15 +106,19 @@ type browseResponse struct {
 	Program  neProgram   `json:"program"`
 }
 
-// callBrowseBody 必须持有 opMu；在每个网络调用前后检查取消，避免旧页面继续串行请求。
-func callBrowseBody(ctx context.Context, path string, call func() (float64, []byte)) ([]byte, error) {
+// callBrowseBody 在 netguard 池控与风控退避下执行浏览接口调用。
+func (c *Client) callBrowseBody(ctx context.Context, path string, call func() (float64, []byte)) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	code, body := call()
-	if err := ctx.Err(); err != nil {
+	code, body, err := c.callCodeBody(ctx, "", call)
+	if err != nil {
 		return nil, err
 	}
+	return validateBrowseBody(path, code, body)
+}
+
+func validateBrowseBody(path string, code float64, body []byte) ([]byte, error) {
 	if code != 200 {
 		return nil, apiError(int(code), "内容不可用", path)
 	}
@@ -130,9 +134,28 @@ func callBrowseBody(ctx context.Context, path string, call func() (float64, []by
 	return body, nil
 }
 
-// callBrowse 必须持有 opMu；校验返回码后把响应体解码到 out。
+// callBrowse 校验返回码后把响应体解码到 out（包内辅助，保留供单测直接验证解析逻辑）。
 func callBrowse(ctx context.Context, path string, call func() (float64, []byte), out any) error {
-	body, err := callBrowseBody(ctx, path, call)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	code, body := call()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	body, err := validateBrowseBody(path, code, body)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return fmt.Errorf("netease: 解析 %s: %w", path, err)
+	}
+	return nil
+}
+
+// callBrowse 校验返回码后把响应体解码到 out。
+func (c *Client) callBrowse(ctx context.Context, path string, call func() (float64, []byte), out any) error {
+	body, err := c.callBrowseBody(ctx, path, call)
 	if err != nil {
 		return err
 	}
@@ -235,13 +258,11 @@ func (c *Client) BrowseRoots() []source.BrowseEntry {
 }
 
 func (c *Client) TrackProfiles(ctx context.Context, ref source.Ref) ([]source.BrowseEntry, error) {
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
 	if ref.Source != source.NetEase {
 		return nil, fmt.Errorf("netease: 引用来源错误")
 	}
 	if strings.HasPrefix(ref.ExternalID, programPrefix) {
-		p, err := c.programLocked(ctx, ref.ExternalID)
+		p, err := c.fetchProgram(ctx, ref.ExternalID)
 		if err != nil {
 			return nil, err
 		}
@@ -259,7 +280,7 @@ func (c *Client) TrackProfiles(ctx context.Context, ref source.Ref) ([]source.Br
 	}
 	var d browseResponse
 	svc := &neaservice.SongDetailService{Ids: ref.ExternalID}
-	if err := callBrowse(ctx, "song/detail", svc.SongDetail, &d); err != nil {
+	if err := c.callBrowse(ctx, "song/detail", svc.SongDetail, &d); err != nil {
 		return nil, err
 	}
 	var out []source.BrowseEntry
@@ -280,8 +301,6 @@ func (c *Client) TrackProfiles(ctx context.Context, ref source.Ref) ([]source.Br
 }
 
 func (c *Client) Browse(ctx context.Context, ref source.BrowseRef, page int) (source.BrowsePage, error) {
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
 	out := source.BrowsePage{Page: max(1, page)}
 	page = out.Page
 	if ref.Source != source.NetEase {
@@ -305,7 +324,7 @@ func (c *Client) Browse(ctx context.Context, ref source.BrowseRef, page int) (so
 		if page > 1 {
 			return out, nil
 		}
-		tracks, err := c.dailyRecommendationsLocked(ctx)
+		tracks, err := c.fetchDailyRecommendations(ctx)
 		if err != nil {
 			return out, err
 		}
@@ -315,7 +334,7 @@ func (c *Client) Browse(ctx context.Context, ref source.BrowseRef, page int) (so
 		if page > 1 {
 			return out, nil
 		}
-		if err := c.browseRadarLocked(ctx, &out); err != nil {
+		if err := c.browseRadar(ctx, &out); err != nil {
 			return out, err
 		}
 	case source.BrowseToplist:
@@ -326,7 +345,7 @@ func (c *Client) Browse(ctx context.Context, ref source.BrowseRef, page int) (so
 		// 协议库的 ToplistService 走旧 linuxapi（/api/linux/forward 易返回 502），
 		// 改用同样返回全量 list 的 weapi 接口 ToplistDetailService。
 		svc := &neaservice.ToplistDetailService{}
-		body, err := callBrowseBody(ctx, "toplist/detail", svc.ToplistDetail)
+		body, err := c.callBrowseBody(ctx, "toplist/detail", svc.ToplistDetail)
 		if err != nil {
 			return out, err
 		}
@@ -341,7 +360,7 @@ func (c *Client) Browse(ctx context.Context, ref source.BrowseRef, page int) (so
 			out.Notice = "请先登录网易云音乐开启私人漫游"
 			return out, nil
 		}
-		tracks, err := c.personalFMLocked(ctx)
+		tracks, err := c.fetchPersonalFM(ctx)
 		if err != nil {
 			return out, err
 		}
@@ -349,19 +368,19 @@ func (c *Client) Browse(ctx context.Context, ref source.BrowseRef, page int) (so
 		out.HasMore = len(tracks) > 0
 	case source.BrowseArtist:
 		svc := &neaservice.ArtistsService{ID: ref.ID}
-		if err := callBrowse(ctx, "artist", svc.Artists, &d); err != nil {
+		if err := c.callBrowse(ctx, "artist", svc.Artists, &d); err != nil {
 			return out, err
 		}
 		out.Title, out.Description, out.Cover = d.Artist.Name, d.Artist.BriefDesc, coverURL(d.Artist.PicURL)
 		songs := &neaservice.ArtistSongsService{ID: ref.ID, Limit: limit, Offset: offset, Order: "hot"}
-		if err := callBrowse(ctx, "artist/songs", songs.ArtistSongs, &d); err != nil {
+		if err := c.callBrowse(ctx, "artist/songs", songs.ArtistSongs, &d); err != nil {
 			return out, err
 		}
 		appendSongs(&out, d.Songs)
 		out.HasMore = d.More
 	case source.BrowseUser:
 		svc := &neaservice.UserDetailService{Uid: ref.ID}
-		if err := callBrowse(ctx, "user/detail", svc.UserDetail, &d); err != nil {
+		if err := c.callBrowse(ctx, "user/detail", svc.UserDetail, &d); err != nil {
 			return out, err
 		}
 		out.Title, out.Description, out.Cover = d.Profile.Nickname, d.Profile.Signature, coverURL(d.Profile.AvatarURL)
@@ -379,7 +398,7 @@ func (c *Client) Browse(ctx context.Context, ref source.BrowseRef, page int) (so
 			} `json:"playlist"`
 		}
 		lists := &neaservice.UserPlaylistService{Uid: ref.ID, Limit: limit, Offset: offset}
-		if err := callBrowse(ctx, "user/playlist", lists.UserPlaylist, &list); err != nil {
+		if err := c.callBrowse(ctx, "user/playlist", lists.UserPlaylist, &list); err != nil {
 			return out, err
 		}
 		for _, p := range list.Playlists {
@@ -391,7 +410,7 @@ func (c *Client) Browse(ctx context.Context, ref source.BrowseRef, page int) (so
 	case source.BrowseRadios:
 		out.Title = "网易云播客 / 电台"
 		svc := &neaservice.DjHotService{Limit: limit, Offset: offset}
-		if err := callBrowse(ctx, "djradio/hot", svc.DjHot, &d); err != nil {
+		if err := c.callBrowse(ctx, "djradio/hot", svc.DjHot, &d); err != nil {
 			return out, err
 		}
 		if page == 1 {
@@ -412,7 +431,7 @@ func (c *Client) Browse(ctx context.Context, ref source.BrowseRef, page int) (so
 			return out, nil
 		}
 		svc := &neaservice.DjSublistService{Limit: limit, Offset: offset}
-		if err := callBrowse(ctx, "djradio/get/subed", svc.DjSublist, &d); err != nil {
+		if err := c.callBrowse(ctx, "djradio/get/subed", svc.DjSublist, &d); err != nil {
 			return out, err
 		}
 		before := len(out.Entries)
@@ -424,7 +443,7 @@ func (c *Client) Browse(ctx context.Context, ref source.BrowseRef, page int) (so
 			return out, nil
 		}
 		svc := &neaservice.DjRecommendService{}
-		if err := callBrowse(ctx, "djradio/recommend", svc.DjRecommend, &d); err != nil {
+		if err := c.callBrowse(ctx, "djradio/recommend", svc.DjRecommend, &d); err != nil {
 			return out, err
 		}
 		appendRadios(&out, d.DJRadios)
@@ -434,7 +453,7 @@ func (c *Client) Browse(ctx context.Context, ref source.BrowseRef, page int) (so
 			return out, nil
 		}
 		svc := &neaservice.DjCatelistService{}
-		body, err := callBrowseBody(ctx, "djradio/category/get", svc.DjCatelist)
+		body, err := c.callBrowseBody(ctx, "djradio/category/get", svc.DjCatelist)
 		if err != nil {
 			return out, err
 		}
@@ -446,7 +465,7 @@ func (c *Client) Browse(ctx context.Context, ref source.BrowseRef, page int) (so
 	case source.BrowseRadioCategory:
 		out.Title = "分类播客"
 		svc := &neaservice.DjRadioHotService{CateId: ref.ID, Limit: limit, Offset: offset}
-		if err := callBrowse(ctx, "djradio/hot/category", svc.DjRadioHot, &d); err != nil {
+		if err := c.callBrowse(ctx, "djradio/hot/category", svc.DjRadioHot, &d); err != nil {
 			return out, err
 		}
 		if len(d.DJRadios) > 0 && strings.TrimSpace(d.DJRadios[0].Category) != "" {
@@ -458,7 +477,7 @@ func (c *Client) Browse(ctx context.Context, ref source.BrowseRef, page int) (so
 	case source.BrowseRadioPrograms:
 		out.Title = "推荐声音节目"
 		svc := &neaservice.ProgramRecommendService{Limit: limit, Offset: offset}
-		if err := callBrowse(ctx, "program/recommend", svc.ProgramRecommend, &d); err != nil {
+		if err := c.callBrowse(ctx, "program/recommend", svc.ProgramRecommend, &d); err != nil {
 			return out, err
 		}
 		before := len(out.Entries)
@@ -467,7 +486,7 @@ func (c *Client) Browse(ctx context.Context, ref source.BrowseRef, page int) (so
 	case source.BrowseRadio, source.BrowseUserPrograms:
 		if ref.Kind == source.BrowseRadio {
 			svc := &neaservice.DjDetailService{ID: ref.ID}
-			if err := callBrowse(ctx, "djradio/get", svc.DjDetail, &d); err != nil {
+			if err := c.callBrowse(ctx, "djradio/get", svc.DjDetail, &d); err != nil {
 				return out, err
 			}
 			r := d.DJRadio
@@ -476,20 +495,20 @@ func (c *Client) Browse(ctx context.Context, ref source.BrowseRef, page int) (so
 				out.Entries = append(out.Entries, neCoverLink(source.BrowseUser, r.DJ.UserID, r.DJ.Nickname, "主播主页", r.DJ.AvatarURL))
 			}
 			programs := &neaservice.DjProgramService{RID: ref.ID, Limit: limit, Offset: offset, Asc: "false"}
-			if err := callBrowse(ctx, "dj/program/byradio", programs.DjProgram, &d); err != nil {
+			if err := c.callBrowse(ctx, "dj/program/byradio", programs.DjProgram, &d); err != nil {
 				return out, err
 			}
 		} else {
 			out.Title = "TA 的播客节目"
 			svc := &neaservice.UserDjService{Uid: ref.ID, Limit: limit, Offset: offset}
-			if err := callBrowse(ctx, "dj/program/user", svc.UserDj, &d); err != nil {
+			if err := c.callBrowse(ctx, "dj/program/user", svc.UserDj, &d); err != nil {
 				return out, err
 			}
 		}
 		appendPrograms(&out, d.Programs, false)
 		out.HasMore = d.More || d.Count > page*browseLimit
 	case source.BrowsePlaylist:
-		if err := callBrowse(ctx, "playlist/detail", func() (float64, []byte) {
+		if err := c.callBrowse(ctx, "playlist/detail", func() (float64, []byte) {
 			return requestPlaylistDetail(ref.ID)
 		}, &d); err != nil {
 			return out, err
@@ -505,7 +524,7 @@ func (c *Client) Browse(ctx context.Context, ref source.BrowseRef, page int) (so
 		}
 		if len(ids) > 0 {
 			svc := &neaservice.SongDetailService{Ids: strings.Join(ids, ",")}
-			if err := callBrowse(ctx, "song/detail", svc.SongDetail, &d); err != nil {
+			if err := c.callBrowse(ctx, "song/detail", svc.SongDetail, &d); err != nil {
 				return out, err
 			}
 			appendSongs(&out, d.Songs)
@@ -519,15 +538,15 @@ func (c *Client) Browse(ctx context.Context, ref source.BrowseRef, page int) (so
 	return out, nil
 }
 
-// programLocked 把节目 ID 转换成 mainSong，同时保持上层节目身份稳定。
-func (c *Client) programLocked(ctx context.Context, raw string) (neProgram, error) {
+// fetchProgram 把节目 ID 转换成 mainSong，同时保持上层节目身份稳定。
+func (c *Client) fetchProgram(ctx context.Context, raw string) (neProgram, error) {
 	id := strings.TrimPrefix(raw, programPrefix)
 	if err := validateContentID(id); err != nil {
 		return neProgram{}, err
 	}
 	svc := &neaservice.DjProgramDetailService{ID: id}
 	var d browseResponse
-	if err := callBrowse(ctx, "dj/program/detail", svc.DjProgramDetail, &d); err != nil {
+	if err := c.callBrowse(ctx, "dj/program/detail", svc.DjProgramDetail, &d); err != nil {
 		return neProgram{}, err
 	}
 	if d.Program.ID <= 0 || d.Program.MainSong.ID <= 0 {

@@ -17,21 +17,19 @@ import (
 
 // DailyRecommendations 实现 source.DailyRecommender。
 func (c *Client) DailyRecommendations(ctx context.Context) ([]source.Track, error) {
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
 	if !c.LoggedIn() {
 		return nil, fmt.Errorf("netease: 登录后才能获取每日推荐")
 	}
-	return c.dailyRecommendationsLocked(ctx)
+	return c.fetchDailyRecommendations(ctx)
 }
 
-func (c *Client) dailyRecommendationsLocked(ctx context.Context) ([]source.Track, error) {
+func (c *Client) fetchDailyRecommendations(ctx context.Context) ([]source.Track, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	svc := &neaservice.RecommendSongsService{}
-	code, body := svc.RecommendSongs()
-	if err := ctx.Err(); err != nil {
+	code, body, err := c.callCodeBody(ctx, "", svc.RecommendSongs)
+	if err != nil {
 		return nil, err
 	}
 	if code != 200 {
@@ -74,11 +72,9 @@ func parseDailySongs(body []byte) ([]source.Track, error) {
 
 // RemotePlaylists 实现 source.Source。
 func (c *Client) RemotePlaylists(ctx context.Context) ([]source.Playlist, error) {
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
 	u := c.User()
 	if !u.LoggedIn || u.ID == "" {
-		account, err := c.accountLocked(ctx)
+		account, err := c.fetchAccount(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -91,7 +87,10 @@ func (c *Client) RemotePlaylists(ctx context.Context) ([]source.Playlist, error)
 		return nil, err
 	}
 	svc := &neaservice.UserPlaylistService{Uid: u.ID, Limit: "1000", Offset: "0"}
-	code, body := svc.UserPlaylist()
+	code, body, err := c.callCodeBody(ctx, "", svc.UserPlaylist)
+	if err != nil {
+		return nil, err
+	}
 	if code != 200 {
 		return nil, apiError(int(code), "歌单列表不可用", "user/playlist")
 	}
@@ -131,8 +130,6 @@ func parsePlaylists(body []byte) ([]source.Playlist, error) {
 
 // PlaylistTracks 实现 source.Source。
 func (c *Client) PlaylistTracks(ctx context.Context, remoteID string) ([]source.Track, error) {
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
 	id, err := strconv.ParseInt(remoteID, 10, 64)
 	if err != nil {
 		return nil, fmt.Errorf("netease: 歌单 ID 无效: %s", remoteID)
@@ -140,7 +137,12 @@ func (c *Client) PlaylistTracks(ctx context.Context, remoteID string) ([]source.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	code, body := requestPlaylistDetail(strconv.FormatInt(id, 10))
+	code, body, err := c.callCodeBody(ctx, "", func() (float64, []byte) {
+		return requestPlaylistDetail(strconv.FormatInt(id, 10))
+	})
+	if err != nil {
+		return nil, err
+	}
 	if code != 200 {
 		return nil, apiError(int(code), "歌单不可用", "playlist/detail")
 	}
@@ -197,7 +199,10 @@ func (c *Client) songDetails(ctx context.Context, ids []string) ([]source.Track,
 			end = len(ids)
 		}
 		svc := &neaservice.SongDetailService{Ids: strings.Join(ids[i:end], ",")}
-		code, body := svc.SongDetail()
+		code, body, err := c.callCodeBody(ctx, "", svc.SongDetail)
+		if err != nil {
+			return out, err
+		}
 		if code != 200 {
 			return out, apiError(int(code), "歌曲信息不可用", "song/detail")
 		}
@@ -232,8 +237,6 @@ func (c *Client) AddToPlaylist(ctx context.Context, remoteID string, ref source.
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
 	trackIDs, err := json.Marshal([]string{ref.ExternalID})
 	if err != nil {
 		return fmt.Errorf("netease: 编码歌曲 ID: %w", err)
@@ -243,14 +246,20 @@ func (c *Client) AddToPlaylist(ctx context.Context, remoteID string, ref source.
 		Crypto:  "weapi",
 		Cookies: []*http.Cookie{{Name: "os", Value: "pc"}},
 	}
-	code, body, _ := neautil.CreateRequest("POST",
-		"https://music.163.com/api/playlist/manipulate/tracks",
-		map[string]string{
-			"op":       "add",
-			"pid":      strconv.FormatInt(id, 10),
-			"trackIds": string(trackIDs),
-			"imme":     "true",
-		}, options)
+	code, body, err := c.callCodeBody(ctx, "", func() (float64, []byte) {
+		c, b, _ := neautil.CreateRequest("POST",
+			"https://music.163.com/api/playlist/manipulate/tracks",
+			map[string]string{
+				"op":       "add",
+				"pid":      strconv.FormatInt(id, 10),
+				"trackIds": string(trackIDs),
+				"imme":     "true",
+			}, options)
+		return c, b
+	})
+	if err != nil {
+		return err
+	}
 	if code != 200 {
 		if int(code) == 401 {
 			return fmt.Errorf("netease: 加入歌单被拒（401）：登录态/CSRF 失效，或目标歌单不属于当前账号；请重新登录或换一个自己创建的歌单")

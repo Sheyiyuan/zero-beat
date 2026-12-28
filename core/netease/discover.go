@@ -18,20 +18,18 @@ var (
 
 // PersonalFM 实现 source.FMProvider，拉取一批私人漫游 / 私人 FM 推荐曲目。
 func (c *Client) PersonalFM(ctx context.Context) ([]source.Track, error) {
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if !c.LoggedIn() {
 		return nil, fmt.Errorf("netease: 请先登录网易云音乐")
 	}
-	return c.personalFMLocked(ctx)
+	return c.fetchPersonalFM(ctx)
 }
 
-func (c *Client) personalFMLocked(ctx context.Context) ([]source.Track, error) {
+func (c *Client) fetchPersonalFM(ctx context.Context) ([]source.Track, error) {
 	svc := &neaservice.PersonalFmService{}
-	body, err := callBrowseBody(ctx, "radio/get", svc.PersonalFm)
+	body, err := c.callBrowseBody(ctx, "radio/get", svc.PersonalFm)
 	if err != nil {
 		return nil, err
 	}
@@ -61,8 +59,6 @@ func parsePersonalFM(body []byte) ([]source.Track, error) {
 
 // SearchTyped 实现 source.TypedSearcher，支持按播客电台或声音节目搜索。
 func (c *Client) SearchTyped(ctx context.Context, keyword string, kind source.SearchKind, page int) (source.TypedSearchResult, error) {
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
 	keyword = strings.TrimSpace(keyword)
 	if keyword == "" {
 		return source.TypedSearchResult{}, nil
@@ -83,7 +79,7 @@ func (c *Client) SearchTyped(ctx context.Context, keyword string, kind source.Se
 			Limit:  strconv.Itoa(limit),
 			Offset: strconv.Itoa(offset),
 		}
-		body, err := callBrowseBody(ctx, "cloudsearch", svc.Search)
+		body, err := c.callBrowseBody(ctx, "cloudsearch", svc.Search)
 		if err != nil {
 			return source.TypedSearchResult{}, err
 		}
@@ -112,7 +108,7 @@ func (c *Client) SearchTyped(ctx context.Context, keyword string, kind source.Se
 			Limit:  strconv.Itoa(limit),
 			Offset: strconv.Itoa(offset),
 		}
-		body, err := callBrowseBody(ctx, "cloudsearch/radios", svc.Search)
+		body, err := c.callBrowseBody(ctx, "cloudsearch/radios", svc.Search)
 		if err != nil {
 			return source.TypedSearchResult{}, err
 		}
@@ -124,7 +120,7 @@ func (c *Client) SearchTyped(ctx context.Context, keyword string, kind source.Se
 			Limit:  strconv.Itoa(limit),
 			Offset: strconv.Itoa(offset),
 		}
-		body, err := callBrowseBody(ctx, "search/voice", svc.Search)
+		body, err := c.callBrowseBody(ctx, "search/voice", svc.Search)
 		if err != nil {
 			return source.TypedSearchResult{}, err
 		}
@@ -213,11 +209,10 @@ func parseSearchPrograms(body []byte, page, limit int) (source.TypedSearchResult
 	return source.TypedSearchResult{Entries: entries, HasMore: hasMore}, nil
 }
 
-// browseRadarLocked 必须持有 opMu。
-func (c *Client) browseRadarLocked(ctx context.Context, out *source.BrowsePage) error {
+func (c *Client) browseRadar(ctx context.Context, out *source.BrowsePage) error {
 	if !c.LoggedIn() {
 		svc := &neaservice.PersonalizedService{Limit: "30"}
-		body, err := callBrowseBody(ctx, "personalized/playlist", svc.Personalized)
+		body, err := c.callBrowseBody(ctx, "personalized/playlist", svc.Personalized)
 		if err != nil {
 			return err
 		}
@@ -243,7 +238,7 @@ func (c *Client) browseRadarLocked(ctx context.Context, out *source.BrowsePage) 
 
 	var firstErr error
 	homeSvc := &neaservice.HomepageBlockPageService{Refresh: "false"}
-	if body, err := callBrowseBody(ctx, "homepage/block/page", homeSvc.HomepageBlockPage); err == nil {
+	if body, err := c.callBrowseBody(ctx, "homepage/block/page", homeSvc.HomepageBlockPage); err == nil {
 		if items, perr := parseHomepageRadar(body); perr == nil {
 			appendUnique(items)
 		} else if firstErr == nil {
@@ -257,7 +252,7 @@ func (c *Client) browseRadarLocked(ctx context.Context, out *source.BrowsePage) 
 	}
 
 	recSvc := &neaservice.RecommendResourceService{}
-	if body, err := callBrowseBody(ctx, "discovery/recommend/resource", recSvc.RecommendResource); err == nil {
+	if body, err := c.callBrowseBody(ctx, "discovery/recommend/resource", recSvc.RecommendResource); err == nil {
 		if items, perr := parseRecommendPlaylists(body); perr == nil {
 			appendUnique(items)
 		} else if firstErr == nil {
@@ -274,7 +269,7 @@ func (c *Client) browseRadarLocked(ctx context.Context, out *source.BrowsePage) 
 
 	if len(out.Entries) == 0 {
 		persSvc := &neaservice.PersonalizedService{Limit: "30"}
-		body, err := callBrowseBody(ctx, "personalized/playlist", persSvc.Personalized)
+		body, err := c.callBrowseBody(ctx, "personalized/playlist", persSvc.Personalized)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()

@@ -136,20 +136,24 @@ func (c *Client) Logout() {
 // 写入固定的 NMTID 反风控 cookie，这里直接走 CallWeapi，只带当前会话的
 // __csrf，避免污染登录态。
 func (c *Client) RefreshSession(ctx context.Context) error {
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if !c.LoggedIn() {
 		return nil
 	}
-	c.ensureCsrf()
-	jar := neautil.GetGlobalCookieJar()
-	code, _, err := neautil.CallWeapi(refreshAPI, map[string]interface{}{
-		"csrf_token": neautil.GetCsrfToken(jar),
-	}, jar)
+	code, _, err := c.callCodeBodyErr(ctx, "", func() (float64, []byte, error) {
+		c.ensureCsrf()
+		jar := neautil.GetGlobalCookieJar()
+		code, body, err := neautil.CallWeapi(refreshAPI, map[string]interface{}{
+			"csrf_token": neautil.GetCsrfToken(jar),
+		}, jar)
+		return float64(code), body, err
+	})
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return fmt.Errorf("netease: 续期登录态: %w", err)
 	}
 	return refreshError(int(code))
@@ -206,17 +210,18 @@ func (c *Client) ensureCsrf() {
 
 // Account 实现 source.Source。
 func (c *Client) Account(ctx context.Context) (source.User, error) {
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
-	return c.accountLocked(ctx)
+	return c.fetchAccount(ctx)
 }
 
-func (c *Client) accountLocked(ctx context.Context) (source.User, error) {
+func (c *Client) fetchAccount(ctx context.Context) (source.User, error) {
 	if err := ctx.Err(); err != nil {
 		return source.User{}, err
 	}
 	svc := &neaservice.UserAccountService{}
-	code, body := svc.AccountInfo()
+	code, body, err := c.callCodeBody(ctx, "", svc.AccountInfo)
+	if err != nil {
+		return source.User{}, err
+	}
 	if code != 200 {
 		// 网络或风控失败时保留上次的昵称。cookie 还在，界面应继续显示已登录。
 		return source.User{}, apiError(int(code), "账号信息不可用", "nuser/account/get")
@@ -237,40 +242,44 @@ func (c *Client) accountLocked(ctx context.Context) (source.User, error) {
 
 // StartQRLogin 实现 source.Source。协议层会生成新版登录需要的 chainId。
 func (c *Client) StartQRLogin(ctx context.Context) (source.QRCode, error) {
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return source.QRCode{}, err
 	}
-	// unikey 请求不能带登录 cookie：旧 MUSIC_U/风控 cookie 可能让网易云返回 462。
-	// 与 musicfox 一致：用一个只有 sDeviceId 的临时 jar 申请 key，申请完恢复原 jar
-	// 继续轮询，这样登录成功后的 MUSIC_U 仍写回当前会话。
-	originalJar := neautil.GetGlobalCookieJar()
-	freshJar, _ := cookiejar.New(nil)
-	if freshJar != nil {
-		neautil.AddCookiesToJar(freshJar, map[string]string{"sDeviceId": neautil.GenerateSDeviceId()}, musicHost)
-		neautil.SetGlobalCookieJar(freshJar)
-		defer neautil.SetGlobalCookieJar(originalJar)
-	}
+	var uniKey, chainID string
+	code, _, err := c.callCodeBodyErr(ctx, "", func() (float64, []byte, error) {
+		// unikey 请求不能带登录 cookie：旧 MUSIC_U/风控 cookie 可能让网易云返回 462。
+		// 与 musicfox 一致：用一个只有 sDeviceId 的临时 jar 申请 key，申请完恢复原 jar
+		// 继续轮询，这样登录成功后的 MUSIC_U 仍写回当前会话。
+		originalJar := neautil.GetGlobalCookieJar()
+		freshJar, _ := cookiejar.New(nil)
+		if freshJar != nil {
+			neautil.AddCookiesToJar(freshJar, map[string]string{"sDeviceId": neautil.GenerateSDeviceId()}, musicHost)
+			neautil.SetGlobalCookieJar(freshJar)
+			defer neautil.SetGlobalCookieJar(originalJar)
+		}
 
-	svc := &neaservice.LoginQRService{}
-	code, _, _, err := svc.GetKey()
+		svc := &neaservice.LoginQRService{}
+		code, body, _, err := svc.GetKey()
+		uniKey = svc.UniKey
+		// chainId 仍用原会话的设备指纹；unikey 请求本身不带旧 cookie。
+		chainID = neautil.GenerateChainID(originalJar)
+		return code, body, err
+	})
 	if err != nil {
+		if ctx.Err() != nil {
+			return source.QRCode{}, ctx.Err()
+		}
 		return source.QRCode{}, fmt.Errorf("netease: 申请二维码: %w", err)
 	}
-	if code != 200 || svc.UniKey == "" {
+	if code != 200 || uniKey == "" {
 		return source.QRCode{}, &APIError{Code: int(code), Message: "二维码生成失败", Path: "login/qrcode/unikey"}
 	}
-	// chainId 仍用原会话的设备指纹；unikey 请求本身不带旧 cookie。
-	chainID := neautil.GenerateChainID(originalJar)
-	qrURL := "https://music.163.com/login?codekey=" + svc.UniKey + "&chainId=" + chainID
-	return source.QRCode{Key: svc.UniKey, URL: qrURL}, nil
+	qrURL := "https://music.163.com/login?codekey=" + uniKey + "&chainId=" + chainID
+	return source.QRCode{Key: uniKey, URL: qrURL}, nil
 }
 
 // PollQRLogin 实现 source.Source。
 func (c *Client) PollQRLogin(ctx context.Context, key string) (source.LoginStatus, error) {
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
 	if key == "" {
 		return source.LoginStatus{Code: 800, Message: "二维码已失效", Expired: true}, nil
 	}
@@ -278,8 +287,11 @@ func (c *Client) PollQRLogin(ctx context.Context, key string) (source.LoginStatu
 		return source.LoginStatus{}, err
 	}
 	svc := &neaservice.LoginQRService{UniKey: key}
-	code, body, err := svc.CheckQR()
+	code, body, err := c.callCodeBodyErr(ctx, "", svc.CheckQR)
 	if err != nil {
+		if ctx.Err() != nil {
+			return source.LoginStatus{}, ctx.Err()
+		}
 		return source.LoginStatus{}, fmt.Errorf("netease: 轮询二维码: %w", err)
 	}
 	return loginStatus(int(code), body), nil

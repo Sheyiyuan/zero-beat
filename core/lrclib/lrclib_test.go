@@ -5,8 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/sheyiyuan/zero-beat/core/netguard"
 )
 
 func TestCleanTitle(t *testing.T) {
@@ -389,5 +393,106 @@ func TestLookupAcceptsExactTitleCloseDurationWithoutArtistMatch(t *testing.T) {
 	}
 	if res.ID != 202 {
 		t.Fatalf("命中结果不符: %+v", res)
+	}
+}
+
+func TestRateLimitBackoffRetriesOn429And503(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Unix(1_700_000_000, 0)
+	var sleeps []time.Duration
+	fakeNow := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	fakeSleep := func(ctx context.Context, d time.Duration) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		mu.Lock()
+		sleeps = append(sleeps, d)
+		now = now.Add(d)
+		mu.Unlock()
+		return nil
+	}
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch calls.Add(1) {
+		case 1:
+			w.WriteHeader(http.StatusTooManyRequests)
+		case 2:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode([]map[string]any{{
+				"id": 77, "trackName": "夜航星", "artistName": "不才", "duration": 287,
+				"syncedLyrics": "[00:01.00]恢复成功",
+			}})
+		}
+	}))
+	defer srv.Close()
+
+	c := NewWithBaseURL(srv.URL)
+	c.SetPoolOptions(netguard.Options{
+		MaxInFlight:        2,
+		ForegroundInterval: -1,
+		BackgroundInterval: -1,
+		CooldownBase:       1 * time.Second,
+		CooldownMax:        8 * time.Second,
+		BackgroundRetries:  2,
+		Now:                fakeNow,
+		Sleep:              fakeSleep,
+	})
+
+	got, err := c.Search(netguard.WithBackground(context.Background()), "夜航星")
+	if err != nil {
+		t.Fatalf("expected retry on 429/503 to succeed, got %v", err)
+	}
+	if len(got) != 1 || got[0].ID != 77 || calls.Load() != 3 {
+		t.Fatalf("got=%+v calls=%d", got, calls.Load())
+	}
+	if len(sleeps) != 2 || sleeps[0] != 1*time.Second || sleeps[1] != 2*time.Second {
+		t.Fatalf("sleeps = %v, want [1s 2s]", sleeps)
+	}
+}
+
+func TestMaxInFlightLimitsConcurrency(t *testing.T) {
+	var inFlight, maxSeen atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := inFlight.Add(1)
+		for {
+			prev := maxSeen.Load()
+			if cur <= prev || maxSeen.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+		inFlight.Add(-1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]map[string]any{})
+	}))
+	defer srv.Close()
+
+	c := NewWithBaseURL(srv.URL)
+	c.SetPoolOptions(netguard.Options{
+		MaxInFlight:        2,
+		ForegroundInterval: -1,
+		BackgroundInterval: -1,
+	})
+
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := c.Search(context.Background(), "夜航星"); err != nil {
+				t.Errorf("Search failed: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if maxSeen.Load() > 2 {
+		t.Fatalf("max inFlight = %d, want <= 2", maxSeen.Load())
 	}
 }
