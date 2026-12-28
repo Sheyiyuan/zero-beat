@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"net/http"
 	"time"
 
 	"github.com/sheyiyuan/zero-beat/core/media"
@@ -665,6 +666,18 @@ func (s *Session) launchResolve(req int, song store.Song, at time.Duration, retr
 	s.resolveWG.Add(1)
 	go func() {
 		defer s.resolveWG.Done()
+		if retry > 0 {
+			closeIdleHTTPConnections()
+			if !s.virtual {
+				timer := time.NewTimer(resolveRetryBackoff)
+				select {
+				case <-timer.C:
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				}
+			}
+		}
 		resolved, stream, err := song, cached, error(nil)
 		if hasCached {
 			resolved = prefetched
@@ -678,6 +691,14 @@ func (s *Session) launchResolve(req int, song store.Song, at time.Duration, retr
 			s.finishResolve(gen, req, resolved, stream, at, retry, err)
 		})
 	}()
+}
+
+const resolveRetryBackoff = 600 * time.Millisecond
+
+func closeIdleHTTPConnections() {
+	if tr, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr.CloseIdleConnections()
+	}
 }
 
 func (s *Session) finishResolve(gen uint64, req int, song store.Song, stream source.Stream, at time.Duration, retry int, err error) {

@@ -382,16 +382,22 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
       mediaItem.add(null);
       _emitFloatingLyric(null, view, 0);
     }
-    final playing = view.snapshot.state == PlaybackStatus.valuePlaying;
-    final buffering = view.snapshot.state == PlaybackStatus.valueBuffering;
+    final state = view.snapshot.state;
+    final actuallyPlaying = state == PlaybackStatus.valuePlaying;
+    final buffering = state == PlaybackStatus.valueBuffering;
+    // 切歌解析与缓冲期间（playWhenReady == true）必须维持 playing: true，
+    // 否则 audio_service 在 androidStopForegroundOnPause=true 下会立刻调用
+    // stopForeground() 并释放 WakeLock，导致 Android 15+/HyperOS 的 netpolicy
+    // 瞬间将进程切入 APP_BACKGROUND 断网，进而让下一首取流 DNS 秒报 no such host。
+    final keepForeground = actuallyPlaying || (buffering && view.playWhenReady);
     _notifiedDurationMs = view.snapshot.durationMs;
-    _anchor(view.snapshot.positionMs, playing);
+    _anchor(view.snapshot.positionMs, actuallyPlaying);
     final mode = view.snapshot.mode.value;
     playbackState.add(
       playbackState.value.copyWith(
         controls: [
           MediaControl.skipToPrevious,
-          playing ? MediaControl.pause : MediaControl.play,
+          keepForeground ? MediaControl.pause : MediaControl.play,
           MediaControl.skipToNext,
           _restartControl,
           _cycleModeControlFor(mode),
@@ -411,14 +417,26 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
         },
         repeatMode: _repeatModeFor(mode),
         shuffleMode: _shuffleModeFor(mode),
-        processingState: view.snapshot.state == PlaybackStatus.valueIdle
+        processingState: state == PlaybackStatus.valueIdle
             ? AudioProcessingState.idle
             : buffering
             ? AudioProcessingState.buffering
             : AudioProcessingState.ready,
-        playing: playing,
+        playing: keepForeground,
         updatePosition: Duration(milliseconds: view.snapshot.positionMs),
-        speed: playing ? 1 : 0,
+        speed: actuallyPlaying ? 1 : 0,
+      ),
+    );
+  }
+
+  void _promoteForegroundForTransport() {
+    if (playbackState.value.playing) return;
+    if (_view?.snapshot.current == null) return;
+    playbackState.add(
+      playbackState.value.copyWith(
+        playing: true,
+        processingState: AudioProcessingState.buffering,
+        speed: 0,
       ),
     );
   }
@@ -427,6 +445,7 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> play() {
     policy.noteUserTransport();
     focus.interrupted = false;
+    _promoteForegroundForTransport();
     return api.resume();
   }
 
@@ -452,6 +471,7 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> skipToNext() {
     policy.noteUserTransport();
     focus.interrupted = false;
+    _promoteForegroundForTransport();
     return api.next();
   }
 
@@ -459,6 +479,7 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> skipToPrevious() {
     policy.noteUserTransport();
     focus.interrupted = false;
+    _promoteForegroundForTransport();
     return api.previous();
   }
 

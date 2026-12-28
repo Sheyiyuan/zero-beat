@@ -8,14 +8,16 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sheyiyuan/zero-beat/mobile/rpc"
 )
 
 const (
-	logMaxBytes   int64 = 512 * 1024
-	logMaxBackups       = 2
-	logMaxAge           = 7 * 24 * time.Hour
+	logMaxBytes     int64 = 512 * 1024
+	logMaxBackups         = 2
+	logMaxAge             = 7 * 24 * time.Hour
+	logMaxEntrySize       = 1024
 )
 
 var _ io.WriteCloser = (*rotatingLogWriter)(nil)
@@ -71,7 +73,15 @@ func (w *rotatingLogWriter) Write(p []byte) (int, error) {
 	if w.closed {
 		return len(p), nil
 	}
-	out := []byte(rpc.Redact(string(p)))
+	redacted := rpc.Redact(string(p))
+	if len(redacted) > logMaxEntrySize {
+		cut := logMaxEntrySize
+		for cut > 0 && !utf8.RuneStart(redacted[cut]) {
+			cut--
+		}
+		redacted = strings.TrimRight(redacted[:cut], "\r\n") + "…\n"
+	}
+	out := []byte(redacted)
 	if w.maxBytes > 0 && w.size > 0 && w.size+int64(len(out)) > w.maxBytes {
 		w.rotateLocked()
 	}

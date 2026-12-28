@@ -649,6 +649,62 @@ void main() {
       expect(biliItem.artHeaders?['referer'], 'https://www.bilibili.com/');
     },
   );
+
+  test(
+    'buffering with playWhenReady keeps foreground playing true with zero speed',
+    () async {
+      final api = FakeCoreApi();
+      final handler = ZeroAudioHandler(
+        api,
+        InterruptionPolicy(),
+        AudioFocusCoordinator((_) async => true),
+      );
+      addTearDown(handler.shutdown);
+      addTearDown(api.closeControllers);
+      final song = sampleSong();
+
+      handler.publish(
+        playerView(
+          current: song,
+          state: PlaybackStatus.valueBuffering,
+          playWhenReady: true,
+        ),
+      );
+      expect(handler.playbackState.value.playing, isTrue);
+      expect(
+        handler.playbackState.value.processingState,
+        AudioProcessingState.buffering,
+      );
+      expect(handler.playbackState.value.speed, 0);
+
+      // Buffering while paused (playWhenReady false) must NOT stay playing.
+      handler.publish(
+        playerView(
+          current: song,
+          state: PlaybackStatus.valueBuffering,
+          playWhenReady: false,
+        ),
+      );
+      expect(handler.playbackState.value.playing, isFalse);
+
+      // Transport skip from paused optimistically promotes foreground state.
+      handler.publish(
+        playerView(
+          current: song,
+          state: PlaybackStatus.valuePaused,
+          playWhenReady: false,
+        ),
+      );
+      expect(handler.playbackState.value.playing, isFalse);
+      await handler.skipToNext();
+      expect(handler.playbackState.value.playing, isTrue);
+      expect(
+        handler.playbackState.value.processingState,
+        AudioProcessingState.buffering,
+      );
+      expect(api.nexts, 1);
+    },
+  );
 }
 
 class _LyricsCoreApi extends FakeCoreApi implements CoreFeatureTransport {

@@ -293,8 +293,7 @@ void _logRpcEvent(RpcLogEvent event) {
         '${event.method} 失败 (${event.elapsedMs}ms)$code：${event.message}',
       );
     case RpcLogKind.callSlow:
-      final detail = event.message.isEmpty ? '' : '：${event.message}';
-      log.warning('RPC', '${event.method} 响应较慢 (${event.elapsedMs}ms)$detail');
+      log.warning('RPC', '${event.method} 响应较慢 (${event.elapsedMs}ms)');
     case RpcLogKind.socketDrop:
       log.error('RPC', '连接异常断开：${event.message}');
   }

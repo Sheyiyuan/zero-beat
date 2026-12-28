@@ -17,7 +17,7 @@ var (
 	headerSecretPattern   = regexp.MustCompile(`(?im)\b(cookie|set-cookie|authorization|proxy-authorization)\s*:\s*[^\r\n]+`)
 	bearerSecretPattern   = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
 	jwtSecretPattern      = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
-	keyValueSecretPattern = regexp.MustCompile(`(?i)\b(music_u|sessdata|bili_jct|bili_ticket|dedeuserid|buvid3|__csrf|nmtid|cookie|set-cookie|authorization|proxy-authorization|access[_-]?token|refresh[_-]?token|id[_-]?token|csrf[_-]?token|token|password|passwd|passphrase|secret|client[_-]?secret|api[_-]?key|session[_-]?id|sessionid|session[_-]?key)\b["']?\s*[:=：]\s*(?:"[^"]*"|'[^']*'|[^\s,;&}\]]+)`)
+	keyValueSecretPattern = regexp.MustCompile(`(?i)\b(music_u|sessdata|bili_jct|bili_ticket|dedeuserid|buvid3|__csrf|nmtid|sdeviceid|_ntes_nuid|wnmcid|encseckey|params|cookie|set-cookie|authorization|proxy-authorization|access[_-]?token|refresh[_-]?token|id[_-]?token|csrf[_-]?token|token|password|passwd|passphrase|secret|client[_-]?secret|api[_-]?key|session[_-]?id|sessionid|session[_-]?key)\b["']?\s*[:=：]\s*(?:"[^"]*"|'[^']*'|[^\s,;&}\]]+)`)
 	wordSecretPattern     = regexp.MustCompile(`(?i)\b(token|password|passphrase|secret)\s+[A-Za-z0-9._~+/=-]{16,}`)
 )
 

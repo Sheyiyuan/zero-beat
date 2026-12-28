@@ -61,7 +61,19 @@ class _DeveloperLogCollectorsState
     if (!mounted) return;
     final log = ref.read(developerLogProvider);
     final notice = view.notice;
-    if (notice.isNotEmpty && notice != _lastPlayerNotice) {
+    final state = view.snapshot.state;
+    final enteredFailed =
+        state == PlaybackStatus.valueFailed &&
+        _lastPlaybackState != PlaybackStatus.valueFailed;
+    final noticeChanged = notice.isNotEmpty && notice != _lastPlayerNotice;
+    if (enteredFailed) {
+      final text = notice.isEmpty
+          ? '播放失败'
+          : notice.startsWith('播放失败')
+          ? notice
+          : '播放失败：$notice';
+      log.error('播放', text);
+    } else if (noticeChanged) {
       log.add(
         view.noticeLevel == 'error'
             ? DeveloperLogLevel.error
@@ -71,11 +83,6 @@ class _DeveloperLogCollectorsState
       );
     }
     _lastPlayerNotice = notice;
-    final state = view.snapshot.state;
-    if (state == PlaybackStatus.valueFailed &&
-        _lastPlaybackState != PlaybackStatus.valueFailed) {
-      log.error('播放', notice.isEmpty ? '播放失败' : '播放失败：$notice');
-    }
     _lastPlaybackState = state;
   }
 
