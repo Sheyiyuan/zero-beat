@@ -9,6 +9,7 @@ import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 import '../core/interruption_policy.dart';
 import '../core/audio_focus.dart';
 import '../shared/cover_art.dart';
+import '../shared/playback.dart';
 import 'floating_lyrics.dart';
 import 'mobile_prefs.dart';
 
@@ -105,6 +106,7 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
   int _lyricsOffsetMs = 0;
   List<LyricLine> _lyricsLines = const <LyricLine>[];
   String _publishedArtist = '';
+  String _publishedTitle = '';
   String _publishedSongId = '';
   int _publishedDurationMs = -1;
 
@@ -306,13 +308,16 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
         ? _lyricLineAt(positionMs)
         : '';
     final artist = lyric.isNotEmpty ? lyric : song.artist;
+    final title = songDisplayTitle(song);
     final durationMs = view.snapshot.durationMs;
     if (_publishedSongId == song.id &&
+        _publishedTitle == title &&
         _publishedArtist == artist &&
         _publishedDurationMs == durationMs) {
       return;
     }
     _publishedSongId = song.id;
+    _publishedTitle = title;
     _publishedArtist = artist;
     _publishedDurationMs = durationMs;
     final coverUrl = coverImageUrl(song.cover, edge: 512);
@@ -321,7 +326,7 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
     mediaItem.add(
       MediaItem(
         id: song.id,
-        title: song.title.isEmpty ? '未命名' : song.title,
+        title: title,
         artist: artist,
         album: song.album,
         duration: Duration(milliseconds: durationMs),
@@ -377,6 +382,7 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
       _lyricsLines = const <LyricLine>[];
       _lyricsGen++;
       _publishedSongId = '';
+      _publishedTitle = '';
       _publishedArtist = '';
       _publishedDurationMs = -1;
       mediaItem.add(null);

@@ -21,11 +21,15 @@ import 'session.dart';
 import 'song_actions.dart';
 import 'song_selection.dart';
 
-/// Whether [p] is a read-only imported browse/daily remote playlist that cannot
-/// accept newly added tracks.
+/// Whether [p] is a read-only imported browse/daily/collection/watch-later
+/// remote playlist that cannot accept newly added tracks.
 bool isReadOnlyRemotePlaylist(Playlist p) =>
     p.kind == PlaylistKind.valueRemote &&
-    (p.remoteId == 'daily' || p.remoteId.startsWith('browse:'));
+    (p.remoteId == 'daily' ||
+        p.remoteId.startsWith('browse:') ||
+        p.remoteId.startsWith('season:') ||
+        p.remoteId.startsWith('series:') ||
+        p.remoteId == 'watchlater');
 
 Future<BatchResult?> addSongs(
   BuildContext context,
@@ -941,7 +945,7 @@ class _ImportBodyState extends ConsumerState<ImportBody> {
                     for (final p in data)
                       ListTile(
                         title: Text(p.title),
-                        subtitle: Text('${p.count} 首'),
+                        subtitle: _RemotePlaylistSubtitle(playlist: p),
                         trailing: TextButton(
                           onPressed: importing.contains(p.id)
                               ? null
@@ -967,6 +971,50 @@ class _ImportBodyState extends ConsumerState<ImportBody> {
       ),
     ],
   );
+}
+
+class _RemotePlaylistSubtitle extends StatelessWidget {
+  const _RemotePlaylistSubtitle({required this.playlist});
+
+  final RemotePlaylist playlist;
+
+  @override
+  Widget build(BuildContext context) {
+    final countText = playlist.count > 0 || !playlist.readOnly
+        ? '${playlist.count} 首'
+        : '';
+    if (!playlist.readOnly) {
+      return Text(countText);
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (countText.isNotEmpty) ...[
+          Text(countText),
+          const SizedBox(width: 6),
+        ],
+        DecoratedBox(
+          key: ValueKey('remote-readonly-${playlist.id}'),
+          decoration: BoxDecoration(
+            color: context.zero.surfaceMuted,
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+            child: Text(
+              '只读',
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                color: context.zero.muted,
+                height: 1.3,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class LocalSearchBody extends ConsumerStatefulWidget {

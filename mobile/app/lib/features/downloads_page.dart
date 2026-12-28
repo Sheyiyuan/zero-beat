@@ -103,14 +103,17 @@ class _DownloadsBodyState extends ConsumerState<DownloadsBody> {
             context,
             action == 'delete_file' ? '删除音频文件' : '移除下载记录',
             action == 'delete_file'
-                ? '将删除「${entry.song?.title ?? d.songId}」的文件和下载记录。'
+                ? '将删除「${entry.song != null ? songDisplayTitle(entry.song!) : d.songId}」的文件和下载记录。'
                 : '文件会保留，播放时将不再优先使用这个下载文件。',
           )) {
             await api.downloadAction(action, songId: d.songId);
           }
         case 'share':
           await SharePlus.instance.share(
-            ShareParams(files: [XFile(d.path)], title: entry.song?.title),
+            ShareParams(
+              files: [XFile(d.path)],
+              title: entry.song != null ? songDisplayTitle(entry.song!) : null,
+            ),
           );
         case 'export':
         case 'save_as':
@@ -250,7 +253,7 @@ class _DownloadsBodyState extends ConsumerState<DownloadsBody> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            task.song.title,
+                            songDisplayTitle(task.song),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -381,7 +384,7 @@ class _DownloadsBodyState extends ConsumerState<DownloadsBody> {
           ? PlatformSourceIcon(source: entry.song!.source, size: 32)
           : const Icon(AppIcons.music),
       title: Text(
-        entry.song?.title ?? entry.download.songId,
+        entry.song != null ? songDisplayTitle(entry.song!) : entry.download.songId,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),

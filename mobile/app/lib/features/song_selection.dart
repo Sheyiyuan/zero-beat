@@ -166,12 +166,14 @@ class SongSelectionBar extends StatelessWidget {
 class SelectableSong extends ConsumerWidget {
   const SelectableSong({
     required this.song,
+    this.partCount = 0,
     this.onSelect,
     this.selected,
     this.queue,
     super.key,
   });
   final Song song;
+  final int partCount;
   final VoidCallback? onSelect;
   final bool? selected;
   final List<Song>? queue;
@@ -193,6 +195,7 @@ class SelectableSong extends ConsumerWidget {
         Expanded(
           child: SongTile(
             song: song,
+            partCount: partCount,
             selected: selection.selecting ? checked : selected ?? false,
             current: ref.watch(playerProvider).snapshot.current?.id == song.id,
             doubleTapToPlay: false,

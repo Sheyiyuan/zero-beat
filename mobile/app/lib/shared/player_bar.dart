@@ -708,14 +708,20 @@ class _PlayerBarState extends ConsumerState<PlayerBar> {
         ? formatClipRangeLabel(clip.startMs, clip.endMs)
         : null;
     String openLabel(Song? track) {
-      if (track == null || track.title.isEmpty) return '未在播放';
-      if (track.artist.isEmpty) return track.title;
-      return '${track.title}，${track.artist}';
+      if (track == null ||
+          (track.customTitle.trim().isEmpty && track.title.isEmpty)) {
+        return '未在播放';
+      }
+      final display = songDisplayTitle(track);
+      if (track.artist.isEmpty) return display;
+      return '$display，${track.artist}';
     }
 
     Widget titleFor(Song? track) {
-      final trackTitle = track?.title.isNotEmpty == true
-          ? track!.title
+      final trackTitle =
+          track != null &&
+              (track.customTitle.trim().isNotEmpty || track.title.isNotEmpty)
+          ? songDisplayTitle(track)
           : '未在播放';
       final trackArtist = track?.artist ?? '';
       return Column(
@@ -1183,8 +1189,10 @@ class _NowPlayingBodyState extends ConsumerState<NowPlayingBody> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              song?.title.isNotEmpty == true
-                                  ? song!.title
+                              song != null &&
+                                      (song.customTitle.trim().isNotEmpty ||
+                                          song.title.isNotEmpty)
+                                  ? songDisplayTitle(song)
                                   : '未在播放',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -1267,7 +1275,7 @@ class _NowPlayingBodyState extends ConsumerState<NowPlayingBody> {
                     onPrevious: transport.previous,
                     semanticsLabel: song == null
                         ? '未在播放'
-                        : '${song.title} 封面',
+                        : '${songDisplayTitle(song)} 封面',
                     travelExtent: coverSize + 32,
                     builder: (context, frame) => GestureDetector(
                       behavior: HitTestBehavior.opaque,
@@ -1317,8 +1325,11 @@ class _NowPlayingBodyState extends ConsumerState<NowPlayingBody> {
                   children: [
                     Expanded(
                       child: _NowPlayingTitle(
-                        title: song?.title.isNotEmpty == true
-                            ? song!.title
+                        title:
+                            song != null &&
+                                (song.customTitle.trim().isNotEmpty ||
+                                    song.title.isNotEmpty)
+                            ? songDisplayTitle(song)
                             : '未在播放',
                       ),
                     ),
@@ -1338,6 +1349,18 @@ class _NowPlayingBodyState extends ConsumerState<NowPlayingBody> {
                       ),
                   ],
                 ),
+                if (song != null &&
+                    song.customTitle.trim().isNotEmpty &&
+                    song.title.trim().isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    '原名：${song.title}',
+                    key: const Key('now-playing-original-title'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: context.zero.muted),
+                  ),
+                ],
                 if (song != null) ...[
                   const SizedBox(height: 4),
                   Row(

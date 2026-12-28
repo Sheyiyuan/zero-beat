@@ -12,6 +12,7 @@ import '../features/navigation.dart';
 import '../features/playlist_selection.dart';
 import '../features/session.dart';
 import '../features/song_actions.dart';
+import 'playback.dart';
 import 'song_tile.dart';
 
 class LibraryPane extends ConsumerStatefulWidget {
@@ -84,7 +85,7 @@ class _LibraryPaneState extends ConsumerState<LibraryPane>
   Future<void> _confirmAndRemoveSong(Song song) async {
     final confirmed = await confirmAction(
       context,
-      '从歌单移除「${song.title}」',
+      '从歌单移除「${songDisplayTitle(song)}」',
       '只从当前歌单移除，不会删除音频文件。',
     );
     if (!confirmed || !mounted) return;
@@ -336,7 +337,7 @@ class _LibraryPaneState extends ConsumerState<LibraryPane>
                                   : DismissDirection.endToStart,
                               confirmDismiss: (_) => confirmAction(
                                 context,
-                                '从歌单移除「${song.title}」',
+                                '从歌单移除「${songDisplayTitle(song)}」',
                                 '只从当前歌单移除，不会删除音频文件。',
                               ),
                               onDismissed: (_) => removeSong(song),

@@ -84,6 +84,8 @@ void main() {
       120,
       scrollable: find.byType(Scrollable).last,
     );
+    await tester.ensureVisible(find.text('多选此曲'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('多选此曲'));
     await tester.pumpAndSettle();
     expect(find.text('已选 1 首'), findsOneWidget);
@@ -108,6 +110,8 @@ void main() {
       120,
       scrollable: find.byType(Scrollable).last,
     );
+    await tester.ensureVisible(find.text('多选此曲'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('多选此曲'));
     await tester.pumpAndSettle();
     change(() => target = 'artist-b');
@@ -156,6 +160,8 @@ void main() {
       120,
       scrollable: find.byType(Scrollable).last,
     );
+    await tester.ensureVisible(find.text('多选此曲'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('多选此曲'));
     await tester.pumpAndSettle();
     expect(find.text('已选 1 首'), findsOneWidget);

@@ -1440,9 +1440,9 @@ class LyricBindingBody extends ConsumerStatefulWidget {
 
 class _LyricBindingBodyState extends ConsumerState<LyricBindingBody> {
   late final TextEditingController input = TextEditingController(
-    text: widget.song.title,
+    text: songDisplayTitle(widget.song),
   );
-  late String query = widget.song.title;
+  late String query = songDisplayTitle(widget.song);
   String filter = '';
 
   @override
@@ -1527,7 +1527,7 @@ class _LyricBindingBodyState extends ConsumerState<LyricBindingBody> {
                   children: [
                     for (final song in songs)
                       ListTile(
-                        title: Text(song.title),
+                        title: Text(songDisplayTitle(song)),
                         subtitle: song.artist.isEmpty
                             ? null
                             : Text(song.artist),
@@ -2171,7 +2171,7 @@ class _ClipEditorState extends ConsumerState<ClipEditor> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            widget.song.title,
+                            songDisplayTitle(widget.song),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.titleMedium,

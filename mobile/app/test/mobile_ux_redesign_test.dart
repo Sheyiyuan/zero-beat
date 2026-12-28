@@ -685,6 +685,7 @@ void main() {
         page: 2,
         cid: BigInt.zero,
         title: 'B 站测试 MV',
+        customTitle: '',
         artist: 'UP主',
         album: '',
         durationMs: 180000,

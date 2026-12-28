@@ -58,6 +58,12 @@ String errorText(Object error) {
   return text;
 }
 
+String songDisplayTitle(Song song) {
+  final custom = song.customTitle.trim();
+  if (custom.isNotEmpty) return custom;
+  return song.title.isNotEmpty ? song.title : '未命名';
+}
+
 Song songFromTrack(Track track) {
   return Song(
     id: track.id,
@@ -66,6 +72,7 @@ Song songFromTrack(Track track) {
     page: track.page,
     cid: track.cid,
     title: track.title,
+    customTitle: '',
     artist: track.artist,
     album: track.album,
     durationMs: track.durationMs,

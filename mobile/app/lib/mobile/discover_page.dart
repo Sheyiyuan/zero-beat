@@ -310,10 +310,13 @@ class _DiscoverRootTile extends StatelessWidget {
         ? CoverArt(cover: entry.cover, size: 36, radius: 8)
         : Icon(browseKindIcon(target?.kind), size: 22);
 
+    final title = entry.title.trim().isNotEmpty
+        ? entry.title
+        : browseKindLabel(target?.kind);
     Widget tile = ListTile(
       leading: leading,
       title: Text(
-        entry.title,
+        title,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
@@ -327,7 +330,7 @@ class _DiscoverRootTile extends StatelessWidget {
       trailing: const Icon(AppIcons.chevronRight, size: 18),
       onTap: target == null
           ? null
-          : () => openFeature(context, entry.title, BrowseBody(ref: target)),
+          : () => openFeature(context, title, BrowseBody(ref: target)),
     );
 
     if (attachDiscoverRadioId) {

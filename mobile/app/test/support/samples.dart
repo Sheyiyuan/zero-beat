@@ -14,6 +14,7 @@ const longBilibiliTitle =
 Song sampleSong({
   String id = 'song-1',
   String title = '示例歌曲',
+  String customTitle = '',
   String artist = '示例歌手',
   SourceID source = SourceID.valueNetease,
   int durationMs = 180000,
@@ -25,6 +26,7 @@ Song sampleSong({
     page: 1,
     cid: BigInt.zero,
     title: title,
+    customTitle: customTitle,
     artist: artist,
     album: '',
     durationMs: durationMs,

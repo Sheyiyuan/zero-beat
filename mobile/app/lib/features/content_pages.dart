@@ -51,9 +51,11 @@ Future<void> openAuthors(
       messenger?.hideCurrentSnackBar();
       if (!context.mounted) return;
       if (profiles.entries.isEmpty) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('没有可用的作者主页')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(authorsOnly ? '没有可用的作者主页' : '没有可用的作者、分 P 或合集信息'),
+          ),
+        );
         return;
       }
       BrowseEntry? chosen;
@@ -71,7 +73,14 @@ Future<void> openAuthors(
               children: [
                 for (final e in profiles.entries)
                   ListTile(
-                    title: Text(e.title),
+                    leading: e.cover.isNotEmpty
+                        ? CoverArt(cover: e.cover, size: 40, radius: 8)
+                        : Icon(browseKindIcon(e.ref?.kind), size: 22),
+                    title: Text(
+                      e.title.trim().isNotEmpty
+                          ? e.title
+                          : browseKindLabel(e.ref?.kind),
+                    ),
                     subtitle: e.subtitle.isEmpty ? null : Text(e.subtitle),
                     trailing: const Icon(AppIcons.chevronRight, size: 18),
                     onTap: () => Navigator.pop(sheetContext, e),
@@ -82,7 +91,10 @@ Future<void> openAuthors(
         );
       }
       if (context.mounted && chosen?.ref != null) {
-        await openFeature(context, chosen!.title, BrowseBody(ref: chosen.ref!));
+        final pageTitle = chosen!.title.trim().isNotEmpty
+            ? chosen.title.trim()
+            : browseKindLabel(chosen.ref!.kind);
+        await openFeature(context, pageTitle, BrowseBody(ref: chosen.ref!));
       }
     });
   } finally {
@@ -221,6 +233,40 @@ class ContentBody extends StatelessWidget {
   }
 }
 
+/// Chinese fallback label for a [BrowseKind].
+String browseKindLabel(BrowseKind? kind) {
+  if (kind == null) return '浏览';
+  return switch (kind.value) {
+    'artist' => '歌手主页',
+    'user' => '用户主页',
+    'user-programs' => '声音节目',
+    'radio' => '播客电台',
+    'radios' => '播客与电台',
+    'playlist' => '歌单',
+    'daily' => '每日推荐',
+    'radar' => '私人雷达',
+    'toplist' => '排行榜',
+    'fm' => '私人漫游',
+    'radio-sub' => '订阅的播客',
+    'radio-recommend' => '推荐播客',
+    'radio-categories' => '播客分类',
+    'radio-category' => '播客分类',
+    'radio-programs' => '电台节目',
+    'popular' => '热门视频',
+    'ranking' => '排行榜',
+    'region' => '分区热门',
+    'regions' => '更多分区',
+    'video-parts' => '视频分 P',
+    'season' => '合集',
+    'series' => '系列',
+    'favorite' => '收藏夹',
+    'collected' => '订阅的收藏夹与合集',
+    'watch-later' => '稍后再看',
+    'user-collections' => '合集与系列',
+    _ => '浏览',
+  };
+}
+
 /// Icon helper for a [BrowseKind] entry without a cover image.
 IconData browseKindIcon(BrowseKind? kind) {
   if (kind == null) return AppIcons.discover;
@@ -242,6 +288,16 @@ IconData browseKindIcon(BrowseKind? kind) {
   if (kind == BrowseKind.valueRegion || kind == BrowseKind.valueRegions) {
     return AppIcons.library;
   }
+  if (kind == BrowseKind.valueVideoParts) return AppIcons.ordered;
+  if (kind == BrowseKind.valueSeason ||
+      kind == BrowseKind.valueSeries ||
+      kind == BrowseKind.valueUserCollections) {
+    return AppIcons.library;
+  }
+  if (kind == BrowseKind.valueFavorite || kind == BrowseKind.valueCollected) {
+    return AppIcons.folder;
+  }
+  if (kind == BrowseKind.valueWatchLater) return AppIcons.queue;
   if (kind == BrowseKind.valuePlaylist) return AppIcons.queue;
   if (kind == BrowseKind.valueArtist ||
       kind == BrowseKind.valueUser ||
@@ -252,7 +308,7 @@ IconData browseKindIcon(BrowseKind? kind) {
 }
 
 bool _isBrowseImported(List<Playlist> playlists, BrowseRef target) {
-  final expectedRemoteId = switch (target.kind.value) {
+  final browseRemoteId = switch (target.kind.value) {
     'daily' => 'daily',
     'playlist' => target.id,
     _ =>
@@ -260,8 +316,18 @@ bool _isBrowseImported(List<Playlist> playlists, BrowseRef target) {
           ? 'browse:${target.kind.value}'
           : 'browse:${target.kind.value}:${target.id}',
   };
+  final expectedRemoteIds = <String>{
+    browseRemoteId,
+    if (target.kind == BrowseKind.valueSeason && target.id.isNotEmpty)
+      'season:${target.id}',
+    if (target.kind == BrowseKind.valueSeries && target.id.isNotEmpty)
+      'series:${target.id}',
+    if (target.kind == BrowseKind.valueFavorite && target.id.isNotEmpty)
+      target.id,
+    if (target.kind == BrowseKind.valueWatchLater) 'watchlater',
+  };
   return playlists.any(
-    (p) => p.source == target.source && p.remoteId == expectedRemoteId,
+    (p) => p.source == target.source && expectedRemoteIds.contains(p.remoteId),
   );
 }
 
@@ -304,7 +370,12 @@ class _RelatedPane extends ConsumerWidget {
                   itemCount: songs.length + 1,
                   itemBuilder: (context, index) {
                     if (index == 0) return const SongSelectionBar();
-                    return FeatureSong(song: songs[index - 1], queue: songs);
+                    final candidate = data.candidates[index - 1];
+                    return FeatureSong(
+                      song: songs[index - 1],
+                      partCount: candidate.track.partCount,
+                      queue: songs,
+                    );
                   },
                 );
         },
@@ -1196,6 +1267,7 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
   String _notice = '';
   bool _importable = false;
   bool _importing = false;
+  bool _enqueuing = false;
   bool _startingFm = false;
   int _page = 0;
   bool _hasMore = true;
@@ -1281,17 +1353,53 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
     try {
       await perform(context, () async {
         final api = ref.read(coreApiProvider);
-        await api.importBrowse(widget.ref, title: _title);
+        final effectiveTitle = _title.trim().isNotEmpty
+            ? _title.trim()
+            : browseKindLabel(widget.ref.kind);
+        await api.importBrowse(widget.ref, title: effectiveTitle);
         await ref.read(libraryProvider.notifier).refresh();
         if (mounted) {
-          final label = _title.isNotEmpty ? _title : widget.ref.kind.value;
           ScaffoldMessenger.of(context)
             ..hideCurrentSnackBar()
-            ..showSnackBar(SnackBar(content: Text('已将「$label」加入曲库')));
+            ..showSnackBar(SnackBar(content: Text('已将「$effectiveTitle」加入曲库')));
         }
       });
     } finally {
       if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  Future<void> _enqueueAll(List<Song> songs) async {
+    if (_enqueuing || songs.isEmpty) return;
+    setState(() => _enqueuing = true);
+    try {
+      await perform(context, () async {
+        final api = ref.read(coreApiProvider);
+        if (api is CoreFeatureTransport) {
+          final result = await api.batch('enqueue', songs: songs);
+          if (mounted) {
+            final message = result.failed.isEmpty
+                ? '已将 ${result.succeeded.length} 首加入播放队列'
+                : '已加入 ${result.succeeded.length} 首，失败 ${result.failed.length} 首：${result.failed.first.error}';
+            ScaffoldMessenger.of(context)
+              ..hideCurrentSnackBar()
+              ..showSnackBar(SnackBar(content: Text(message)));
+          }
+        } else {
+          for (final song in songs) {
+            await api.enqueue(song);
+          }
+          if (mounted) {
+            ScaffoldMessenger.of(context)
+              ..hideCurrentSnackBar()
+              ..showSnackBar(
+                SnackBar(content: Text('已将 ${songs.length} 首加入播放队列')),
+              );
+          }
+        }
+      });
+    } finally {
+      if (mounted) setState(() => _enqueuing = false);
     }
   }
 
@@ -1347,6 +1455,9 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
     final playlists = ref.watch(libraryProvider.select((s) => s.playlists));
     final alreadyImported = _isBrowseImported(playlists, widget.ref);
     final showActions = isFm || hasTracks || _importable;
+    final headerTitle = _title.trim().isNotEmpty
+        ? _title.trim()
+        : browseKindLabel(widget.ref.kind);
 
     return SongSelectionScope(
       target: (widget.ref.source, widget.ref.kind, widget.ref.id),
@@ -1369,7 +1480,7 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
             ),
             children: [
               if (_notice.isNotEmpty) _NoticeBanner(text: _notice),
-              if (_title.isNotEmpty ||
+              if (headerTitle.isNotEmpty ||
                   _description.isNotEmpty ||
                   _cover.isNotEmpty ||
                   showActions)
@@ -1379,7 +1490,7 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       if (_cover.isNotEmpty ||
-                          _title.isNotEmpty ||
+                          headerTitle.isNotEmpty ||
                           _description.isNotEmpty)
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1392,9 +1503,9 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  if (_title.isNotEmpty)
+                                  if (headerTitle.isNotEmpty)
                                     Text(
-                                      _title,
+                                      headerTitle,
                                       style: Theme.of(
                                         context,
                                       ).textTheme.headlineSmall,
@@ -1402,7 +1513,7 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
                                   if (_description.isNotEmpty)
                                     Padding(
                                       padding: EdgeInsets.only(
-                                        top: _title.isNotEmpty ? 8 : 0,
+                                        top: headerTitle.isNotEmpty ? 8 : 0,
                                       ),
                                       child: Text(
                                         _description,
@@ -1443,7 +1554,7 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
                                 icon: const Icon(AppIcons.refresh, size: 17),
                                 label: const Text('换一批'),
                               ),
-                            ] else if (hasTracks)
+                            ] else if (hasTracks) ...[
                               MergeSemantics(
                                 child: Semantics(
                                   identifier: SemanticsIds.browsePlayAll,
@@ -1462,6 +1573,15 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
                                   ),
                                 ),
                               ),
+                              FilledButton.tonalIcon(
+                                key: const Key('browse-enqueue-all'),
+                                onPressed: _enqueuing
+                                    ? null
+                                    : () => _enqueueAll(allPageSongs),
+                                icon: const Icon(AppIcons.queue, size: 17),
+                                label: const Text('全部入队'),
+                              ),
+                            ],
                             if (_importable)
                               MergeSemantics(
                                 child: Semantics(
@@ -1498,6 +1618,7 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
                 if (e.track != null)
                   FeatureSong(
                     song: songFromTrack(e.track!),
+                    partCount: e.track!.partCount,
                     queue: allPageSongs,
                   )
                 else if (e.ref != null)
@@ -1518,7 +1639,9 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
                             ),
                           ),
                     title: Text(
-                      e.title,
+                      e.title.trim().isNotEmpty
+                          ? e.title
+                          : browseKindLabel(e.ref?.kind),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -1532,7 +1655,9 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
                     trailing: const Icon(AppIcons.chevronRight, size: 18),
                     onTap: () => openFeature(
                       context,
-                      e.title,
+                      e.title.trim().isNotEmpty
+                          ? e.title
+                          : browseKindLabel(e.ref?.kind),
                       BrowseBody(ref: e.ref!),
                     ),
                   ),
@@ -1599,7 +1724,9 @@ class BrowseRootsBody extends ConsumerWidget {
                           ),
                         ),
                   title: Text(
-                    e.title,
+                    e.title.trim().isNotEmpty
+                        ? e.title
+                        : browseKindLabel(e.ref?.kind),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -1629,7 +1756,9 @@ class BrowseRootsBody extends ConsumerWidget {
                       ? null
                       : () => openFeature(
                           context,
-                          e.title,
+                          e.title.trim().isNotEmpty
+                              ? e.title
+                              : browseKindLabel(e.ref?.kind),
                           BrowseBody(ref: e.ref!),
                         ),
                 ),
@@ -1672,11 +1801,18 @@ class PageControls extends StatelessWidget {
 }
 
 class FeatureSong extends StatelessWidget {
-  const FeatureSong({required this.song, this.queue, super.key});
+  const FeatureSong({
+    required this.song,
+    this.partCount = 0,
+    this.queue,
+    super.key,
+  });
 
   final Song song;
+  final int partCount;
   final List<Song>? queue;
 
   @override
-  Widget build(BuildContext context) => SelectableSong(song: song, queue: queue);
+  Widget build(BuildContext context) =>
+      SelectableSong(song: song, partCount: partCount, queue: queue);
 }

@@ -175,9 +175,40 @@ class _PlaylistBadge extends StatelessWidget {
   }
 }
 
+/// Subtle pill badge showing the total part count for multi-part videos
+/// (e.g. `[3P]`).
+class PartCountPill extends StatelessWidget {
+  const PartCountPill({required this.partCount, super.key});
+
+  final int partCount;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: context.zero.accentSoft,
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+        child: Text(
+          '[${partCount}P]',
+          style: TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+            color: context.zero.accent,
+            height: 1.3,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class SongTile extends StatelessWidget {
   const SongTile({
     required this.song,
+    this.partCount = 0,
     this.selected = false,
     this.current = false,
     this.onTap,
@@ -191,6 +222,7 @@ class SongTile extends StatelessWidget {
   });
 
   final Song song;
+  final int partCount;
   final bool selected;
   final bool current;
   final VoidCallback? onTap;
@@ -203,9 +235,11 @@ class SongTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final displayTitle = songDisplayTitle(song);
     final parts = <String>[
       if (current) '正在播放',
-      song.title,
+      displayTitle,
+      if (partCount > 1) '共 $partCount 个分 P',
       if (song.artist.isNotEmpty) song.artist,
       sourceLabel(song.source),
       if (song.durationMs > 0) formatClock(song.durationMs),
@@ -247,7 +281,7 @@ class SongTile extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            song.title,
+                            displayTitle,
                             key: ValueKey('title-${song.id}'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -269,6 +303,13 @@ class SongTile extends StatelessWidget {
                                 source: song.source,
                                 size: 16,
                               ),
+                              if (partCount > 1) ...[
+                                const SizedBox(width: 6),
+                                PartCountPill(
+                                  key: ValueKey('song-parts-${song.id}'),
+                                  partCount: partCount,
+                                ),
+                              ],
                               if (subtitleText.isNotEmpty) ...[
                                 const SizedBox(width: 6),
                                 Expanded(

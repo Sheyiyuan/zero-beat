@@ -138,7 +138,7 @@ bool _looksLikeLink(String text) {
   final trimmed = text.trim();
   if (trimmed.isEmpty) return false;
   return RegExp(
-    r'^(https?://|b23\.tv/|www\.bilibili\.com/|m\.bilibili\.com/|bilibili\.com/|music\.163\.com/|y\.music\.163\.com/|BV[0-9A-Za-z]{10}\b|netease:|bilibili:)',
+    r'^(https?://|b23\.tv/|www\.bilibili\.com/|m\.bilibili\.com/|space\.bilibili\.com/|bilibili\.com/|music\.163\.com/|y\.music\.163\.com/|BV[0-9A-Za-z]{10}\b|netease:|bilibili:)',
     caseSensitive: false,
   ).hasMatch(trimmed);
 }
@@ -443,9 +443,13 @@ Future<void> openSearchLink(
     final link = await api.openLink(value.trim());
     if (!context.mounted) return;
     if (link.matched && link.kind == 'browse') {
-      final target = await api.parseBrowse(value);
+      final target = link.browseRef ?? await api.parseBrowse(value);
       if (context.mounted) {
-        await openFeature(context, '浏览', BrowseBody(ref: target));
+        await openFeature(
+          context,
+          browseKindLabel(target.kind),
+          BrowseBody(ref: target),
+        );
       }
     } else {
       await ref.read(searchProvider.notifier).openLink(value, resolved: link);
@@ -873,8 +877,13 @@ class _SearchBodyState extends ConsumerState<SearchBody> {
                 const SizedBox.shrink()
           else ...[
             if (programSongs.isNotEmpty) const SongSelectionBar(),
-            for (final song in programSongs)
-              FeatureSong(song: song, queue: programSongs),
+            for (final entry in entries)
+              if (entry.track != null)
+                FeatureSong(
+                  song: songFromTrack(entry.track!),
+                  partCount: entry.track!.partCount,
+                  queue: programSongs,
+                ),
           ],
           if (entries.isNotEmpty && search.typedHasMore)
             Padding(
@@ -980,6 +989,7 @@ class _ResultRow extends ConsumerWidget {
     final song = songFromTrack(candidate.track);
     return SelectableSong(
       song: song,
+      partCount: candidate.track.partCount,
       selected: selected,
       onSelect: () => ref.read(searchProvider.notifier).select(index),
       queue: queue,

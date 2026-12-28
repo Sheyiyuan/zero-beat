@@ -497,6 +497,7 @@ void main() {
       page: 1,
       cid: BigInt.zero,
       title: '示例歌曲',
+      customTitle: '',
       artist: '示例歌手',
       album: '',
       durationMs: 0,
