@@ -75,9 +75,15 @@
         <package android:name="com.bilibili.app.in"/>
         <package android:name="com.bilibili.app.blue"/>
         <package android:name="tv.danmaku.bilibilihd"/>
+        <package android:name="com.netease.cloudmusic"/>
+        <package android:name="com.netease.cloudmusic.lite"/>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
             <data android:scheme="bilibili"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="orpheus"/>
         </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>

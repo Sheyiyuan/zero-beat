@@ -697,12 +697,12 @@ void main() {
         title: '网易云单曲',
       );
       expect(
-        songActionsFor(biliSong).any((a) => a.id == 'open-bilibili'),
+        songActionsFor(biliSong).any((a) => a.id == 'open-source'),
         isTrue,
       );
       expect(
-        songActionsFor(neSong).any((a) => a.id == 'open-bilibili'),
-        isFalse,
+        songActionsFor(neSong).any((a) => a.id == 'open-source'),
+        isTrue,
       );
 
       final opened = <String>[];
@@ -726,10 +726,10 @@ void main() {
 
       await tester.tap(find.byType(SongActions).last);
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('在 B 站打开视频'));
-      expect(find.text('在 B 站打开视频'), findsOneWidget);
+      await tester.ensureVisible(find.text('在来源打开'));
+      expect(find.text('在来源打开'), findsOneWidget);
 
-      await tester.tap(find.text('在 B 站打开视频'));
+      await tester.tap(find.text('在来源打开'));
       await tester.pumpAndSettle();
 
       expect(opened, ['https://www.bilibili.com/video/BV1xx411c7mD?p=2&t=42']);

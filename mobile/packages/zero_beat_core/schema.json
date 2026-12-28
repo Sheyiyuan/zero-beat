@@ -990,6 +990,10 @@
         "type": "int"
       },
       {
+        "name": "PartCount",
+        "type": "int"
+      },
+      {
         "name": "CID",
         "type": "int64"
       },

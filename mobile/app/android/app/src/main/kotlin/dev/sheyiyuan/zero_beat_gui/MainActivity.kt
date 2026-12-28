@@ -62,56 +62,18 @@ class MainActivity : AudioServiceActivity() {
                     openDataDir(result)
                 }
                 "openExternalUrl" -> {
-                    val raw = call.argument<String>("url")?.trim().orEmpty()
-                    val webUri = Uri.parse(raw)
-                    if (webUri.scheme != "http" && webUri.scheme != "https") {
-                        result.error("invalid_url", "不支持的链接格式", null)
-                        return@setMethodCallHandler
-                    }
-                    val appRaw = call.argument<String>("appUrl")?.trim().orEmpty()
-                    val appUri = if (appRaw.isNotEmpty()) Uri.parse(appRaw) else null
-                    val preferredPackages = call.argument<List<String>>("preferredPackages").orEmpty()
-
-                    fun tryLaunch(intent: Intent): Boolean {
-                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        if (intent.resolveActivity(packageManager) == null) return false
-                        return try {
-                            startActivity(intent)
-                            true
-                        } catch (_: android.content.ActivityNotFoundException) {
-                            false
-                        }
-                    }
-
-                    // 1. Prefer an installed official Bilibili client directly (no browser detour).
-                    for (pkg in preferredPackages) {
-                        if (tryLaunch(Intent(Intent.ACTION_VIEW, webUri).setPackage(pkg))) {
-                            result.success(null)
-                            return@setMethodCallHandler
-                        }
-                        if (appUri != null && appUri.scheme == "bilibili" &&
-                            tryLaunch(Intent(Intent.ACTION_VIEW, appUri).setPackage(pkg))
-                        ) {
-                            result.success(null)
-                            return@setMethodCallHandler
-                        }
-                    }
-                    // 2. Fallback to any client handling the bilibili:// scheme (e.g. third-party apps).
-                    if (appUri != null && appUri.scheme == "bilibili" &&
-                        tryLaunch(Intent(Intent.ACTION_VIEW, appUri))
-                    ) {
-                        result.success(null)
-                        return@setMethodCallHandler
-                    }
-                    // 3. No client installed; open the web URL in the browser.
-                    try {
-                        startActivity(
-                            Intent(Intent.ACTION_VIEW, webUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                        result.success(null)
-                    } catch (_: android.content.ActivityNotFoundException) {
-                        result.error("no_handler", "未找到可打开该链接的应用", null)
-                    }
+                    openExternalUrl(
+                        raw = call.argument<String>("url")?.trim().orEmpty(),
+                        appRaw = call.argument<String>("appUrl")?.trim().orEmpty(),
+                        preferredPackages = call.argument<List<String>>("preferredPackages").orEmpty(),
+                        result = result,
+                    )
+                }
+                "openLocalLocation" -> {
+                    openLocalLocation(
+                        rawPath = call.argument<String>("path")?.trim().orEmpty(),
+                        result = result,
+                    )
                 }
                 else -> result.notImplemented()
             }
@@ -243,6 +205,174 @@ class MainActivity : AudioServiceActivity() {
             }
         }
         result.error("no_handler", "未找到可打开数据目录的文件管理器", null)
+    }
+
+    private fun openExternalUrl(
+        raw: String,
+        appRaw: String,
+        preferredPackages: List<String>,
+        result: MethodChannel.Result,
+    ) {
+        val webUri = Uri.parse(raw)
+        if (webUri.scheme != "http" && webUri.scheme != "https") {
+            result.error("invalid_url", "不支持的链接格式", null)
+            return
+        }
+        val appUri = if (appRaw.isNotEmpty()) Uri.parse(appRaw) else null
+        val allowedAppSchemes = setOf("bilibili", "orpheus")
+        val hasAllowedAppScheme = appUri != null && appUri.scheme in allowedAppSchemes
+
+        fun tryLaunch(intent: Intent): Boolean {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (intent.resolveActivity(packageManager) == null) return false
+            return try {
+                startActivity(intent)
+                true
+            } catch (_: ActivityNotFoundException) {
+                false
+            }
+        }
+
+        // 1. Prefer an installed official source client directly (no browser detour).
+        for (pkg in preferredPackages) {
+            if (hasAllowedAppScheme && appUri!!.scheme == "orpheus") {
+                if (tryLaunch(Intent(Intent.ACTION_VIEW, appUri).setPackage(pkg))) {
+                    result.success(null)
+                    return
+                }
+                if (tryLaunch(Intent(Intent.ACTION_VIEW, webUri).setPackage(pkg))) {
+                    result.success(null)
+                    return
+                }
+            } else {
+                if (tryLaunch(Intent(Intent.ACTION_VIEW, webUri).setPackage(pkg))) {
+                    result.success(null)
+                    return
+                }
+                if (hasAllowedAppScheme &&
+                    tryLaunch(Intent(Intent.ACTION_VIEW, appUri).setPackage(pkg))
+                ) {
+                    result.success(null)
+                    return
+                }
+            }
+        }
+        // 2. Fallback to any client handling the deep-link scheme.
+        if (hasAllowedAppScheme && tryLaunch(Intent(Intent.ACTION_VIEW, appUri))) {
+            result.success(null)
+            return
+        }
+        // 3. No client installed; open the web URL in the browser.
+        try {
+            startActivity(
+                Intent(Intent.ACTION_VIEW, webUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            result.success(null)
+        } catch (_: ActivityNotFoundException) {
+            result.error("no_handler", "未找到可打开该链接的应用", null)
+        }
+    }
+
+    private fun openLocalLocation(rawPath: String, result: MethodChannel.Result) {
+        if (rawPath.isEmpty()) {
+            result.error("invalid_path", "未找到该本地曲目的文件位置", null)
+            return
+        }
+        val grantFlags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
+        val candidates = mutableListOf<Intent>()
+
+        fun addDirIntents(uri: Uri) {
+            candidates.add(
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+                    addFlags(grantFlags)
+                }
+            )
+            candidates.add(
+                Intent(Intent.ACTION_VIEW, uri).apply {
+                    addFlags(grantFlags)
+                }
+            )
+        }
+
+        if (rawPath.startsWith("content://")) {
+            val uri = Uri.parse(rawPath)
+            if (DocumentsContract.isTreeUri(uri)) {
+                val treeDocId = DocumentsContract.getTreeDocumentId(uri)
+                val targetDocId = if (DocumentsContract.isDocumentUri(this, uri)) {
+                    val docId = DocumentsContract.getDocumentId(uri)
+                    val afterColon = docId.substringAfter(':', "")
+                    if (afterColon.contains('/')) docId.substringBeforeLast('/') else treeDocId
+                } else {
+                    treeDocId
+                }
+                addDirIntents(DocumentsContract.buildDocumentUriUsingTree(uri, targetDocId))
+                uri.authority?.let { authority ->
+                    addDirIntents(DocumentsContract.buildDocumentUri(authority, targetDocId))
+                }
+            }
+            addDirIntents(uri)
+        } else {
+            val fsPath = if (rawPath.startsWith("file://")) {
+                Uri.parse(rawPath).path.orEmpty()
+            } else {
+                rawPath
+            }
+            val file = File(fsPath)
+            val targetDir = (if (file.isDirectory) file else file.parentFile ?: file).let {
+                try { it.canonicalFile } catch (_: Exception) { it }
+            }
+            val appFilesDir = try { filesDir.canonicalFile } catch (_: Exception) { filesDir }
+            if (targetDir.path == appFilesDir.path ||
+                targetDir.path.startsWith("${appFilesDir.path}${File.separator}")
+            ) {
+                setDataDirProviderEnabled(true)
+                val authority = "${packageName}.documents"
+                val rel = targetDir.path
+                    .removePrefix(appFilesDir.path)
+                    .trimStart(File.separatorChar)
+                    .replace(File.separatorChar, '/')
+                val docId = if (rel.isEmpty()) {
+                    ZeroDataDocumentsProvider.ROOT_DOC_ID
+                } else {
+                    "${ZeroDataDocumentsProvider.ROOT_DOC_ID}/$rel"
+                }
+                addDirIntents(DocumentsContract.buildDocumentUri(authority, docId))
+                addDirIntents(
+                    DocumentsContract.buildDocumentUri(authority, ZeroDataDocumentsProvider.ROOT_DOC_ID)
+                )
+            } else {
+                val extRoot = try {
+                    Environment.getExternalStorageDirectory().canonicalFile
+                } catch (_: Exception) {
+                    Environment.getExternalStorageDirectory()
+                }
+                val extAuthority = "com.android.externalstorage.documents"
+                if (targetDir.path == extRoot.path ||
+                    targetDir.path.startsWith("${extRoot.path}${File.separator}")
+                ) {
+                    val rel = targetDir.path
+                        .removePrefix(extRoot.path)
+                        .trimStart(File.separatorChar)
+                        .replace(File.separatorChar, '/')
+                    addDirIntents(DocumentsContract.buildDocumentUri(extAuthority, "primary:$rel"))
+                }
+                addDirIntents(DocumentsContract.buildRootUri(extAuthority, "primary"))
+            }
+        }
+
+        for (intent in candidates) {
+            try {
+                startActivity(intent)
+                result.success(null)
+                return
+            } catch (_: ActivityNotFoundException) {
+                // Try the next file manager intent shape.
+            } catch (_: SecurityException) {
+                // Try the next file manager intent shape.
+            }
+        }
+        result.error("no_handler", "未找到可打开本地目录的文件管理器", null)
     }
 
     private fun background(result: MethodChannel.Result, work: () -> Any?) {
