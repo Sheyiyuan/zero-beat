@@ -26,6 +26,9 @@ func TestParseKey(t *testing.T) {
 		{"ctrl+space", "", KeySpace, ModCtrl},
 		{"+", "+", '+', 0},
 		{"D", "D", 'D', 0},
+		{"f2", "", KeyF2, 0},
+		{"F2", "", KeyF2, 0},
+		{"ctrl+o", "", 'o', ModCtrl},
 	}
 	for _, c := range cases {
 		got, err := ParseKey(c.raw)
@@ -71,6 +74,38 @@ func TestDefaultBindings(t *testing.T) {
 	}
 	if !km.Match(LyricsView, Key{Code: 'l', Mod: ModCtrl}) {
 		t.Fatal("歌词应保留 ctrl+l 备选")
+	}
+	if !km.Match(VideoParts, key("P", 'P')) || !km.Match(VideoParts, Key{Code: 'p', Text: "P"}) || km.Match(VideoParts, key("p", 'p')) {
+		t.Fatal("video_parts 默认应为大写 P 且不抢占小写 p")
+	}
+	if !km.Match(EditAlias, Key{Code: KeyF2}) || km.Label(EditAlias) != "f2" {
+		t.Fatalf("edit_alias 默认应为 f2，实际 label=%q", km.Label(EditAlias))
+	}
+	if !km.Match(OpenSource, Key{Code: 'o', Mod: ModCtrl}) || km.Match(OpenSource, key("o", 'o')) || km.Match(OpenSource, key("O", 'O')) {
+		t.Fatal("open_source 默认应为 ctrl+o 且不抢占 o / O")
+	}
+	if len(km.Keys(Discover)) != 0 || len(km.Keys(LibraryView)) != 0 {
+		t.Fatalf("discover 与 library_view 默认应无裸键: discover=%v library_view=%v", km.Keys(Discover), km.Keys(LibraryView))
+	}
+}
+
+func TestCustomDiscoverAndLibraryView(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "keymap.toml")
+	if err := os.WriteFile(path, []byte(`[keys]
+discover = ["3"]
+library_view = ["1"]
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	km, warnings, err := LoadWithWarnings(path)
+	if err != nil {
+		t.Fatalf("自定义 discover/library_view 失败: %v", err)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("不应产生冲突告警: %v", warnings)
+	}
+	if !km.Match(Discover, key("3", '3')) || !km.Match(LibraryView, key("1", '1')) {
+		t.Fatal("自定义 discover / library_view 未生效")
 	}
 }
 

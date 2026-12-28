@@ -1,0 +1,316 @@
+package session
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/sheyiyuan/zero-beat/core/app"
+	"github.com/sheyiyuan/zero-beat/core/source"
+	"github.com/sheyiyuan/zero-beat/core/store"
+)
+
+type PlaylistEdit struct {
+	ID, Title, Kind, Path string
+	LocalOnly             bool
+	Refs                  []string
+}
+
+func (f *Features) CreatePlaylist(ctx context.Context, in PlaylistEdit) (store.Playlist, error) {
+	return feature(f, ctx, func(context.Context) (store.Playlist, error) {
+		if strings.TrimSpace(in.Title) == "" {
+			return store.Playlist{}, fmt.Errorf("歌单名不能为空")
+		}
+		var p store.Playlist
+		var err error
+		switch in.Kind {
+		case "mixin":
+			p, err = f.s.svc.CreateMixin(in.Title, in.Refs)
+		case "local", "":
+			if in.LocalOnly {
+				p, err = f.s.svc.CreateLocalOnlyPlaylist(in.Title)
+			} else {
+				p, err = f.s.svc.CreatePlaylist(in.Title)
+			}
+		default:
+			return p, ErrUnsupported
+		}
+		if err == nil {
+			f.changed("library.changed")
+		}
+		return p, err
+	})
+}
+
+func (f *Features) EditPlaylist(ctx context.Context, action string, in PlaylistEdit) (store.Playlist, error) {
+	return feature(f, ctx, func(ctx context.Context) (store.Playlist, error) {
+		var p store.Playlist
+		var err error
+		switch action {
+		case "rename":
+			if strings.TrimSpace(in.Title) == "" {
+				return p, fmt.Errorf("歌单名不能为空")
+			}
+			err = f.s.svc.RenamePlaylist(in.ID, in.Title)
+		case "delete":
+			err = f.s.svc.DeletePlaylistCompletely(in.ID)
+		case "unlock":
+			p, err = f.s.svc.UnlockPlaylist(in.ID)
+		case "refs":
+			err = f.s.svc.SetMixinRefs(in.ID, in.Refs)
+		case "refresh":
+			p, err = f.s.store.Playlist(in.ID)
+			if err == nil {
+				_, _, err = f.s.svc.PlaylistSongs(ctx, p, true)
+			}
+		default:
+			return p, ErrUnsupported
+		}
+		if err == nil {
+			f.changed("library.changed")
+		}
+		return p, err
+	})
+}
+
+func (f *Features) MixinRefs(ctx context.Context, id string) ([]store.Playlist, error) {
+	return feature(f, ctx, func(context.Context) ([]store.Playlist, error) { return f.s.svc.MixinRefs(id) })
+}
+
+func (f *Features) RemotePlaylists(ctx context.Context, id string, write bool) ([]source.Playlist, error) {
+	return feature(f, ctx, func(ctx context.Context) ([]source.Playlist, error) {
+		if write {
+			return f.s.svc.CloudPlaylists(ctx, source.ID(id))
+		}
+		return f.s.svc.RemoteFolders(ctx, source.ID(id))
+	})
+}
+
+func (f *Features) ImportPlaylist(ctx context.Context, p source.Playlist) (store.Playlist, error) {
+	return feature(f, ctx, func(ctx context.Context) (store.Playlist, error) {
+		p2, err := f.s.svc.ImportRemotePlaylist(p)
+		if err == nil {
+			_, _, err = f.s.svc.PlaylistSongs(ctx, p2, true)
+			f.changed("library.changed")
+		}
+		return p2, err
+	})
+}
+
+// ImportBrowse 把可导入的发现/浏览页面作为远端或动态歌单加入曲库并同步曲目。
+func (f *Features) ImportBrowse(ctx context.Context, ref source.BrowseRef, title string) (store.Playlist, error) {
+	return feature(f, ctx, func(ctx context.Context) (store.Playlist, error) {
+		p, err := f.s.svc.ImportBrowsePlaylist(ctx, ref, title)
+		if err != nil {
+			return store.Playlist{}, err
+		}
+		_, syncErr := f.s.svc.PreparePlaylist(ctx, p, true)
+		if refreshed, rerr := f.s.store.Playlist(p.ID); rerr == nil {
+			p = refreshed
+		}
+		f.changed("library.changed")
+		return p, syncErr
+	})
+}
+
+func (f *Features) Folder(ctx context.Context, action, id, path string) (app.LibraryScan, error) {
+	return feature(f, ctx, func(ctx context.Context) (app.LibraryScan, error) {
+		var out app.LibraryScan
+		var err error
+		switch action {
+		case "add":
+			_, out, err = f.s.svc.AddLocalFolderContext(ctx, path)
+		case "rescan":
+			out, err = f.s.svc.RescanLibraryContext(ctx, id)
+		case "replace":
+			out, err = f.s.svc.SetLibraryRootContext(ctx, id, path)
+		default:
+			return out, ErrUnsupported
+		}
+		f.changed("library.changed")
+		return out, err
+	})
+}
+
+func (f *Features) LocalSearch(ctx context.Context, query, playlistID string) ([]store.Song, error) {
+	return feature(f, ctx, func(ctx context.Context) ([]store.Song, error) {
+		var songs []store.Song
+		var err error
+		if playlistID == "" {
+			songs, err = f.s.svc.SearchSongs(query, 10000)
+		} else {
+			p, e := f.s.store.Playlist(playlistID)
+			if e != nil {
+				return nil, e
+			}
+			songs, _, err = f.s.svc.PlaylistSongs(ctx, p, false)
+		}
+		if err != nil {
+			return nil, err
+		}
+		q := strings.ToLower(strings.TrimSpace(query))
+		out := []store.Song{}
+		for _, song := range songs {
+			if q == "" || strings.Contains(strings.ToLower(song.Title+" "+song.CustomTitle+" "+song.Artist+" "+song.Album), q) {
+				out = append(out, song)
+			}
+		}
+		return out, nil
+	})
+}
+
+// Selection is resolved once before a batch. PlaylistID means the entire expanded
+// playlist, irrespective of the UI's loaded page count.
+type Selection struct {
+	PlaylistID string
+	Songs      []store.Song
+}
+
+type BatchItem struct{ SongID, Error string }
+
+type BatchResult struct {
+	Succeeded, Skipped []string
+	Failed             []BatchItem
+}
+
+func (f *Features) selection(ctx context.Context, in Selection) ([]store.Song, error) {
+	if in.PlaylistID != "" {
+		p, err := f.s.store.Playlist(in.PlaylistID)
+		if err != nil {
+			return nil, err
+		}
+		songs, _, err := f.s.svc.PlaylistSongs(ctx, p, false)
+		return append([]store.Song(nil), songs...), err
+	}
+	out := make([]store.Song, 0, len(in.Songs))
+	seen := map[string]bool{}
+	for _, raw := range in.Songs {
+		song := store.NormalizeSong(raw)
+		if song.ID == "" {
+			return nil, fmt.Errorf("曲目无效")
+		}
+		if !seen[song.ID] {
+			out = append(out, song)
+			seen[song.ID] = true
+		}
+	}
+	return out, nil
+}
+
+// mirrorCloudSong 把刚写入云端的歌补进已导入的本地镜像。
+// 平台歌单详情有缓存，只等下次刷新会让新歌迟迟不出现。
+func (f *Features) mirrorCloudSong(song store.Song, remoteID string) {
+	if f.s.store == nil || remoteID == "" || app.IsReadOnlyRemoteID(remoteID) {
+		return
+	}
+	lists, err := f.s.store.ListPlaylists()
+	if err != nil {
+		return
+	}
+	song = store.NormalizeSong(song)
+	for _, p := range lists {
+		if p.Kind != "remote" || p.Frozen || p.RemoteID != remoteID || p.Source != song.Source {
+			continue
+		}
+		_ = f.s.svc.AddSongToPlaylist(p.ID, song)
+	}
+}
+
+func (f *Features) Batch(ctx context.Context, action, target string, in Selection) (BatchResult, error) {
+	return feature(f, ctx, func(ctx context.Context) (BatchResult, error) {
+		out := BatchResult{Succeeded: []string{}, Skipped: []string{}, Failed: []BatchItem{}}
+		songs, err := f.selection(ctx, in)
+		if err != nil {
+			return out, err
+		}
+		if action == "play" {
+			if len(songs) == 0 {
+				return out, ErrNotFound
+			}
+			index := 0
+			if target != "" {
+				found := false
+				for i, song := range songs {
+					if song.ID == target {
+						index, found = i, true
+						break
+					}
+				}
+				// A playlist ID is accepted for whole-selection play.
+				if !found && target != in.PlaylistID {
+					return out, ErrNotFound
+				}
+			}
+			// 目标就是歌单本身时按「播放全部」处理：随机模式下第一首也洗牌。
+			// 点某一首（target 是歌曲 ID）仍从那首开始。
+			_, err = f.s.Play(ctx, PlayInput{
+				Queue:       songs,
+				QueueIndex:  index,
+				RandomStart: in.PlaylistID != "" && target == in.PlaylistID,
+			})
+			if err == nil {
+				for _, song := range songs {
+					out.Succeeded = append(out.Succeeded, song.ID)
+				}
+			}
+			return out, err
+		}
+		// Insert-next runs backwards to retain the user's selection order.
+		if action == "next" {
+			for i, j := 0, len(songs)-1; i < j; i, j = i+1, j-1 {
+				songs[i], songs[j] = songs[j], songs[i]
+			}
+		}
+		for _, song := range songs {
+			if err := ctx.Err(); err != nil {
+				return out, err
+			}
+			var e error
+			switch action {
+			case "add":
+				if strings.HasPrefix(target, "cloud:") {
+					parts := strings.SplitN(strings.TrimPrefix(target, "cloud:"), ":", 2)
+					if len(parts) != 2 || parts[0] != song.Source {
+						e = fmt.Errorf("只能添加同来源曲目")
+					} else if app.IsReadOnlyRemoteID(parts[1]) {
+						e = fmt.Errorf("该歌单为动态只读列表，不能写入曲目")
+					} else if strings.HasPrefix(song.ExternalID(), "program:") {
+						e = fmt.Errorf("节目不能加入云端歌曲歌单")
+					} else if e = f.s.svc.AddToCloudPlaylist(ctx, song, parts[1]); e == nil {
+						f.mirrorCloudSong(song, parts[1])
+					}
+					break
+				}
+				p, pe := f.s.store.Playlist(target)
+				if pe != nil {
+					e = pe
+				} else if p.Kind == "remote" {
+					if app.IsReadOnlyRemoteID(p.RemoteID) {
+						e = fmt.Errorf("该歌单为动态只读列表，不能写入曲目")
+					} else if p.Source != song.Source {
+						e = fmt.Errorf("只能添加同来源曲目")
+					} else if e = f.s.svc.AddToCloudPlaylist(ctx, song, p.RemoteID); e == nil {
+						f.mirrorCloudSong(song, p.RemoteID)
+					}
+				} else {
+					e = f.s.svc.AddSongToPlaylist(target, song)
+				}
+			case "remove":
+				e = f.s.svc.RemoveSongFromPlaylist(target, song.ID)
+			case "enqueue":
+				_, e = f.s.Enqueue(ctx, song)
+			case "next":
+				_, e = f.s.InsertNext(ctx, song)
+			default:
+				return out, ErrUnsupported
+			}
+			if e != nil {
+				out.Failed = append(out.Failed, BatchItem{song.ID, e.Error()})
+			} else {
+				out.Succeeded = append(out.Succeeded, song.ID)
+			}
+		}
+		f.changed("library.changed")
+		return out, nil
+	})
+}

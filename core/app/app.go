@@ -234,15 +234,16 @@ func RefFromSong(song store.Song) source.Ref {
 // SongFromTrack 把音源曲目转成持久化歌曲；不写平台专属字段。
 func SongFromTrack(t source.Track) store.Song {
 	song := store.Song{
-		Source:   string(t.Source),
-		RemoteID: t.ExternalID,
-		Page:     t.Page,
-		CID:      t.CID,
-		Title:    t.Title,
-		Artist:   t.Artist,
-		Album:    t.Album,
-		Duration: t.Duration,
-		Cover:    t.Cover,
+		Source:    string(t.Source),
+		RemoteID:  t.ExternalID,
+		Page:      t.Page,
+		PartCount: t.PartCount,
+		CID:       t.CID,
+		Title:     t.Title,
+		Artist:    t.Artist,
+		Album:     t.Album,
+		Duration:  t.Duration,
+		Cover:     t.Cover,
 	}
 	return store.NormalizeSong(song)
 }
@@ -257,6 +258,9 @@ func MergeResolved(song store.Song, t source.Track) store.Song {
 	}
 	if t.Page > 0 {
 		song.Page = t.Page
+	}
+	if t.PartCount > 0 {
+		song.PartCount = t.PartCount
 	}
 	if t.CID > 0 {
 		song.CID = t.CID

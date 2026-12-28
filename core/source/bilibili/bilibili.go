@@ -296,7 +296,7 @@ func (s *Source) Related(ctx context.Context, ref source.Ref) ([]source.Candidat
 	out := make([]source.Candidate, 0, len(items))
 	for _, item := range items {
 		out = append(out, source.Candidate{Track: source.Track{
-			Source: source.Bilibili, ExternalID: item.BVID, Page: 1,
+			Source: source.Bilibili, ExternalID: item.BVID, Page: 1, PartCount: item.PartCount,
 			Title: item.Title, Artist: item.Author, Duration: item.Duration, Cover: item.Cover,
 		}, Play: item.Play})
 	}

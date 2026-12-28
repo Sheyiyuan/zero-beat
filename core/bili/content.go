@@ -17,10 +17,11 @@ func (c *Client) Related(ctx context.Context, bvid string) ([]RelatedItem, error
 		return nil, fmt.Errorf("bilibili: BV 号不能为空")
 	}
 	var data []struct {
-		BVID  string `json:"bvid"`
-		Title string `json:"title"`
-		Pic   string `json:"pic"`
-		Owner struct {
+		BVID   string `json:"bvid"`
+		Title  string `json:"title"`
+		Pic    string `json:"pic"`
+		Videos int    `json:"videos"`
+		Owner  struct {
 			Name string `json:"name"`
 		} `json:"owner"`
 		Duration json.RawMessage `json:"duration"`
@@ -44,6 +45,7 @@ func (c *Client) Related(ctx context.Context, bvid string) ([]RelatedItem, error
 		out = append(out, RelatedItem{
 			BVID: item.BVID, Title: stripEm(item.Title), Author: stripEm(item.Owner.Name),
 			Cover: normalizeURL(item.Pic), Duration: parseDuration(item.Duration), Play: play,
+			PartCount: item.Videos,
 		})
 	}
 	return out, nil

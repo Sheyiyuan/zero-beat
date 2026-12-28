@@ -648,3 +648,135 @@ func TestDownloadEntriesKeepOrphanRows(t *testing.T) {
 		t.Fatalf("孤立记录不应有歌曲元数据: %+v", entries[0].Song)
 	}
 }
+
+func TestPartCountPersistenceAndPreservePositive(t *testing.T) {
+	st := openTestStore(t)
+
+	saved, err := st.UpsertSong(Song{
+		Source:    "bilibili",
+		BVID:      "BV1multi",
+		Page:      1,
+		PartCount: 4,
+		Title:     "多 P 歌曲",
+		Artist:    "UP",
+	})
+	if err != nil {
+		t.Fatalf("写入多 P 歌曲失败: %v", err)
+	}
+	if saved.PartCount != 4 {
+		t.Fatalf("PartCount = %d, want 4", saved.PartCount)
+	}
+
+	// 新值 <= 0 时不覆盖库里已有的正值。
+	kept, err := st.UpsertSong(Song{
+		Source:    "bilibili",
+		RemoteID:  "BV1multi",
+		Page:      1,
+		PartCount: 0,
+		Title:     "多 P 歌曲（更新标题）",
+		Artist:    "UP",
+	})
+	if err != nil {
+		t.Fatalf("零 PartCount 更新失败: %v", err)
+	}
+	if kept.PartCount != 4 || kept.Title != "多 P 歌曲（更新标题）" {
+		t.Fatalf("应保留已有正 PartCount 并更新标题: %+v", kept)
+	}
+
+	// 通过 ReplacePlaylistSongs / MergeRemotePlaylistPrefix / ImportPlaylistSnapshot 更新且新值为 0 时同样保留。
+	if _, err := st.EnsurePlaylist(Playlist{ID: "local-pc", Title: "分 P 测试", Kind: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplacePlaylistSongs("local-pc", []Song{{Source: "bilibili", RemoteID: "BV1multi", Page: 1, Title: "替换后"}}); err != nil {
+		t.Fatalf("ReplacePlaylistSongs 失败: %v", err)
+	}
+	got, err := st.PlaylistSongs("local-pc")
+	if err != nil || len(got) != 1 || got[0].PartCount != 4 {
+		t.Fatalf("PlaylistSongs 应保留 PartCount=4: %+v err=%v", got, err)
+	}
+
+	// 新的正值应覆盖旧值。
+	updated, err := st.UpsertSong(Song{
+		Source:    "bilibili",
+		RemoteID:  "BV1multi",
+		Page:      1,
+		PartCount: 6,
+		Title:     "新增分 P 后",
+	})
+	if err != nil {
+		t.Fatalf("正 PartCount 更新失败: %v", err)
+	}
+	if updated.PartCount != 6 {
+		t.Fatalf("正 PartCount 应更新为 6，实际 %d", updated.PartCount)
+	}
+
+	// SearchSongs / SampleSongs / PlaylistSnapshot 也应读出 PartCount。
+	found, err := st.SearchSongs("新增分 P", 10)
+	if err != nil || len(found) != 1 || found[0].PartCount != 6 {
+		t.Fatalf("SearchSongs PartCount 不符: %+v err=%v", found, err)
+	}
+	sampled, _, err := st.SampleSongs("local-pc", 10)
+	if err != nil || len(sampled) != 1 || sampled[0].PartCount != 6 {
+		t.Fatalf("SampleSongs PartCount 不符: %+v err=%v", sampled, err)
+	}
+	snap, err := st.PlaylistSnapshot("local-pc")
+	if err != nil || len(snap.Songs) != 1 || snap.Songs[0].PartCount != 6 {
+		t.Fatalf("PlaylistSnapshot PartCount 不符: %+v err=%v", snap.Songs, err)
+	}
+}
+
+func TestMigrateAddsPartCountColumn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pre_part_count.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("打开旧库失败: %v", err)
+	}
+	_, err = db.Exec(`
+CREATE TABLE songs (
+	id TEXT PRIMARY KEY,
+	source TEXT NOT NULL,
+	remote_id TEXT NOT NULL DEFAULT '',
+	bvid TEXT NOT NULL DEFAULT '',
+	page INTEGER NOT NULL DEFAULT 1,
+	cid INTEGER NOT NULL DEFAULT 0,
+	title TEXT NOT NULL,
+	artist TEXT NOT NULL DEFAULT '',
+	album TEXT NOT NULL DEFAULT '',
+	duration INTEGER NOT NULL DEFAULT 0,
+	cover TEXT NOT NULL DEFAULT '',
+	added_at INTEGER NOT NULL,
+	UNIQUE(source, remote_id, page)
+);
+INSERT INTO songs (id, source, remote_id, bvid, page, cid, title, artist, album, duration, cover, added_at)
+VALUES ('bilibili:BV1old:1', 'bilibili', 'BV1old', 'BV1old', 1, 99, '旧库曲目', 'UP', '', 120, '', 1000);
+`)
+	if err != nil {
+		t.Fatalf("构造旧库失败: %v", err)
+	}
+	_ = db.Close()
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("迁移旧库失败: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	oldSong, err := st.Song("bilibili:BV1old:1")
+	if err != nil {
+		t.Fatalf("迁移后读旧歌失败: %v", err)
+	}
+	if oldSong.PartCount != 0 || oldSong.Title != "旧库曲目" {
+		t.Fatalf("旧歌默认 PartCount 应为 0: %+v", oldSong)
+	}
+
+	updated, err := st.UpsertSong(Song{
+		Source:    "bilibili",
+		RemoteID:  "BV1old",
+		Page:      1,
+		PartCount: 3,
+		Title:     "旧库曲目",
+	})
+	if err != nil || updated.PartCount != 3 {
+		t.Fatalf("迁移后写入 PartCount 失败: %+v err=%v", updated, err)
+	}
+}

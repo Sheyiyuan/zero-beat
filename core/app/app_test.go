@@ -1241,3 +1241,29 @@ func TestPersonalFM(t *testing.T) {
 		t.Fatalf("应透传底层错误: %v", err)
 	}
 }
+
+func TestPartCountPropagationInSongFromTrackAndMergeResolved(t *testing.T) {
+	song := SongFromTrack(source.Track{
+		Source:     source.Bilibili,
+		ExternalID: "BV1part",
+		Page:       1,
+		PartCount:  5,
+		Title:      "多 P 视频",
+		Artist:     "UP",
+	})
+	if song.PartCount != 5 {
+		t.Fatalf("SongFromTrack PartCount = %d, want 5", song.PartCount)
+	}
+
+	// MergeResolved 在新 PartCount <= 0 时保留原值。
+	kept := MergeResolved(song, source.Track{Title: "新标题", PartCount: 0})
+	if kept.PartCount != 5 || kept.Title != "新标题" {
+		t.Fatalf("MergeResolved 应保留正 PartCount: %+v", kept)
+	}
+
+	// MergeResolved 在新 PartCount > 0 时更新。
+	updated := MergeResolved(kept, source.Track{PartCount: 8})
+	if updated.PartCount != 8 {
+		t.Fatalf("MergeResolved 应更新为 8，实际 %d", updated.PartCount)
+	}
+}

@@ -313,3 +313,32 @@ func TestPagedPlaylistReaderAndNo300Cap(t *testing.T) {
 		}
 	}
 }
+
+func TestRelatedMapsPartCount(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/x/web-interface/archive/related" || r.URL.Query().Get("bvid") != "BV17x411w7KC" {
+			t.Fatalf("unexpected request: %s", r.URL)
+		}
+		_, _ = w.Write([]byte(`{"code":0,"data":[
+			{"bvid":"BV1multi","title":"多P推荐","videos":5,"owner":{"name":"UP"},"pic":"//cover","duration":240,"stat":{"view":1000}},
+			{"bvid":"BV1single","title":"单P推荐","videos":1,"owner":{"name":"UP2"},"duration":120,"play":200}
+		]}`))
+	}))
+	defer srv.Close()
+
+	c := bili.New()
+	c.SetBaseURL(srv.URL)
+	c.SetSchedulerOptions(bili.SchedulerOptions{Disabled: true})
+	s := New(c)
+
+	got, err := s.Related(context.Background(), source.Ref{Source: source.Bilibili, ExternalID: "BV17x411w7KC"})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("Related failed: %+v err=%v", got, err)
+	}
+	if got[0].Track.ExternalID != "BV1multi" || got[0].Track.PartCount != 5 || got[0].Play != 1000 {
+		t.Fatalf("unexpected first candidate: %+v", got[0])
+	}
+	if got[1].Track.ExternalID != "BV1single" || got[1].Track.PartCount != 1 || got[1].Play != 200 {
+		t.Fatalf("unexpected second candidate: %+v", got[1])
+	}
+}

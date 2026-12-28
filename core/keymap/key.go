@@ -29,4 +29,16 @@ const (
 	KeyPgDown    rune = -12
 	KeyHome      rune = -13
 	KeyEnd       rune = -14
+	KeyF1        rune = -15
+	KeyF2        rune = -16
+	KeyF3        rune = -17
+	KeyF4        rune = -18
+	KeyF5        rune = -19
+	KeyF6        rune = -20
+	KeyF7        rune = -21
+	KeyF8        rune = -22
+	KeyF9        rune = -23
+	KeyF10       rune = -24
+	KeyF11       rune = -25
+	KeyF12       rune = -26
 )

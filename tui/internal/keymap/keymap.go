@@ -82,6 +82,11 @@ const (
 	Logout           = core.Logout
 	Back             = core.Back
 	Sync             = core.Sync
+	VideoParts       = core.VideoParts
+	EditAlias        = core.EditAlias
+	OpenSource       = core.OpenSource
+	Discover         = core.Discover
+	LibraryView      = core.LibraryView
 )
 
 func Default() *Keymap                  { return &Keymap{core.Default()} }
@@ -131,6 +136,30 @@ func fromTea(k tea.Key) core.Key {
 		out.Code = core.KeyHome
 	case tea.KeyEnd:
 		out.Code = core.KeyEnd
+	case tea.KeyF1:
+		out.Code = core.KeyF1
+	case tea.KeyF2:
+		out.Code = core.KeyF2
+	case tea.KeyF3:
+		out.Code = core.KeyF3
+	case tea.KeyF4:
+		out.Code = core.KeyF4
+	case tea.KeyF5:
+		out.Code = core.KeyF5
+	case tea.KeyF6:
+		out.Code = core.KeyF6
+	case tea.KeyF7:
+		out.Code = core.KeyF7
+	case tea.KeyF8:
+		out.Code = core.KeyF8
+	case tea.KeyF9:
+		out.Code = core.KeyF9
+	case tea.KeyF10:
+		out.Code = core.KeyF10
+	case tea.KeyF11:
+		out.Code = core.KeyF11
+	case tea.KeyF12:
+		out.Code = core.KeyF12
 	}
 	if k.Mod&tea.ModCtrl != 0 {
 		out.Mod |= core.ModCtrl
@@ -181,6 +210,30 @@ func ParseKey(raw string) (tea.Key, error) {
 		out.Code = tea.KeyHome
 	case core.KeyEnd:
 		out.Code = tea.KeyEnd
+	case core.KeyF1:
+		out.Code = tea.KeyF1
+	case core.KeyF2:
+		out.Code = tea.KeyF2
+	case core.KeyF3:
+		out.Code = tea.KeyF3
+	case core.KeyF4:
+		out.Code = tea.KeyF4
+	case core.KeyF5:
+		out.Code = tea.KeyF5
+	case core.KeyF6:
+		out.Code = tea.KeyF6
+	case core.KeyF7:
+		out.Code = tea.KeyF7
+	case core.KeyF8:
+		out.Code = tea.KeyF8
+	case core.KeyF9:
+		out.Code = tea.KeyF9
+	case core.KeyF10:
+		out.Code = tea.KeyF10
+	case core.KeyF11:
+		out.Code = tea.KeyF11
+	case core.KeyF12:
+		out.Code = tea.KeyF12
 	}
 	if k.Mod&core.ModCtrl != 0 {
 		out.Mod |= tea.ModCtrl

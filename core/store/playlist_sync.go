@@ -177,18 +177,8 @@ func upsertSongTx(tx *sql.Tx, song Song, fallbackAdded time.Time) (Song, int64, 
 		added = fallbackAdded
 	}
 	addedUnix := added.Unix()
-	if _, err := tx.Exec(`
-INSERT INTO songs (id, source, remote_id, bvid, page, cid, title, artist, album, duration, cover, added_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(source, remote_id, page) DO UPDATE SET
-	title = excluded.title,
-	artist = excluded.artist,
-	album = excluded.album,
-	duration = excluded.duration,
-	cover = excluded.cover,
-	bvid = CASE WHEN excluded.bvid <> '' THEN excluded.bvid ELSE songs.bvid END,
-	cid = CASE WHEN excluded.cid > 0 THEN excluded.cid ELSE songs.cid END`,
-		song.ID, song.Source, song.RemoteID, song.BVID, song.Page, song.CID, song.Title,
+	if _, err := tx.Exec(upsertSongSQL,
+		song.ID, song.Source, song.RemoteID, song.BVID, song.Page, song.PartCount, song.CID, song.Title,
 		song.Artist, song.Album, song.Duration, song.Cover, addedUnix); err != nil {
 		return Song{}, 0, fmt.Errorf("store: 写入歌曲: %w", err)
 	}

@@ -28,6 +28,8 @@ func TestParseKey(t *testing.T) {
 		{"ctrl+space", "", tea.KeySpace, tea.ModCtrl},
 		{"+", "+", '+', 0},
 		{"D", "D", 'D', 0},
+		{"f2", "", tea.KeyF2, 0},
+		{"ctrl+o", "", 'o', tea.ModCtrl},
 	}
 	for _, c := range cases {
 		got, err := ParseKey(c.raw)
@@ -64,6 +66,18 @@ func TestDefaultBindings(t *testing.T) {
 	}
 	if !km.Match(LyricsView, tea.Key{Code: 'l', Mod: tea.ModCtrl}) {
 		t.Fatal("歌词应保留 ctrl+l 备选")
+	}
+	if !km.Match(VideoParts, tea.Key{Code: 'p', Text: "P"}) || km.Match(VideoParts, key("p", 'p')) {
+		t.Fatal("video_parts 应为大写 P")
+	}
+	if !km.Match(EditAlias, tea.Key{Code: tea.KeyF2}) || km.Label(EditAlias) != "f2" {
+		t.Fatalf("edit_alias 应为 f2，实际 %q", km.Label(EditAlias))
+	}
+	if !km.Match(OpenSource, tea.Key{Code: 'o', Mod: tea.ModCtrl}) {
+		t.Fatal("open_source 应为 ctrl+o")
+	}
+	if len(km.Keys(Discover)) != 0 || len(km.Keys(LibraryView)) != 0 {
+		t.Fatalf("discover / library_view 默认应为空: %v %v", km.Keys(Discover), km.Keys(LibraryView))
 	}
 }
 

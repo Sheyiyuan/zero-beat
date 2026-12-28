@@ -88,6 +88,11 @@ const (
 	Logout       Action = "logout"
 	Back         Action = "back"
 	Sync         Action = "sync"
+	VideoParts   Action = "video_parts"
+	EditAlias    Action = "edit_alias"
+	OpenSource   Action = "open_source"
+	Discover     Action = "discover"
+	LibraryView  Action = "library_view"
 )
 
 // Defaults 是内置键位；配置文件按动作覆盖，不写出的动作继续使用这里。
@@ -163,6 +168,11 @@ var Defaults = map[Action][]string{
 	Logout:           {"ctrl+w"},
 	Back:             {"b"},
 	Sync:             {"ctrl+s"},
+	VideoParts:       {"P"},
+	EditAlias:        {"f2"},
+	OpenSource:       {"ctrl+o"},
+	Discover:         {},
+	LibraryView:      {},
 }
 
 var actionSet = func() map[Action]bool {
@@ -435,24 +445,38 @@ func parseBinding(raw string) (binding, error) {
 		display = "super+" + display
 	}
 	if code, ok := namedKey(base); ok {
-		if mods != 0 && code == KeySpace {
-			return binding{display: display, code: code, text: " ", mods: mods}, nil
-		}
+		displayBase := strings.ToLower(base)
 		if mods == 0 {
 			switch code {
 			case KeyUp:
-				display = "↑"
+				displayBase = "↑"
 			case KeyDown:
-				display = "↓"
+				displayBase = "↓"
 			case KeyLeft:
-				display = "←"
+				displayBase = "←"
 			case KeyRight:
-				display = "→"
+				displayBase = "→"
 			case KeyPgUp:
-				display = "PgUp"
+				displayBase = "PgUp"
 			case KeyPgDown:
-				display = "PgDn"
+				displayBase = "PgDn"
 			}
+		}
+		display = displayBase
+		if mods&ModCtrl != 0 {
+			display = "ctrl+" + display
+		}
+		if mods&ModAlt != 0 {
+			display = "alt+" + display
+		}
+		if mods&ModShift != 0 {
+			display = "shift+" + display
+		}
+		if mods&ModSuper != 0 {
+			display = "super+" + display
+		}
+		if mods != 0 && code == KeySpace {
+			return binding{display: display, code: code, text: " ", mods: mods}, nil
 		}
 		return binding{display: display, code: code, mods: mods}, nil
 	}
@@ -493,6 +517,30 @@ func namedKey(s string) (rune, bool) {
 		return KeyHome, true
 	case "end":
 		return KeyEnd, true
+	case "f1":
+		return KeyF1, true
+	case "f2":
+		return KeyF2, true
+	case "f3":
+		return KeyF3, true
+	case "f4":
+		return KeyF4, true
+	case "f5":
+		return KeyF5, true
+	case "f6":
+		return KeyF6, true
+	case "f7":
+		return KeyF7, true
+	case "f8":
+		return KeyF8, true
+	case "f9":
+		return KeyF9, true
+	case "f10":
+		return KeyF10, true
+	case "f11":
+		return KeyF11, true
+	case "f12":
+		return KeyF12, true
 	}
 	return 0, false
 }

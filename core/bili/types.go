@@ -76,12 +76,13 @@ type SearchItem struct {
 
 // RelatedItem 是视频相关推荐条目。
 type RelatedItem struct {
-	BVID     string
-	Title    string
-	Author   string
-	Cover    string
-	Duration int
-	Play     int64
+	BVID      string
+	Title     string
+	Author    string
+	Cover     string
+	Duration  int
+	Play      int64
+	PartCount int
 }
 
 // CommentQuote 是楼中楼里被回复的评论摘要。

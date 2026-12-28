@@ -27,7 +27,7 @@ func (s *Store) SampleSongs(playlistID string, limit int) ([]Song, int, error) {
 			return nil, 0, nil
 		}
 		rows, err := s.db.Query(`
-			SELECT id, source, remote_id, bvid, page, cid, title, artist, album, duration, cover, added_at
+			SELECT id, source, remote_id, bvid, page, part_count, cid, title, artist, album, duration, cover, added_at
 			FROM songs
 			ORDER BY RANDOM()
 			LIMIT ?`, limit)
@@ -58,7 +58,7 @@ func (s *Store) SampleSongs(playlistID string, limit int) ([]Song, int, error) {
 			return nil, 0, nil
 		}
 		rows, err := s.db.Query(`
-			SELECT s.id, s.source, s.remote_id, s.bvid, s.page, s.cid, s.title, s.artist, s.album, s.duration, s.cover, s.added_at
+			SELECT s.id, s.source, s.remote_id, s.bvid, s.page, s.part_count, s.cid, s.title, s.artist, s.album, s.duration, s.cover, s.added_at
 			FROM playlist_items pi
 			JOIN songs s ON s.id = pi.song_id
 			WHERE pi.playlist_id = ?
@@ -101,7 +101,7 @@ func scanSampleSongs(rows *sql.Rows) ([]Song, error) {
 	for rows.Next() {
 		var s Song
 		var added int64
-		if err := rows.Scan(&s.ID, &s.Source, &s.RemoteID, &s.BVID, &s.Page, &s.CID, &s.Title, &s.Artist, &s.Album, &s.Duration, &s.Cover, &added); err != nil {
+		if err := rows.Scan(&s.ID, &s.Source, &s.RemoteID, &s.BVID, &s.Page, &s.PartCount, &s.CID, &s.Title, &s.Artist, &s.Album, &s.Duration, &s.Cover, &added); err != nil {
 			return nil, fmt.Errorf("store: 读取曲目: %w", err)
 		}
 		if added > 0 {

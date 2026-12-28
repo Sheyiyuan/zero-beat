@@ -25,7 +25,7 @@ func contentClient(body string, check func(*http.Request)) *Client {
 }
 
 func TestRelatedRequestAndMapping(t *testing.T) {
-	c := contentClient(`{"code":0,"data":[{"bvid":"BVtest","title":"<em>测试</em> &amp; 音乐","owner":{"name":"UP"},"pic":"//cover","duration":123,"stat":{"view":456}},{"bvid":"BVtwo","duration":"03:04","play":789},{"title":"失效"}]}`, func(r *http.Request) {
+	c := contentClient(`{"code":0,"data":[{"bvid":"BVtest","title":"<em>测试</em> &amp; 音乐","videos":3,"owner":{"name":"UP"},"pic":"//cover","duration":123,"stat":{"view":456}},{"bvid":"BVtwo","duration":"03:04","play":789},{"title":"失效"}]}`, func(r *http.Request) {
 		if r.URL.Path != "/x/web-interface/archive/related" || r.URL.Query().Get("bvid") != "BVinput" {
 			t.Fatalf("wrong related request: %s", r.URL)
 		}
@@ -37,7 +37,7 @@ func TestRelatedRequestAndMapping(t *testing.T) {
 	if err != nil || len(items) != 2 {
 		t.Fatalf("%+v %v", items, err)
 	}
-	if items[0].Title != "测试 & 音乐" || items[0].Author != "UP" || items[0].Cover != "https://cover" || items[0].Duration != 123 || items[0].Play != 456 || items[1].Duration != 184 || items[1].Play != 789 {
+	if items[0].Title != "测试 & 音乐" || items[0].Author != "UP" || items[0].Cover != "https://cover" || items[0].Duration != 123 || items[0].Play != 456 || items[0].PartCount != 3 || items[1].Duration != 184 || items[1].Play != 789 || items[1].PartCount != 0 {
 		t.Fatalf("mapping: %+v", items)
 	}
 }
