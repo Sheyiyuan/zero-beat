@@ -167,8 +167,17 @@ String playlistMeta(Playlist playlist) {
   return '$kind · ${playlist.count} 首$frozen';
 }
 
-List<PlaylistAction> playlistActionsFor(Playlist playlist) => [
+List<PlaylistAction> playlistActionsFor(
+  Playlist playlist, {
+  bool includeManage = false,
+}) => [
   const PlaylistAction(id: 'play', label: '播放歌单', icon: AppIcons.play),
+  if (includeManage)
+    const PlaylistAction(
+      id: 'manage',
+      label: '管理（含隐藏与分 P）',
+      icon: AppIcons.tune,
+    ),
   if (playlist.kind.value == 'folder')
     const PlaylistAction(
       id: 'replace',
@@ -352,9 +361,13 @@ Future<void> runPlaylistAction(
 Future<void> showPlaylistMenu(
   BuildContext context,
   WidgetRef ref,
-  Playlist playlist,
-) async {
-  final actions = playlistActionsFor(playlist);
+  Playlist playlist, {
+  VoidCallback? onOpenManage,
+}) async {
+  final actions = playlistActionsFor(
+    playlist,
+    includeManage: onOpenManage != null,
+  );
   final action = await showModalBottomSheet<String>(
     context: context,
     // Use the page's own navigator so a back gesture pops the menu with the
@@ -398,6 +411,10 @@ Future<void> showPlaylistMenu(
   );
   final selected = action;
   if (selected == null || !context.mounted) return;
+  if (selected == 'manage') {
+    onOpenManage?.call();
+    return;
+  }
   await perform(
     context,
     () => runPlaylistAction(context, ref, playlist, selected),

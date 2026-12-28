@@ -8,6 +8,7 @@ import '../app/semantics_ids.dart';
 import '../app/theme.dart';
 import '../features/library_actions.dart';
 import '../features/navigation.dart';
+import '../features/playlist_manage_body.dart';
 import '../features/session.dart';
 import '../shared/library_pane.dart';
 
@@ -15,56 +16,85 @@ import '../shared/library_pane.dart';
 class MobileLibraryPage extends ConsumerWidget {
   const MobileLibraryPage({super.key});
 
-  void _openPlaylist(BuildContext context, WidgetRef ref, Playlist playlist) {
+  void _openPlaylist(
+    BuildContext context,
+    WidgetRef ref,
+    Playlist playlist, {
+    bool initialManage = false,
+  }) {
     final library = ref.read(libraryProvider);
     if (library.selectedPlaylistId != playlist.id || !library.loaded) {
       ref.read(libraryProvider.notifier).selectPlaylist(playlist.id);
     }
     final selectionMode = ValueNotifier<bool>(false);
+    final manageMode = ValueNotifier<bool>(initialManage);
+    void openManage() {
+      selectionMode.value = false;
+      manageMode.value = true;
+    }
+
     openFeature(
       context,
       playlist.title,
-      Column(
-        children: [
-          PlaylistDetailHeader(playlist: playlist, showTitle: false),
-          Expanded(
-            child: LibraryPane(
-              tapToPlay: true,
-              showPlaylistHeader: false,
-              selectionMode: selectionMode,
-            ),
-          ),
-        ],
+      _PlaylistDetailBody(
+        playlist: playlist,
+        selectionMode: selectionMode,
+        manageMode: manageMode,
       ),
       actions: [
-        IconButton(
-          tooltip: '搜本歌单',
-          icon: const Icon(AppIcons.search),
-          onPressed: () => openFeature(
-            context,
-            '搜索「${playlist.title}」',
-            LocalSearchBody(playlistId: playlist.id),
-          ),
-        ),
         ValueListenableBuilder<bool>(
-          valueListenable: selectionMode,
-          builder: (context, selecting, _) => MergeSemantics(
-            child: Semantics(
-              identifier: SemanticsIds.librarySelectMode,
-              child: selecting
-                  ? TextButton(
-                      onPressed: () => selectionMode.value = false,
-                      child: const Text('完成'),
-                    )
-                  : IconButton(
-                      tooltip: '多选',
-                      icon: const Icon(AppIcons.select),
-                      onPressed: () => selectionMode.value = true,
+          valueListenable: manageMode,
+          builder: (context, managing, _) {
+            if (managing) return const SizedBox.shrink();
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: '搜本歌单',
+                  icon: const Icon(AppIcons.search),
+                  onPressed: () => openFeature(
+                    context,
+                    '搜索「${playlist.title}」',
+                    LocalSearchBody(playlistId: playlist.id),
+                  ),
+                ),
+                MergeSemantics(
+                  child: Semantics(
+                    identifier: SemanticsIds.libraryManage,
+                    child: IconButton(
+                      key: const Key('playlist-manage-toggle'),
+                      tooltip: '管理（含隐藏与分 P）',
+                      icon: const Icon(AppIcons.tune),
+                      onPressed: openManage,
                     ),
-            ),
-          ),
+                  ),
+                ),
+                ValueListenableBuilder<bool>(
+                  valueListenable: selectionMode,
+                  builder: (context, selecting, _) => MergeSemantics(
+                    child: Semantics(
+                      identifier: SemanticsIds.librarySelectMode,
+                      child: selecting
+                          ? TextButton(
+                              onPressed: () => selectionMode.value = false,
+                              child: const Text('完成'),
+                            )
+                          : IconButton(
+                              tooltip: '多选',
+                              icon: const Icon(AppIcons.select),
+                              onPressed: () => selectionMode.value = true,
+                            ),
+                    ),
+                  ),
+                ),
+                _PlaylistOverflowAction(
+                  playlist: playlist,
+                  onOpenManage: openManage,
+                ),
+              ],
+            );
+          },
         ),
-        _PlaylistOverflowAction(playlist: playlist),
       ],
     );
   }
@@ -234,6 +264,12 @@ class MobileLibraryPage extends ConsumerWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
+                      onOpenManage: () => _openPlaylist(
+                        context,
+                        ref,
+                        playlist,
+                        initialManage: true,
+                      ),
                       trailing: IconButton(
                         tooltip: '更多操作',
                         icon: Icon(
@@ -241,8 +277,17 @@ class MobileLibraryPage extends ConsumerWidget {
                           size: 20,
                           color: context.zero.muted,
                         ),
-                        onPressed: () =>
-                            showPlaylistMenu(context, ref, playlist),
+                        onPressed: () => showPlaylistMenu(
+                          context,
+                          ref,
+                          playlist,
+                          onOpenManage: () => _openPlaylist(
+                            context,
+                            ref,
+                            playlist,
+                            initialManage: true,
+                          ),
+                        ),
                       ),
                       onTap: () => _openPlaylist(context, ref, playlist),
                     ),
@@ -258,10 +303,88 @@ class MobileLibraryPage extends ConsumerWidget {
   }
 }
 
-class _PlaylistOverflowAction extends ConsumerWidget {
-  const _PlaylistOverflowAction({required this.playlist});
+class _PlaylistDetailBody extends ConsumerStatefulWidget {
+  const _PlaylistDetailBody({
+    required this.playlist,
+    required this.selectionMode,
+    required this.manageMode,
+  });
 
   final Playlist playlist;
+  final ValueNotifier<bool> selectionMode;
+  final ValueNotifier<bool> manageMode;
+
+  @override
+  ConsumerState<_PlaylistDetailBody> createState() =>
+      _PlaylistDetailBodyState();
+}
+
+class _PlaylistDetailBodyState extends ConsumerState<_PlaylistDetailBody> {
+  @override
+  void dispose() {
+    widget.selectionMode.dispose();
+    widget.manageMode.dispose();
+    super.dispose();
+  }
+
+  void _openManage() {
+    widget.selectionMode.value = false;
+    widget.manageMode.value = true;
+  }
+
+  void _exitManage() {
+    if (!widget.manageMode.value) return;
+    widget.manageMode.value = false;
+    ref.read(libraryProvider.notifier).refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final latest =
+        ref
+            .watch(libraryProvider)
+            .playlists
+            .where((item) => item.id == widget.playlist.id)
+            .firstOrNull ??
+        widget.playlist;
+    return ValueListenableBuilder<bool>(
+      valueListenable: widget.manageMode,
+      builder: (context, managing, _) => PopScope(
+        canPop: !managing,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && managing) _exitManage();
+        },
+        child: managing
+            ? PlaylistManageBody(playlist: latest, onDone: _exitManage)
+            : Column(
+                children: [
+                  PlaylistDetailHeader(
+                    playlist: latest,
+                    showTitle: false,
+                    onOpenManage: _openManage,
+                  ),
+                  Expanded(
+                    child: LibraryPane(
+                      tapToPlay: true,
+                      showPlaylistHeader: false,
+                      selectionMode: widget.selectionMode,
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+}
+
+class _PlaylistOverflowAction extends ConsumerWidget {
+  const _PlaylistOverflowAction({
+    required this.playlist,
+    this.onOpenManage,
+  });
+
+  final Playlist playlist;
+  final VoidCallback? onOpenManage;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -275,7 +398,12 @@ class _PlaylistOverflowAction extends ConsumerWidget {
     return IconButton(
       tooltip: '更多歌单操作',
       icon: const Icon(AppIcons.more),
-      onPressed: () => showPlaylistMenu(context, ref, latest),
+      onPressed: () => showPlaylistMenu(
+        context,
+        ref,
+        latest,
+        onOpenManage: onOpenManage,
+      ),
     );
   }
 }

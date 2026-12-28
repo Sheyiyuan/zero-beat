@@ -683,6 +683,7 @@ void main() {
         source: SourceID.valueBilibili,
         remoteId: 'BV1xx411c7mD',
         page: 2,
+        partCount: 0,
         cid: BigInt.zero,
         title: 'B 站测试 MV',
         customTitle: '',

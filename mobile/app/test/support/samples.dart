@@ -18,12 +18,16 @@ Song sampleSong({
   String artist = '示例歌手',
   SourceID source = SourceID.valueNetease,
   int durationMs = 180000,
+  String? remoteId,
+  int page = 1,
+  int partCount = 0,
 }) {
   return Song(
     id: id,
     source: source,
-    remoteId: id,
-    page: 1,
+    remoteId: remoteId ?? id,
+    page: page,
+    partCount: partCount,
     cid: BigInt.zero,
     title: title,
     customTitle: customTitle,

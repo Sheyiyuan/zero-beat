@@ -70,6 +70,7 @@ Song songFromTrack(Track track) {
     source: track.source,
     remoteId: track.externalId,
     page: track.page,
+    partCount: track.partCount,
     cid: track.cid,
     title: track.title,
     customTitle: '',
@@ -77,6 +78,39 @@ Song songFromTrack(Track track) {
     album: track.album,
     durationMs: track.durationMs,
     cover: track.cover,
+  );
+}
+
+Song songFromVideoPart(
+  VideoPartInfo part, {
+  int? totalParts,
+  String fallbackArtist = '',
+  String fallbackCover = '',
+}) {
+  final page = part.page > 0 ? part.page : 1;
+  final resolvedTotal = part.totalParts > 0
+      ? part.totalParts
+      : (totalParts ?? 0);
+  final videoTitle = part.title.trim();
+  final partTitle = part.partTitle.trim();
+  final resolvedTitle = part.songTitle.trim().isNotEmpty
+      ? part.songTitle.trim()
+      : (resolvedTotal > 1 && partTitle.isNotEmpty && partTitle != videoTitle
+            ? (videoTitle.isNotEmpty ? '$videoTitle / $partTitle' : partTitle)
+            : (videoTitle.isNotEmpty ? videoTitle : 'P$page'));
+  return Song(
+    id: '${part.source.value}:${part.externalId}:$page',
+    source: part.source,
+    remoteId: part.externalId,
+    page: page,
+    partCount: resolvedTotal,
+    cid: part.cid,
+    title: resolvedTitle,
+    customTitle: '',
+    artist: part.artist.trim().isNotEmpty ? part.artist : fallbackArtist,
+    album: videoTitle,
+    durationMs: part.durationMs,
+    cover: part.cover.trim().isNotEmpty ? part.cover : fallbackCover,
   );
 }
 

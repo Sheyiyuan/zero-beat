@@ -57,6 +57,8 @@ abstract final class AppIcons {
   static const minus = LucideIcons.minus;
   static const add = LucideIcons.circlePlus;
   static const delete = LucideIcons.trash2;
+  static const hide = LucideIcons.eyeOff;
+  static const show = LucideIcons.eye;
   static const unlock = LucideIcons.lockOpen;
   static const sources = LucideIcons.gitFork;
   static const mixed = LucideIcons.gitFork;

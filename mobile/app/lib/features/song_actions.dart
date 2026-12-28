@@ -38,7 +38,7 @@ class _SongActionGroup {
   final List<SongAction> items;
 }
 
-List<SongAction> songActionsFor(Song song) => [
+List<SongAction> songActionsFor(Song song, {String? playlistId}) => [
   const SongAction(id: 'play', label: '播放', icon: AppIcons.play),
   if (song.source.value != 'local')
     const SongAction(id: 'download', label: '下载', icon: AppIcons.download),
@@ -60,6 +60,12 @@ List<SongAction> songActionsFor(Song song) => [
     ),
   ],
   if (canOpenInSource(song)) _openSourceActionFor(song),
+  if (playlistId != null && playlistId.isNotEmpty)
+    const SongAction(
+      id: 'hide',
+      label: '本地隐藏（不回源）',
+      icon: AppIcons.hide,
+    ),
 ];
 
 List<_SongActionGroup> _currentPlayingGroups(
@@ -127,8 +133,9 @@ Future<void> runSongAction(
   BuildContext context,
   WidgetRef ref,
   Song song,
-  String action,
-) async {
+  String action, {
+  String? playlistId,
+}) async {
   final api = ref.read(coreApiProvider);
   switch (action) {
     case 'play':
@@ -211,6 +218,24 @@ Future<void> runSongAction(
     case 'open-source':
     case 'open-bilibili':
       await _openInSource(ref, song);
+    case 'hide':
+      if (playlistId == null || playlistId.isEmpty) return;
+      if (api is! CoreFeatureTransport) {
+        throw UnsupportedError('当前核心未提供隐藏歌曲功能');
+      }
+      await api.setPlaylistSongHidden(
+        playlistId,
+        song: song,
+        hidden: true,
+      );
+      if (context.mounted) {
+        ref.read(libraryProvider.notifier).refresh();
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(content: Text('已本地隐藏，可在歌单管理视图中恢复')),
+          );
+      }
   }
 }
 
@@ -225,6 +250,7 @@ Future<void> showSongMenu(
   BuildContext context,
   WidgetRef ref,
   Song song, {
+  String? playlistId,
   List<SongAction> extra = const <SongAction>[],
   FutureOr<void> Function(String action)? onExtra,
   bool currentPlaying = false,
@@ -232,7 +258,10 @@ Future<void> showSongMenu(
   final groups = currentPlaying ? _currentPlayingGroups(song, extra) : null;
   final actions = currentPlaying
       ? const <SongAction>[]
-      : <SongAction>[...songActionsFor(song), ...extra];
+      : <SongAction>[
+          ...songActionsFor(song, playlistId: playlistId),
+          ...extra,
+        ];
   final action = await showModalBottomSheet<String>(
     context: context,
     // Stay on the route's own navigator. Attaching the sheet to the root
@@ -247,87 +276,92 @@ Future<void> showSongMenu(
     backgroundColor: context.zero.surface,
     builder: (sheetContext) => SafeArea(
       top: false,
-      child: ListView(
-        shrinkWrap: true,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Semantics(
-              header: true,
-              container: true,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    songDisplayTitle(song),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: context.zero.text,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  if (song.customTitle.trim().isNotEmpty &&
-                      song.title.trim().isNotEmpty) ...[
-                    const SizedBox(height: 2),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Semantics(
+                header: true,
+                container: true,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      '原名：${song.title}',
-                      key: const Key('song-menu-original-title'),
+                      songDisplayTitle(song),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 12,
-                        color: context.zero.muted,
+                        color: context.zero.text,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                  ],
-                  if (song.artist.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      song.artist,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: context.zero.muted,
+                    if (song.customTitle.trim().isNotEmpty &&
+                        song.title.trim().isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        '原名：${song.title}',
+                        key: const Key('song-menu-original-title'),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: context.zero.muted,
+                        ),
                       ),
-                    ),
+                    ],
+                    if (song.artist.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        song.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: context.zero.muted,
+                        ),
+                      ),
+                    ],
                   ],
-                ],
-              ),
-            ),
-          ),
-          if (groups != null)
-            for (var i = 0; i < groups.length; i++) ...[
-              if (i > 0) const Divider(indent: 20, endIndent: 20),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 10, 20, 2),
-                child: Text(
-                  groups[i].title,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: context.zero.muted,
-                  ),
                 ),
               ),
-              for (final item in groups[i].items)
+            ),
+            if (groups != null)
+              for (var i = 0; i < groups.length; i++) ...[
+                if (i > 0) const Divider(indent: 20, endIndent: 20),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 10, 20, 2),
+                  child: Text(
+                    groups[i].title,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: context.zero.muted,
+                    ),
+                  ),
+                ),
+                for (final item in groups[i].items)
+                  ListTile(
+                    key: ValueKey('song-menu-${item.id}'),
+                    minTileHeight: 48,
+                    leading: Icon(item.icon),
+                    title: Text(item.label),
+                    onTap: () => Navigator.pop(sheetContext, item.id),
+                  ),
+              ]
+            else
+              for (final item in actions)
                 ListTile(
                   key: ValueKey('song-menu-${item.id}'),
+                  minTileHeight: 48,
                   leading: Icon(item.icon),
                   title: Text(item.label),
                   onTap: () => Navigator.pop(sheetContext, item.id),
                 ),
-            ]
-          else
-            for (final item in actions)
-              ListTile(
-                key: ValueKey('song-menu-${item.id}'),
-                leading: Icon(item.icon),
-                title: Text(item.label),
-                onTap: () => Navigator.pop(sheetContext, item.id),
-              ),
-        ],
+          ],
+        ),
       ),
     ),
   );
@@ -338,7 +372,10 @@ Future<void> showSongMenu(
     await handler(selected);
     return;
   }
-  await perform(context, () => runSongAction(context, ref, song, selected));
+  await perform(
+    context,
+    () => runSongAction(context, ref, song, selected, playlistId: playlistId),
+  );
 }
 
 class _SongAliasDialog extends StatefulWidget {
@@ -412,6 +449,7 @@ class _SongAliasDialogState extends State<_SongAliasDialog> {
 class SongActions extends ConsumerWidget {
   const SongActions({
     required this.song,
+    this.playlistId,
     this.extra = const <SongAction>[],
     this.onExtra,
     this.currentPlaying = false,
@@ -419,6 +457,7 @@ class SongActions extends ConsumerWidget {
   });
 
   final Song song;
+  final String? playlistId;
   final List<SongAction> extra;
   final FutureOr<void> Function(String action)? onExtra;
   final bool currentPlaying;
@@ -431,6 +470,7 @@ class SongActions extends ConsumerWidget {
       context,
       ref,
       song,
+      playlistId: playlistId,
       extra: extra,
       onExtra: onExtra,
       currentPlaying: currentPlaying,

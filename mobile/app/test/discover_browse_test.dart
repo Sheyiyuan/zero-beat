@@ -533,6 +533,7 @@ void main() {
         source: SourceID.valueNetease,
         remoteId: 'program:555',
         page: 1,
+        partCount: 0,
         cid: BigInt.zero,
         title: '播客单集',
         customTitle: '',

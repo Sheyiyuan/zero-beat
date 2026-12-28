@@ -180,6 +180,57 @@ class _NowPlayingCoverStage extends ConsumerWidget {
                         label: sourceLabel(currentSong.source),
                         fontSize: 11,
                       ),
+                      if (currentSong.partCount > 1) ...[
+                        const SizedBox(width: 6),
+                        MergeSemantics(
+                          child: Semantics(
+                            identifier: SemanticsIds.playerParts,
+                            button: true,
+                            label:
+                                '第 ${currentSong.page > 0 ? currentSong.page : 1} 集，共 ${currentSong.partCount} 个分 P，点击切换分 P',
+                            child: InkWell(
+                              key: const Key('now-playing-parts-pill'),
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () => showVideoPartsSheet(
+                                context,
+                                ref,
+                                song: currentSong,
+                              ),
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: context.zero.accentSoft,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 3,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        'P${currentSong.page > 0 ? currentSong.page : 1}/${currentSong.partCount}',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: context.zero.accent,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 2),
+                                      Icon(
+                                        AppIcons.expand,
+                                        size: 12,
+                                        color: context.zero.accent,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                       if (currentClip != null) ...[
                         const SizedBox(width: 6),
                         MergeSemantics(

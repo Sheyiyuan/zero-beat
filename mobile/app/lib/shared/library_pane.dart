@@ -12,6 +12,7 @@ import '../features/navigation.dart';
 import '../features/playlist_selection.dart';
 import '../features/session.dart';
 import '../features/song_actions.dart';
+import '../features/video_parts_sheet.dart';
 import 'playback.dart';
 import 'song_tile.dart';
 
@@ -307,6 +308,7 @@ class _LibraryPaneState extends ConsumerState<LibraryPane>
                           context,
                           ref,
                           song,
+                          playlistId: library.selectedPlaylistId,
                           extra: const [
                             SongAction(
                               id: 'select',
@@ -377,6 +379,13 @@ class _LibraryPaneState extends ConsumerState<LibraryPane>
                                   Expanded(
                                     child: SongTile(
                                       song: song,
+                                      onPartsTap: song.partCount > 1
+                                          ? () => showVideoPartsSheet(
+                                              context,
+                                              ref,
+                                              song: song,
+                                            )
+                                          : null,
                                       doubleTapToPlay: !widget.tapToPlay,
                                       current: current == song.id,
                                       selected: selecting
@@ -411,6 +420,8 @@ class _LibraryPaneState extends ConsumerState<LibraryPane>
                                           ? null
                                           : SongActions(
                                               song: song,
+                                              playlistId:
+                                                  library.selectedPlaylistId,
                                               extra: const [
                                                 SongAction(
                                                   id: 'remove',

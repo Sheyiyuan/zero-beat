@@ -19,6 +19,7 @@ import '../features/navigation.dart';
 import '../features/playback_clip.dart';
 import '../features/session.dart';
 import '../features/song_actions.dart';
+import '../features/video_parts_sheet.dart';
 import '../platform/system_volume.dart';
 import 'cover_art.dart';
 import 'playback.dart';

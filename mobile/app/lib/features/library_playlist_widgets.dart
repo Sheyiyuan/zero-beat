@@ -6,11 +6,13 @@ class PlaylistDetailHeader extends ConsumerWidget {
   const PlaylistDetailHeader({
     required this.playlist,
     this.showTitle = true,
+    this.onOpenManage,
     super.key,
   });
 
   final Playlist playlist;
   final bool showTitle;
+  final VoidCallback? onOpenManage;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -43,7 +45,12 @@ class PlaylistDetailHeader extends ConsumerWidget {
           GestureDetector(
             key: ValueKey('playlist-header-${current.id}'),
             behavior: HitTestBehavior.opaque,
-            onLongPress: () => showPlaylistMenu(context, ref, current),
+            onLongPress: () => showPlaylistMenu(
+              context,
+              ref,
+              current,
+              onOpenManage: onOpenManage,
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -127,6 +134,7 @@ class PlaylistRow extends ConsumerStatefulWidget {
   const PlaylistRow({
     required this.playlist,
     required this.onTap,
+    this.onOpenManage,
     this.selected = false,
     this.subtitle,
     this.trailing,
@@ -137,6 +145,7 @@ class PlaylistRow extends ConsumerStatefulWidget {
 
   final Playlist playlist;
   final VoidCallback onTap;
+  final VoidCallback? onOpenManage;
   final bool selected;
   final Widget? subtitle;
   final Widget? trailing;
@@ -196,8 +205,12 @@ class _PlaylistRowState extends ConsumerState<PlaylistRow> {
           identifier: SemanticsIds.playlistItem(widget.playlist.id),
           selected: widget.selected,
           customSemanticsActions: {
-            const CustomSemanticsAction(label: '更多操作'): () =>
-                showPlaylistMenu(context, ref, widget.playlist),
+            const CustomSemanticsAction(label: '更多操作'): () => showPlaylistMenu(
+              context,
+              ref,
+              widget.playlist,
+              onOpenManage: widget.onOpenManage,
+            ),
           },
           child: ListTile(
             key: ValueKey('playlist-row-${widget.playlist.id}'),
@@ -217,7 +230,12 @@ class _PlaylistRowState extends ConsumerState<PlaylistRow> {
             subtitle: widget.subtitle,
             trailing: widget.trailing,
             onTap: widget.onTap,
-            onLongPress: () => showPlaylistMenu(context, ref, widget.playlist),
+            onLongPress: () => showPlaylistMenu(
+              context,
+              ref,
+              widget.playlist,
+              onOpenManage: widget.onOpenManage,
+            ),
           ),
         ),
       ),

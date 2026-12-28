@@ -495,6 +495,7 @@ void main() {
       source: SourceID.valueNetease,
       remoteId: 'song-1',
       page: 1,
+      partCount: 0,
       cid: BigInt.zero,
       title: '示例歌曲',
       customTitle: '',

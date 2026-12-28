@@ -176,15 +176,17 @@ class _PlaylistBadge extends StatelessWidget {
 }
 
 /// Subtle pill badge showing the total part count for multi-part videos
-/// (e.g. `[3P]`).
+/// (e.g. `[3P]`). When [onTap] is provided, tapping the badge triggers the
+/// multi-part switcher directly without activating the enclosing song row.
 class PartCountPill extends StatelessWidget {
-  const PartCountPill({required this.partCount, super.key});
+  const PartCountPill({required this.partCount, this.onTap, super.key});
 
   final int partCount;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
+    final content = DecoratedBox(
       decoration: BoxDecoration(
         color: context.zero.accentSoft,
         borderRadius: BorderRadius.circular(5),
@@ -202,6 +204,15 @@ class PartCountPill extends StatelessWidget {
         ),
       ),
     );
+    if (onTap == null) return content;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(5),
+        onTap: onTap,
+        child: content,
+      ),
+    );
   }
 }
 
@@ -209,6 +220,7 @@ class SongTile extends StatelessWidget {
   const SongTile({
     required this.song,
     this.partCount = 0,
+    this.onPartsTap,
     this.selected = false,
     this.current = false,
     this.onTap,
@@ -223,6 +235,7 @@ class SongTile extends StatelessWidget {
 
   final Song song;
   final int partCount;
+  final VoidCallback? onPartsTap;
   final bool selected;
   final bool current;
   final VoidCallback? onTap;
@@ -235,11 +248,12 @@ class SongTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final effectivePartCount = partCount > 0 ? partCount : song.partCount;
     final displayTitle = songDisplayTitle(song);
     final parts = <String>[
       if (current) '正在播放',
       displayTitle,
-      if (partCount > 1) '共 $partCount 个分 P',
+      if (effectivePartCount > 1) '共 $effectivePartCount 个分 P',
       if (song.artist.isNotEmpty) song.artist,
       sourceLabel(song.source),
       if (song.durationMs > 0) formatClock(song.durationMs),
@@ -303,11 +317,12 @@ class SongTile extends StatelessWidget {
                                 source: song.source,
                                 size: 16,
                               ),
-                              if (partCount > 1) ...[
+                              if (effectivePartCount > 1) ...[
                                 const SizedBox(width: 6),
                                 PartCountPill(
                                   key: ValueKey('song-parts-${song.id}'),
-                                  partCount: partCount,
+                                  partCount: effectivePartCount,
+                                  onTap: onPartsTap,
                                 ),
                               ],
                               if (subtitleText.isNotEmpty) ...[
