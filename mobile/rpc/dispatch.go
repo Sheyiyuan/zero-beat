@@ -290,16 +290,24 @@ func (c *clientConn) openLink(ctx context.Context, params json.RawMessage) (any,
 		kind = string(session.LinkUnknown)
 	}
 	view := struct {
-		Matched bool           `json:"matched"`
-		Kind    string         `json:"kind"`
-		Ref     *wire.TrackRef `json:"ref"`
-		Song    *wire.Song     `json:"song"`
+		Matched   bool            `json:"matched"`
+		Kind      string          `json:"kind"`
+		Ref       *wire.TrackRef  `json:"ref"`
+		Song      *wire.Song      `json:"song"`
+		BrowseRef *wire.BrowseRef `json:"browse_ref"`
 	}{Matched: link.Matched, Kind: kind}
 	if link.Matched {
-		ref := wire.FromRef(link.Ref)
-		song := wire.FromSong(link.Song)
-		view.Ref = &ref
-		view.Song = &song
+		switch link.Kind {
+		case session.LinkBrowse:
+			if link.BrowseRef != nil {
+				view.BrowseRef = wire.FromBrowseRef(*link.BrowseRef)
+			}
+		default:
+			ref := wire.FromRef(link.Ref)
+			song := wire.FromSong(link.Song)
+			view.Ref = &ref
+			view.Song = &song
+		}
 	}
 	if _, err := wire.Marshal(view); err != nil {
 		return nil, err
@@ -474,17 +482,18 @@ func songFromWire(s wire.Song) (store.Song, error) {
 		added = t
 	}
 	return store.NormalizeSong(store.Song{
-		ID:       s.ID,
-		Source:   string(s.Source),
-		RemoteID: s.RemoteID,
-		Page:     s.Page,
-		CID:      cid,
-		Title:    s.Title,
-		Artist:   s.Artist,
-		Album:    s.Album,
-		Duration: int(s.DurationMS / 1000),
-		Cover:    s.Cover,
-		AddedAt:  added,
+		ID:          s.ID,
+		Source:      string(s.Source),
+		RemoteID:    s.RemoteID,
+		Page:        s.Page,
+		CID:         cid,
+		Title:       s.Title,
+		CustomTitle: s.CustomTitle,
+		Artist:      s.Artist,
+		Album:       s.Album,
+		Duration:    int(s.DurationMS / 1000),
+		Cover:       s.Cover,
+		AddedAt:     added,
 	}), nil
 }
 

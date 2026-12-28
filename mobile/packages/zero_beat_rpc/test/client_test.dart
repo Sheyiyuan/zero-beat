@@ -596,6 +596,7 @@ Map<String, Object?> _snapshot({int queueLength = 0}) => {
         'page': 1,
         'cid': '${1000 + i}',
         'title': '回归测试队列曲目 $i',
+        'custom_title': '',
         'artist': 'zero-beat',
         'album': '',
         'duration_ms': 180000,

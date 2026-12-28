@@ -27,7 +27,8 @@ func fixture(name string, value any) Fixture {
 func Fixtures() []Fixture {
 	now := time.Date(2026, 11, 17, 8, 9, 10, 123456789, time.FixedZone("UTC+8", 8*60*60))
 	track := source.Track{Source: source.NetEase, ExternalID: "program:2066770638", Page: 0, CID: 9223372036854775807, Title: "夜间节目", Artist: "播客主播", Album: "电台", Duration: 245, Cover: "https://example.invalid/cover.jpg"}
-	song := store.Song{Source: "bilibili", BVID: "BV1example", CID: 9223372036854775807, Title: "旧版歌曲", Artist: "UP 主", Duration: 123, AddedAt: now}
+	multipartTrack := source.Track{Source: source.Bilibili, ExternalID: "BV1parts", Page: 2, CID: 123456, PartCount: 5, Title: "多P合集", Artist: "UP 主", Duration: 312, Cover: "https://example.invalid/parts.jpg"}
+	song := store.Song{Source: "bilibili", BVID: "BV1example", CID: 9223372036854775807, Title: "旧版歌曲", CustomTitle: "自定义歌名", Artist: "UP 主", Duration: 123, AddedAt: now}
 	candidate := source.Candidate{Track: track, Play: 9223372036854775807, VIP: true}
 	ref := source.BrowseRef{Source: source.NetEase, Kind: source.BrowseRadio, ID: "9223372036854775807"}
 	entry := source.BrowseEntry{Title: "四只烤翅", Subtitle: "播客电台", Cover: "https://example.invalid/radio.jpg", Ref: ref}
@@ -62,7 +63,7 @@ func Fixtures() []Fixture {
 		fixture("download-progress", FromDownloadProgress(download.Progress{Done: 9223372036854775807, Total: 9223372036854775807})),
 		fixture("download-result", FromDownloadResult(app.DownloadResult{Song: song, Err: fmt.Errorf("secret URL")})),
 		fixture("lyric-binding", FromLyricBinding(binding)),
-		fixture("annotation", FromSongAnnotation(store.SongAnnotation{SongID: track.Key(), LyricOffsetMS: -456, CompDB: 1.25, ClipStartMS: 1234, ClipEndMS: 4321, LyricBind: &binding})),
+		fixture("annotation", FromSongAnnotation(store.SongAnnotation{SongID: track.Key(), CustomTitle: "自定义注释歌名", LyricOffsetMS: -456, CompDB: 1.25, ClipStartMS: 1234, ClipEndMS: 4321, LyricBind: &binding})),
 		fixture("lyrics-result", FromLyricsResult(app.LyricsResult{Lines: []lyrics.Line{{StartMS: 1234, Text: "在路上"}}, OffsetMS: -456, OffsetKey: store.BindingPortable, Source: "LRCLIB", Bound: true, Binding: &binding, BindingKind: store.BindingPortable})),
 		fixture("lyric-candidate", FromLyricCandidate(app.LyricCandidate{Kind: store.BindingKindLRCLIB, LRCLIBID: 9223372036854775807, Duration: 123, HasSynced: true, Known: true})),
 		fixture("lyric-preview", FromLyricPreview(app.LyricPreview{Lines: []lyrics.Line{{Text: "歌词"}}, Label: "LRCLIB", Count: 1, Binding: binding})),
@@ -72,10 +73,11 @@ func Fixtures() []Fixture {
 		fixture("all-capabilities-and-future-bit", FromCapabilities(source.CapSearch|source.CapMultiPart|source.CapRemotePlaylists|source.CapOfficialLyrics|source.CapQualitySelect|source.CapLossless|source.CapDailyRecommendations|source.CapPlaylistWrite|source.CapAccount|source.CapComments|source.CapRelated|source.CapBrowse|source.Capability(1<<31))),
 		fixture("source-summary", SourceInfo{SourceID(source.NetEase), "网易云", "网", FromCapabilities(source.CapAccount | source.CapBrowse), FromUser(source.User{ID: "32953014", Name: "听众", LoggedIn: true})}),
 		fixture("user", FromUser(source.User{ID: "9223372036854775807", Name: "听众", Avatar: "https://example.invalid/avatar", LoggedIn: true})),
-		fixture("program-ref", FromRef(track.Ref())), fixture("program-track", FromTrack(track)), fixture("legacy-song", FromSong(song)), fixture("zero-song-time", FromSong(store.Song{Source: "local", RemoteID: "file-1"})),
+		fixture("program-ref", FromRef(track.Ref())), fixture("program-track", FromTrack(track)), fixture("multipart-track", FromTrack(multipartTrack)), fixture("legacy-song", FromSong(song)), fixture("zero-song-time", FromSong(store.Song{Source: "local", RemoteID: "file-1"})),
 		fixture("candidate", FromCandidate(candidate)), fixture("search", FromSearchPage(source.SearchPage{Candidates: []source.Candidate{candidate}, Page: 1, Pages: 3})), fixture("related", FromRelated([]source.Candidate{candidate})), fixture("empty-related", FromRelated(nil)),
 		fixture("local-only-playlist", FromPlaylist(store.Playlist{ID: "local-1", Title: "私藏", Kind: store.PlaylistKindLocal, Count: 3, SyncExcluded: true, CreatedAt: now.Unix()})),
 		fixture("remote-playlist", FromRemotePlaylist(source.Playlist{ID: "netease-42", Source: source.NetEase, RemoteID: "42", Title: "收藏", Count: 7})),
+		fixture("readonly-remote-playlist", FromRemotePlaylist(source.Playlist{ID: "bili-season-9", Source: source.Bilibili, RemoteID: "season:1:9", Title: "订阅合集", Count: 12, ReadOnly: true})),
 		fixture("queue", FromQueue(store.QueueState{IDs: []string{track.Key()}, Index: 0, Position: 1234})), fixture("empty-queue", FromQueue(store.QueueState{Index: -1})),
 		fixture("player", FromPlayer(player.State{Queue: []store.Song{song}, Index: 0, Current: &song, PlaybackState: media.StatePaused, Position: 1234567 * time.Microsecond, Duration: 123 * time.Second, Mode: player.ModeShuffle, Volume: 0.75, CompDB: -2.5, SongCompDB: 1.25, AutoGain: true, Muted: true, Awaiting: true, Request: 17, SleepUntil: now, Quality: source.QualityLossless})),
 		fixture("idle-player", FromPlayer(player.State{Index: -1})),

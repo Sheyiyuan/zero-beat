@@ -129,6 +129,14 @@ extension CoreFeatures on CoreApi {
     'playlists',
     RemotePlaylist.fromJson,
   );
+  Future<String> customTitle(String songId) async =>
+      (await _request('library.alias.get', {'id': songId}))['custom_title']
+          ?.toString() ??
+      '';
+  Future<void> setCustomTitle(String songId, String title) async {
+    await _request('library.alias.set', {'id': songId, 'title': title});
+  }
+
   Future<Playlist> importPlaylist(RemotePlaylist playlist) async =>
       Playlist.fromJson(
         await _request('library.import_remote', {'remote': playlist.toJson()}),

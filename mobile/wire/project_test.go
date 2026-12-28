@@ -359,3 +359,75 @@ func TestLyricLineWordsProjection(t *testing.T) {
 		t.Fatalf("Marshal(yrc LyricLine): %v", err)
 	}
 }
+
+func TestCustomTitlePartCountAndReadOnlyProjection(t *testing.T) {
+	song := FromSong(store.Song{
+		Source:      "bilibili",
+		RemoteID:    "BV1alias",
+		Page:        1,
+		Title:       "【搬运】原始标题",
+		CustomTitle: "歌名别名",
+	})
+	if song.CustomTitle != "歌名别名" {
+		t.Fatalf("FromSong CustomTitle = %q, want %q", song.CustomTitle, "歌名别名")
+	}
+	b, err := Marshal(song)
+	if err != nil {
+		t.Fatalf("Marshal(Song): %v", err)
+	}
+	if !strings.Contains(string(b), `"custom_title":"歌名别名"`) {
+		t.Fatalf("Song JSON missing custom_title: %s", b)
+	}
+
+	ann := FromSongAnnotation(store.SongAnnotation{
+		SongID:      song.ID,
+		CustomTitle: "注释别名",
+	})
+	if ann.CustomTitle != "注释别名" {
+		t.Fatalf("FromSongAnnotation CustomTitle = %q, want %q", ann.CustomTitle, "注释别名")
+	}
+	if b, err := Marshal(ann); err != nil || !strings.Contains(string(b), `"custom_title":"注释别名"`) {
+		t.Fatalf("Marshal(SongAnnotation): %s %v", b, err)
+	}
+
+	track := FromTrack(source.Track{
+		Source:     source.Bilibili,
+		ExternalID: "BV1parts",
+		Page:       2,
+		PartCount:  7,
+		Title:      "多P视频",
+	})
+	if track.PartCount != 7 {
+		t.Fatalf("FromTrack PartCount = %d, want 7", track.PartCount)
+	}
+	if b, err := Marshal(track); err != nil || !strings.Contains(string(b), `"part_count":7`) {
+		t.Fatalf("Marshal(Track): %s %v", b, err)
+	}
+
+	cand := FromCandidate(source.Candidate{
+		Track: source.Track{
+			Source:     source.Bilibili,
+			ExternalID: "BV1parts",
+			PartCount:  4,
+			Title:      "搜索多P",
+		},
+	})
+	if cand.Track.PartCount != 4 {
+		t.Fatalf("FromCandidate Track.PartCount = %d, want 4", cand.Track.PartCount)
+	}
+
+	ro := FromRemotePlaylist(source.Playlist{
+		ID:       "bili-season-1",
+		Source:   source.Bilibili,
+		RemoteID: "season:1:2",
+		Title:    "订阅合集",
+		Count:    12,
+		ReadOnly: true,
+	})
+	if !ro.ReadOnly {
+		t.Fatalf("FromRemotePlaylist ReadOnly = false, want true")
+	}
+	if b, err := Marshal(ro); err != nil || !strings.Contains(string(b), `"read_only":true`) {
+		t.Fatalf("Marshal(RemotePlaylist): %s %v", b, err)
+	}
+}

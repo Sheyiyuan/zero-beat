@@ -2141,6 +2141,10 @@
       {
         "name": "count",
         "type": "int"
+      },
+      {
+        "name": "read_only",
+        "type": "bool"
       }
     ],
     "SearchPage": [
@@ -2197,6 +2201,10 @@
         "type": "string"
       },
       {
+        "name": "custom_title",
+        "type": "string"
+      },
+      {
         "name": "artist",
         "type": "string"
       },
@@ -2220,6 +2228,10 @@
     "SongAnnotation": [
       {
         "name": "song_id",
+        "type": "string"
+      },
+      {
+        "name": "custom_title",
         "type": "string"
       },
       {
@@ -2441,6 +2453,10 @@
       {
         "name": "cid",
         "type": "wire.Decimal"
+      },
+      {
+        "name": "part_count",
+        "type": "int"
       },
       {
         "name": "title",

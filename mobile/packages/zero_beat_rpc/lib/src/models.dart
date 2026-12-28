@@ -160,12 +160,14 @@ class LinkView {
     required this.kind,
     required this.ref,
     required this.song,
+    this.browseRef,
   });
 
   final bool matched;
   final String kind;
   final TrackRef? ref;
   final Song? song;
+  final BrowseRef? browseRef;
 
   static LinkView fromJson(Map<String, Object?> json) => LinkView(
     matched: json['matched'] == true,
@@ -176,6 +178,9 @@ class LinkView {
     song: json['song'] == null
         ? null
         : Song.fromJson(objectOf(json['song'], 'link.song')),
+    browseRef: json['browse_ref'] == null
+        ? null
+        : BrowseRef.fromJson(objectOf(json['browse_ref'], 'link.browse_ref')),
   );
 }
 

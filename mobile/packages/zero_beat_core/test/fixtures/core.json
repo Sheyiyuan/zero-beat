@@ -12,6 +12,7 @@
           "page": 1,
           "cid": "9223372036854775807",
           "title": "旧版歌曲",
+          "custom_title": "自定义歌名",
           "artist": "UP 主",
           "album": "",
           "duration_ms": 123000,
@@ -185,6 +186,7 @@
           "page": 1,
           "cid": "9223372036854775807",
           "title": "旧版歌曲",
+          "custom_title": "自定义歌名",
           "artist": "UP 主",
           "album": "",
           "duration_ms": 123000,
@@ -220,6 +222,7 @@
       "type": "SongAnnotation",
       "value": {
         "song_id": "netease:program:2066770638:1",
+        "custom_title": "自定义注释歌名",
         "lyric_offset_ms": -456,
         "comp_db": 1.25,
         "clip_start_ms": 1234,
@@ -342,6 +345,7 @@
               "external_id": "program:2066770638",
               "page": 1,
               "cid": "9223372036854775807",
+              "part_count": 0,
               "title": "夜间节目",
               "artist": "播客主播",
               "album": "电台",
@@ -383,6 +387,7 @@
               "external_id": "program:2066770638",
               "page": 1,
               "cid": "9223372036854775807",
+              "part_count": 0,
               "title": "夜间节目",
               "artist": "播客主播",
               "album": "电台",
@@ -494,11 +499,29 @@
         "external_id": "program:2066770638",
         "page": 1,
         "cid": "9223372036854775807",
+        "part_count": 0,
         "title": "夜间节目",
         "artist": "播客主播",
         "album": "电台",
         "duration_ms": 245000,
         "cover": "https://example.invalid/cover.jpg"
+      }
+    },
+    {
+      "name": "multipart-track",
+      "type": "Track",
+      "value": {
+        "id": "bilibili:BV1parts:2",
+        "source": "bilibili",
+        "external_id": "BV1parts",
+        "page": 2,
+        "cid": "123456",
+        "part_count": 5,
+        "title": "多P合集",
+        "artist": "UP 主",
+        "album": "",
+        "duration_ms": 312000,
+        "cover": "https://example.invalid/parts.jpg"
       }
     },
     {
@@ -511,6 +534,7 @@
         "page": 1,
         "cid": "9223372036854775807",
         "title": "旧版歌曲",
+        "custom_title": "自定义歌名",
         "artist": "UP 主",
         "album": "",
         "duration_ms": 123000,
@@ -528,6 +552,7 @@
         "page": 1,
         "cid": "0",
         "title": "",
+        "custom_title": "",
         "artist": "",
         "album": "",
         "duration_ms": 0,
@@ -545,6 +570,7 @@
           "external_id": "program:2066770638",
           "page": 1,
           "cid": "9223372036854775807",
+          "part_count": 0,
           "title": "夜间节目",
           "artist": "播客主播",
           "album": "电台",
@@ -567,6 +593,7 @@
               "external_id": "program:2066770638",
               "page": 1,
               "cid": "9223372036854775807",
+              "part_count": 0,
               "title": "夜间节目",
               "artist": "播客主播",
               "album": "电台",
@@ -593,6 +620,7 @@
               "external_id": "program:2066770638",
               "page": 1,
               "cid": "9223372036854775807",
+              "part_count": 0,
               "title": "夜间节目",
               "artist": "播客主播",
               "album": "电台",
@@ -639,7 +667,20 @@
         "source": "netease",
         "remote_id": "42",
         "title": "收藏",
-        "count": 7
+        "count": 7,
+        "read_only": false
+      }
+    },
+    {
+      "name": "readonly-remote-playlist",
+      "type": "RemotePlaylist",
+      "value": {
+        "id": "bili-season-9",
+        "source": "bilibili",
+        "remote_id": "season:1:9",
+        "title": "订阅合集",
+        "count": 12,
+        "read_only": true
       }
     },
     {
@@ -674,6 +715,7 @@
             "page": 1,
             "cid": "9223372036854775807",
             "title": "旧版歌曲",
+            "custom_title": "自定义歌名",
             "artist": "UP 主",
             "album": "",
             "duration_ms": 123000,
@@ -689,6 +731,7 @@
           "page": 1,
           "cid": "9223372036854775807",
           "title": "旧版歌曲",
+          "custom_title": "自定义歌名",
           "artist": "UP 主",
           "album": "",
           "duration_ms": 123000,
@@ -879,6 +922,7 @@
           "external_id": "program:2066770638",
           "page": 1,
           "cid": "9223372036854775807",
+          "part_count": 0,
           "title": "夜间节目",
           "artist": "播客主播",
           "album": "电台",
@@ -907,6 +951,7 @@
               "external_id": "program:2066770638",
               "page": 1,
               "cid": "9223372036854775807",
+              "part_count": 0,
               "title": "夜间节目",
               "artist": "播客主播",
               "album": "电台",

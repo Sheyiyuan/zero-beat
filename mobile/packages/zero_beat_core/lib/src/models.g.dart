@@ -779,6 +779,7 @@ final class LyricBinding {
 
 final class SongAnnotation {
   final String songId;
+  final String customTitle;
   final int lyricOffsetMs;
   final double compDb;
   final int clipStartMs;
@@ -786,12 +787,14 @@ final class SongAnnotation {
   final LyricBinding? lyricBind;
   SongAnnotation({
     required String songId,
+    required String customTitle,
     required int lyricOffsetMs,
     required double compDb,
     required int clipStartMs,
     required int clipEndMs,
     LyricBinding? lyricBind,
   }) : songId = songId,
+       customTitle = customTitle,
        lyricOffsetMs = lyricOffsetMs,
        compDb = compDb,
        clipStartMs = clipStartMs,
@@ -799,6 +802,10 @@ final class SongAnnotation {
        lyricBind = lyricBind;
   factory SongAnnotation.fromJson(Map<String, Object?> json) => SongAnnotation(
     songId: readString(json['song_id'], 'SongAnnotation.song_id'),
+    customTitle: readString(
+      json['custom_title'],
+      'SongAnnotation.custom_title',
+    ),
     lyricOffsetMs: readInt(
       json['lyric_offset_ms'],
       'SongAnnotation.lyric_offset_ms',
@@ -814,6 +821,7 @@ final class SongAnnotation {
   );
   Map<String, Object?> toJson() => {
     'song_id': songId,
+    'custom_title': customTitle,
     'lyric_offset_ms': writeInt(lyricOffsetMs),
     'comp_db': writeDouble(compDb),
     'clip_start_ms': writeInt(clipStartMs),
@@ -1193,6 +1201,7 @@ final class Track {
   final String externalId;
   final int page;
   final BigInt cid;
+  final int partCount;
   final String title;
   final String artist;
   final String album;
@@ -1204,6 +1213,7 @@ final class Track {
     required String externalId,
     required int page,
     required BigInt cid,
+    required int partCount,
     required String title,
     required String artist,
     required String album,
@@ -1214,6 +1224,7 @@ final class Track {
        externalId = externalId,
        page = page,
        cid = cid,
+       partCount = partCount,
        title = title,
        artist = artist,
        album = album,
@@ -1225,6 +1236,7 @@ final class Track {
     externalId: readString(json['external_id'], 'Track.external_id'),
     page: readInt(json['page'], 'Track.page'),
     cid: readDecimal(json['cid'], 'Track.cid'),
+    partCount: readInt(json['part_count'], 'Track.part_count'),
     title: readString(json['title'], 'Track.title'),
     artist: readString(json['artist'], 'Track.artist'),
     album: readString(json['album'], 'Track.album'),
@@ -1237,6 +1249,7 @@ final class Track {
     'external_id': externalId,
     'page': writeInt(page),
     'cid': writeDecimal(cid),
+    'part_count': writeInt(partCount),
     'title': title,
     'artist': artist,
     'album': album,
@@ -1252,6 +1265,7 @@ final class Song {
   final int page;
   final BigInt cid;
   final String title;
+  final String customTitle;
   final String artist;
   final String album;
   final int durationMs;
@@ -1264,6 +1278,7 @@ final class Song {
     required int page,
     required BigInt cid,
     required String title,
+    required String customTitle,
     required String artist,
     required String album,
     required int durationMs,
@@ -1275,6 +1290,7 @@ final class Song {
        page = page,
        cid = cid,
        title = title,
+       customTitle = customTitle,
        artist = artist,
        album = album,
        durationMs = durationMs,
@@ -1287,6 +1303,7 @@ final class Song {
     page: readInt(json['page'], 'Song.page'),
     cid: readDecimal(json['cid'], 'Song.cid'),
     title: readString(json['title'], 'Song.title'),
+    customTitle: readString(json['custom_title'], 'Song.custom_title'),
     artist: readString(json['artist'], 'Song.artist'),
     album: readString(json['album'], 'Song.album'),
     durationMs: readInt(json['duration_ms'], 'Song.duration_ms'),
@@ -1302,6 +1319,7 @@ final class Song {
     'page': writeInt(page),
     'cid': writeDecimal(cid),
     'title': title,
+    'custom_title': customTitle,
     'artist': artist,
     'album': album,
     'duration_ms': writeInt(durationMs),
@@ -1488,23 +1506,27 @@ final class RemotePlaylist {
   final String remoteId;
   final String title;
   final int count;
+  final bool readOnly;
   RemotePlaylist({
     required String id,
     required SourceID source,
     required String remoteId,
     required String title,
     required int count,
+    required bool readOnly,
   }) : id = id,
        source = source,
        remoteId = remoteId,
        title = title,
-       count = count;
+       count = count,
+       readOnly = readOnly;
   factory RemotePlaylist.fromJson(Map<String, Object?> json) => RemotePlaylist(
     id: readString(json['id'], 'RemotePlaylist.id'),
     source: SourceID(readString(json['source'], 'RemotePlaylist.source')),
     remoteId: readString(json['remote_id'], 'RemotePlaylist.remote_id'),
     title: readString(json['title'], 'RemotePlaylist.title'),
     count: readInt(json['count'], 'RemotePlaylist.count'),
+    readOnly: readBool(json['read_only'], 'RemotePlaylist.read_only'),
   );
   Map<String, Object?> toJson() => {
     'id': id,
@@ -1512,6 +1534,7 @@ final class RemotePlaylist {
     'remote_id': remoteId,
     'title': title,
     'count': writeInt(count),
+    'read_only': readOnly,
   };
 }
 

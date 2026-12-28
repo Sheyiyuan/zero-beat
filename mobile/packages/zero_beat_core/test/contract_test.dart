@@ -290,6 +290,18 @@ void main() {
     'lyric words',
   );
 
+  expect(song.customTitle == '自定义歌名', 'song custom title');
+  final multipartTrack = Track.fromJson(byName['multipart-track']!);
+  expect(multipartTrack.partCount == 5, 'multipart track part_count');
+  final annotation = SongAnnotation.fromJson(byName['annotation']!);
+  expect(annotation.customTitle == '自定义注释歌名', 'annotation custom title');
+  final remotePlaylist = RemotePlaylist.fromJson(byName['remote-playlist']!);
+  expect(!remotePlaylist.readOnly, 'writable remote playlist');
+  final readonlyRemote = RemotePlaylist.fromJson(
+    byName['readonly-remote-playlist']!,
+  );
+  expect(readonlyRemote.readOnly, 'readonly remote playlist');
+
   stdout.writeln(
     'Passed $_checks checks; ${fixtures.length} Go-generated parity fixtures.',
   );

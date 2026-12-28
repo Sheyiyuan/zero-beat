@@ -91,6 +91,7 @@ void main() {
         page: 1,
         cid: BigInt.zero,
         title: '测试 $id',
+        customTitle: '',
         artist: '测试作者',
         album: '',
         durationMs: 180000,

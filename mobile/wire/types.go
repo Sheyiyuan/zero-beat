@@ -58,6 +58,7 @@ type Track struct {
 	ExternalID string   `json:"external_id"`
 	Page       int      `json:"page"`
 	CID        Decimal  `json:"cid"`
+	PartCount  int      `json:"part_count"`
 	Title      string   `json:"title"`
 	Artist     string   `json:"artist"`
 	Album      string   `json:"album"`
@@ -66,17 +67,18 @@ type Track struct {
 }
 
 type Song struct {
-	ID         string     `json:"id"`
-	Source     SourceID   `json:"source"`
-	RemoteID   string     `json:"remote_id"`
-	Page       int        `json:"page"`
-	CID        Decimal    `json:"cid"`
-	Title      string     `json:"title"`
-	Artist     string     `json:"artist"`
-	Album      string     `json:"album"`
-	DurationMS int64      `json:"duration_ms"`
-	Cover      string     `json:"cover"`
-	AddedAt    *Timestamp `json:"added_at"`
+	ID          string     `json:"id"`
+	Source      SourceID   `json:"source"`
+	RemoteID    string     `json:"remote_id"`
+	Page        int        `json:"page"`
+	CID         Decimal    `json:"cid"`
+	Title       string     `json:"title"`
+	CustomTitle string     `json:"custom_title"`
+	Artist      string     `json:"artist"`
+	Album       string     `json:"album"`
+	DurationMS  int64      `json:"duration_ms"`
+	Cover       string     `json:"cover"`
+	AddedAt     *Timestamp `json:"added_at"`
 }
 
 type Candidate struct {
@@ -123,6 +125,7 @@ type RemotePlaylist struct {
 	RemoteID string   `json:"remote_id"`
 	Title    string   `json:"title"`
 	Count    int      `json:"count"`
+	ReadOnly bool     `json:"read_only"`
 }
 
 type QueueSnapshot struct {
@@ -352,6 +355,7 @@ type LyricBinding struct {
 
 type SongAnnotation struct {
 	SongID        string        `json:"song_id"`
+	CustomTitle   string        `json:"custom_title"`
 	LyricOffsetMS int64         `json:"lyric_offset_ms"`
 	CompDB        float64       `json:"comp_db"`
 	ClipStartMS   int64         `json:"clip_start_ms"`

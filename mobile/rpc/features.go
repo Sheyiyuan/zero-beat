@@ -241,8 +241,12 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 		case "library.remote":
 			v, err := f.RemotePlaylists(ctx, p.Source, p.Write)
 			return map[string]any{"playlists": projectList(v, wire.FromRemotePlaylist)}, err
+		case "library.alias.get":
+			return map[string]any{"custom_title": f.CustomTitle(p.ID)}, nil
+		case "library.alias.set":
+			return empty(f.SetCustomTitle(p.ID, p.Title))
 		case "library.import_remote":
-			v, err := f.ImportPlaylist(ctx, source.Playlist{ID: p.Remote.ID, Source: source.ID(p.Remote.Source), RemoteID: p.Remote.RemoteID, Title: p.Remote.Title, Count: p.Remote.Count})
+			v, err := f.ImportPlaylist(ctx, source.Playlist{ID: p.Remote.ID, Source: source.ID(p.Remote.Source), RemoteID: p.Remote.RemoteID, Title: p.Remote.Title, Count: p.Remote.Count, ReadOnly: p.Remote.ReadOnly})
 			return wire.FromPlaylist(v), err
 		case "library.import_browse":
 			ref, err := p.BrowseRef.Core()

@@ -48,11 +48,11 @@ func FromRef(v source.Ref) TrackRef {
 	return TrackRef{SourceID(v.Source), v.ExternalID, page(v.Page), decimal(v.CID)}
 }
 func FromTrack(v source.Track) Track {
-	return Track{v.Key(), SourceID(v.Source), v.ExternalID, page(v.Page), decimal(v.CID), v.Title, v.Artist, v.Album, int64(v.Duration) * 1000, v.Cover}
+	return Track{v.Key(), SourceID(v.Source), v.ExternalID, page(v.Page), decimal(v.CID), v.PartCount, v.Title, v.Artist, v.Album, int64(v.Duration) * 1000, v.Cover}
 }
 func FromSong(v store.Song) Song {
 	v = store.NormalizeSong(v)
-	return Song{v.ID, SourceID(v.Source), v.ExternalID(), v.Page, decimal(v.CID), v.Title, v.Artist, v.Album, int64(v.Duration) * 1000, v.Cover, timestamp(v.AddedAt)}
+	return Song{v.ID, SourceID(v.Source), v.ExternalID(), v.Page, decimal(v.CID), v.Title, v.CustomTitle, v.Artist, v.Album, int64(v.Duration) * 1000, v.Cover, timestamp(v.AddedAt)}
 }
 func FromCandidate(v source.Candidate) Candidate {
 	return Candidate{FromTrack(v.Track), decimal(v.Play), v.VIP}
@@ -65,7 +65,7 @@ func FromPlaylist(v store.Playlist) Playlist {
 	return Playlist{v.ID, SourceID(v.Source), v.Title, PlaylistKind(v.Kind), v.RemoteID, v.Count, v.Frozen, v.SyncExcluded, v.RootPath, v.ScanStatus, v.ScanError != "", unixTimestamp(v.ScannedAt), unixTimestamp(v.CreatedAt)}
 }
 func FromRemotePlaylist(v source.Playlist) RemotePlaylist {
-	return RemotePlaylist{v.ID, SourceID(v.Source), v.RemoteID, v.Title, v.Count}
+	return RemotePlaylist{v.ID, SourceID(v.Source), v.RemoteID, v.Title, v.Count, v.ReadOnly}
 }
 func FromQueue(v store.QueueState) QueueSnapshot {
 	return QueueSnapshot{append([]string{}, v.IDs...), v.Index, v.Position}
@@ -278,7 +278,7 @@ func lyricBinding(v *store.LyricBinding) *LyricBinding {
 	return &b
 }
 func FromSongAnnotation(v store.SongAnnotation) SongAnnotation {
-	return SongAnnotation{v.SongID, int64(v.LyricOffsetMS), v.CompDB, v.ClipStartMS, v.ClipEndMS, lyricBinding(v.LyricBind)}
+	return SongAnnotation{v.SongID, v.CustomTitle, int64(v.LyricOffsetMS), v.CompDB, v.ClipStartMS, v.ClipEndMS, lyricBinding(v.LyricBind)}
 }
 func FromLyricsResult(v app.LyricsResult) LyricsResult {
 	return LyricsResult{items(v.Lines, FromLyricLine), int64(v.OffsetMS), BindingScope(v.OffsetKey), v.Source, v.Bound, v.Degraded, v.Warning != "", lyricBinding(v.Binding), BindingScope(v.BindingKind)}
