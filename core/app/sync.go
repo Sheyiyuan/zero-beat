@@ -2,9 +2,11 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"sync/atomic"
 
 	"github.com/sheyiyuan/zero-beat/core/source"
+	"github.com/sheyiyuan/zero-beat/core/store"
 )
 
 // libraryRevision 是进程内「歌单/登录态被修改」的计数器。
@@ -41,6 +43,50 @@ func (s *Service) ApplyStoredSessions() []source.ID {
 			continue
 		}
 		src.SetSession(session)
+		out = append(out, src.ID())
+	}
+	return out
+}
+
+// ReloadSessions 从数据库重新加载全部账号音源的登录态。
+// 与 ApplyStoredSessions 不同，它还会清除数据库中已被删除或清空的音源登录态，
+// 供后台守护进程在外部 CLI/TUI 登录或退出后热重载，无需重启进程。
+func (s *Service) ReloadSessions() []source.ID {
+	if s.sources == nil || s.store == nil {
+		return nil
+	}
+	var out []source.ID
+	for _, src := range s.sources.AccountSources() {
+		payload, _, err := s.store.LoadAccountAt(string(src.ID()))
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) && src.LoggedIn() {
+				src.Logout()
+				out = append(out, src.ID())
+			}
+			continue
+		}
+		if len(payload) == 0 {
+			if src.LoggedIn() {
+				src.Logout()
+				out = append(out, src.ID())
+			}
+			continue
+		}
+		var cookies map[string]string
+		if err := json.Unmarshal(payload, &cookies); err != nil {
+			continue
+		}
+		if len(cookies) == 0 {
+			if src.LoggedIn() {
+				src.Logout()
+				out = append(out, src.ID())
+			}
+			continue
+		}
+		if sameSession(src.Session(), cookies) {
+			continue
+		}
+		src.SetSession(cookies)
 		out = append(out, src.ID())
 	}
 	return out

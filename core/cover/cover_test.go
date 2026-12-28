@@ -40,6 +40,15 @@ func TestFetchCachesByURL(t *testing.T) {
 	if got := hits.Load(); got != 1 {
 		t.Fatalf("命中缓存后不应重复下载，请求数 = %d", got)
 	}
+	if lookedUp, ok := cache.Lookup(server.URL + "/cover.jpg"); !ok || lookedUp != first {
+		t.Fatalf("Lookup 命中异常: path=%q ok=%v want=%q", lookedUp, ok, first)
+	}
+	if _, ok := cache.Lookup(server.URL + "/missing.jpg"); ok {
+		t.Fatal("未缓存的 URL 不应命中 Lookup")
+	}
+	if _, ok := cache.Lookup("/local/file.jpg"); ok {
+		t.Fatal("非 HTTP URL 不应命中 Lookup")
+	}
 }
 
 func TestFetchRejectsNonImage(t *testing.T) {

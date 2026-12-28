@@ -798,7 +798,16 @@ func (s *Session) applyEventResult(res player.EventResult) {
 			s.publish()
 			return
 		}
-		s.advanceFromEnd()
+		var endedTrack *store.Song
+		reason := "natural_end"
+		if cur, ok := s.ctrl.Current(); ok {
+			cp := cur
+			endedTrack = &cp
+			if clip := s.clipFor(cur); clip.Active() && clip.EndMS > 0 {
+				reason = "clip_end"
+			}
+		}
+		s.advanceFromEnd(endedTrack, reason)
 	case res.Err != nil:
 		s.setNotice("播放失败："+res.Err.Error(), "error")
 	default:
@@ -806,24 +815,38 @@ func (s *Session) applyEventResult(res player.EventResult) {
 	}
 }
 
-func (s *Session) advanceFromEnd() {
+func (s *Session) recordTrackEnd(track *store.Song, reason string, queueEnded bool) {
+	s.lastEnded = TrackEndRecord{
+		Seq:        s.lastEnded.Seq + 1,
+		Track:      track,
+		Reason:     reason,
+		QueueEnded: queueEnded,
+	}
+}
+
+func (s *Session) advanceFromEnd(endedTrack *store.Song, reason string) {
 	if s.autoHold.Load() {
+		s.recordTrackEnd(endedTrack, reason, false)
 		s.publish()
 		return
 	}
 	if s.fmSource != "" && s.ctrl.Mode() != player.ModeLoopOne && s.ctrl.Index() >= len(s.ctrl.Queue())-1 {
+		s.recordTrackEnd(endedTrack, reason, false)
 		s.maybeRefillFM(true)
 		return
 	}
 	song, _, ok := s.ctrl.Next()
 	if !ok {
 		if s.fmSource != "" {
+			s.recordTrackEnd(endedTrack, reason, false)
 			s.maybeRefillFM(true)
 			return
 		}
+		s.recordTrackEnd(endedTrack, reason, true)
 		s.publish()
 		return
 	}
+	s.recordTrackEnd(endedTrack, reason, false)
 	s.startPlay(song, 0, 0, PlayIntent{PlayWhenReady: true})
 }
 

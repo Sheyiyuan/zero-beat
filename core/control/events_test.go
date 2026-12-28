@@ -119,4 +119,16 @@ func TestStandardEventConstants(t *testing.T) {
 	if EventPlaybackSeeked != "playback.seeked" {
 		t.Fatalf("EventPlaybackSeeked = %q, want playback.seeked", EventPlaybackSeeked)
 	}
+	if EventPlaybackFailed != "playback.failed" {
+		t.Fatalf("EventPlaybackFailed = %q, want playback.failed", EventPlaybackFailed)
+	}
+	if EventTrackEnded != "track.ended" {
+		t.Fatalf("EventTrackEnded = %q, want track.ended", EventTrackEnded)
+	}
+	if EventQueueEnded != "queue.ended" {
+		t.Fatalf("EventQueueEnded = %q, want queue.ended", EventQueueEnded)
+	}
+	if EventActivePlaylistChanged != "active_playlist_changed" {
+		t.Fatalf("EventActivePlaylistChanged = %q, want active_playlist_changed", EventActivePlaylistChanged)
+	}
 }

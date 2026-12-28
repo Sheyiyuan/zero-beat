@@ -899,7 +899,7 @@ func (d *Daemon) emitLibraryChanges(changes []rpcLibraryChange) {
 		return
 	}
 	for _, change := range changes {
-		d.events.Append("library.changed", map[string]any{
+		d.events.Append(control.EventLibraryChanged, map[string]any{
 			"action":      change.action,
 			"playlist_id": change.playlist.ID,
 			"title":       change.playlist.Title,
@@ -999,7 +999,7 @@ func (d *Daemon) startLibraryTask(req control.Invocation, p rpcLibraryParams, sv
 	d.mu.Unlock()
 
 	if d.events != nil {
-		d.events.Append("task.changed", view)
+		d.events.Append(control.EventTaskChanged, view)
 	}
 	req.Respond(view, nil)
 

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"github.com/sheyiyuan/zero-beat/core/audio"
 	"github.com/sheyiyuan/zero-beat/core/config"
 	"github.com/sheyiyuan/zero-beat/core/control"
+	"github.com/sheyiyuan/zero-beat/core/cover"
 	"github.com/sheyiyuan/zero-beat/core/session"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/sysmedia"
@@ -34,6 +36,7 @@ type Options struct {
 	Tray         tray.Service
 	TrayFactory  func(tray.Callbacks) tray.Service
 	SysMedia     sysmedia.Service
+	CoverCache   *cover.Cache
 	OnActivateUI func()
 	DisableAudio bool
 	DisableTray  bool
@@ -54,6 +57,8 @@ type Daemon struct {
 	ws          *control.WebSocketServer
 	traySvc     tray.Service
 	sysMedia    sysmedia.Service
+	coverCache  *cover.Cache
+	coverWG     sync.WaitGroup
 
 	ctx        context.Context
 	cancel     context.CancelFunc
@@ -73,6 +78,8 @@ type Daemon struct {
 	hasTray           bool
 	localFirst        bool
 	tasks             map[string]*rpcLibraryTask
+	coverPaths        map[string]string
+	coverInFlight     map[string]struct{}
 }
 
 // New 组装并初始化 Core Daemon（打开 Session、监听控制端点、准备托盘与 MPRIS）。
@@ -132,18 +139,26 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 	}
 	cleanup = append(cleanup, func() { _ = sess.Close() })
 
+	coverCache := opts.CoverCache
+	if coverCache == nil {
+		coverCache = cover.New(filepath.Join(sess.DataDir(), "cache", "covers"))
+	}
+
 	runCtx, cancel := context.WithCancel(context.Background())
 	d := &Daemon{
-		opts:        opts,
-		dataDir:     sess.DataDir(),
-		version:     ver,
-		session:     sess,
-		ownedEngine: ownedEngine,
-		events:      control.NewEventLog(),
-		ctx:         runCtx,
-		cancel:      cancel,
-		shutdownCh:  make(chan struct{}),
-		tasks:       make(map[string]*rpcLibraryTask),
+		opts:          opts,
+		dataDir:       sess.DataDir(),
+		version:       ver,
+		session:       sess,
+		ownedEngine:   ownedEngine,
+		events:        control.NewEventLog(),
+		coverCache:    coverCache,
+		ctx:           runCtx,
+		cancel:        cancel,
+		shutdownCh:    make(chan struct{}),
+		tasks:         make(map[string]*rpcLibraryTask),
+		coverPaths:    make(map[string]string),
+		coverInFlight: make(map[string]struct{}),
 	}
 	if svc := sess.Service(); svc != nil {
 		d.localFirst = svc.Preferences().LocalFirst
@@ -290,6 +305,7 @@ func (d *Daemon) Close() error {
 		if d.cancel != nil {
 			d.cancel()
 		}
+		d.coverWG.Wait()
 		if d.ws != nil {
 			d.ws.Close()
 		}
@@ -408,7 +424,7 @@ func (d *Daemon) dispatchRPC(msg any) {
 func (d *Daemon) handleLegacyRequest(req control.Request) {
 	switch req.Kind {
 	case control.KindLibraryChanged:
-		d.events.Append("library.changed", map[string]any{
+		d.events.Append(control.EventLibraryChanged, map[string]any{
 			"action":      "tracks_changed",
 			"playlist_id": req.PlaylistID,
 		})
@@ -444,6 +460,8 @@ func (d *Daemon) handleInvocation(req control.Invocation) {
 
 	prefix, _, _ := strings.Cut(req.Method, ".")
 	switch prefix {
+	case "auth":
+		d.handleAuthRPC(req)
 	case "player", "settings":
 		d.handlePlayerRPC(req)
 	case "library", "search", "source", "tasks":

@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,10 +13,13 @@ import (
 	"github.com/sheyiyuan/zero-beat/core/media"
 	"github.com/sheyiyuan/zero-beat/core/player"
 	"github.com/sheyiyuan/zero-beat/core/session"
+	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
 	"github.com/sheyiyuan/zero-beat/core/sysmedia"
 	"github.com/sheyiyuan/zero-beat/core/tray"
 )
+
+const coverFetchTimeout = 10 * time.Second
 
 func (d *Daemon) seedInitialSnapshot(snap session.Snapshot) {
 	d.mu.Lock()
@@ -44,7 +49,7 @@ func (d *Daemon) setPlayingPlaylist(id string) {
 	d.playingPlaylistID = id
 	d.mu.Unlock()
 	if prev != id && d.events != nil {
-		d.events.Append("active_playlist_changed", map[string]any{
+		d.events.Append(control.EventActivePlaylistChanged, map[string]any{
 			"previous_playlist_id": prev,
 			"playlist_id":          id,
 		})
@@ -83,8 +88,50 @@ func (d *Daemon) syncSnapshot(next session.Snapshot) {
 		prevTrackID := songIDOf(prev.Player.Current)
 		nextTrackID := songIDOf(next.Player.Current)
 
+		if next.LastEnded.Seq > prev.LastEnded.Seq {
+			endedTrack := next.LastEnded.Track
+			if endedTrack == nil {
+				endedTrack = prev.Player.Current
+			}
+			reason := next.LastEnded.Reason
+			if reason == "" {
+				reason = "natural_end"
+			}
+			d.events.Append(control.EventTrackEnded, map[string]any{
+				"track":       rpcSongInfoPtr(endedTrack),
+				"playlist_id": playlistID,
+				"reason":      reason,
+			})
+			if next.LastEnded.QueueEnded {
+				d.events.Append(control.EventQueueEnded, map[string]any{
+					"track":       rpcSongInfoPtr(endedTrack),
+					"playlist_id": playlistID,
+					"length":      len(next.Player.Queue),
+					"mode":        eventPlayMode(next.Player.Mode),
+				})
+			}
+		} else if prev.Player.PlaybackState != media.StateEnded && next.Player.PlaybackState == media.StateEnded {
+			endedTrack := next.Player.Current
+			if endedTrack == nil {
+				endedTrack = prev.Player.Current
+			}
+			d.events.Append(control.EventTrackEnded, map[string]any{
+				"track":       rpcSongInfoPtr(endedTrack),
+				"playlist_id": playlistID,
+				"reason":      "natural_end",
+			})
+			if next.Player.Mode == player.ModeOrdered && (len(next.Player.Queue) == 0 || next.Player.Index >= len(next.Player.Queue)-1) {
+				d.events.Append(control.EventQueueEnded, map[string]any{
+					"track":       rpcSongInfoPtr(endedTrack),
+					"playlist_id": playlistID,
+					"length":      len(next.Player.Queue),
+					"mode":        eventPlayMode(next.Player.Mode),
+				})
+			}
+		}
+
 		if prevTrackID != nextTrackID {
-			d.events.Append("playback.track", map[string]any{
+			d.events.Append(control.EventPlaybackTrack, map[string]any{
 				"track":       rpcSongInfoPtr(next.Player.Current),
 				"playlist_id": playlistID,
 				"duration_ms": next.Player.Duration.Milliseconds(),
@@ -92,17 +139,24 @@ func (d *Daemon) syncSnapshot(next session.Snapshot) {
 		}
 
 		if prev.Player.PlaybackState != next.Player.PlaybackState {
-			d.events.Append("playback.state", map[string]any{
+			d.events.Append(control.EventPlaybackState, map[string]any{
 				"state":       publicPlaybackState(next.Player.PlaybackState),
 				"position_ms": next.Player.Position.Milliseconds(),
 				"duration_ms": next.Player.Duration.Milliseconds(),
 				"track":       rpcSongInfoPtr(next.Player.Current),
 				"playlist_id": playlistID,
 			})
+			if next.Player.PlaybackState == media.StateFailed {
+				d.events.Append(control.EventPlaybackFailed, map[string]any{
+					"track":       rpcSongInfoPtr(next.Player.Current),
+					"notice":      next.Notice,
+					"playlist_id": playlistID,
+				})
+			}
 		}
 
 		if queueChanged {
-			d.events.Append("queue.updated", map[string]any{
+			d.events.Append(control.EventQueueUpdated, map[string]any{
 				"length":         len(next.Player.Queue),
 				"index":          queueRPCIndex(next.Player),
 				"queue_revision": queueRev,
@@ -110,14 +164,14 @@ func (d *Daemon) syncSnapshot(next session.Snapshot) {
 		}
 
 		if prev.Player.Mode != next.Player.Mode {
-			d.events.Append("playback.mode", map[string]any{
+			d.events.Append(control.EventPlaybackMode, map[string]any{
 				"previous_mode": eventPlayMode(prev.Player.Mode),
 				"mode":          eventPlayMode(next.Player.Mode),
 			})
 		}
 
 		if changes := diffPlaybackSettings(prev.Player, next.Player); len(changes) > 0 {
-			d.events.Append("playback.settings", map[string]any{
+			d.events.Append(control.EventPlaybackSettings, map[string]any{
 				"changes": changes,
 			})
 		}
@@ -128,7 +182,8 @@ func (d *Daemon) syncSnapshot(next session.Snapshot) {
 
 func (d *Daemon) publishExternal(snap session.Snapshot, forceTray bool) {
 	if d.sysMedia != nil {
-		d.sysMedia.Publish(toSysMediaSnapshot(snap.Player))
+		artwork := d.resolveSysMediaArtwork(snap.Player.Current)
+		d.sysMedia.Publish(toSysMediaSnapshotWithArtwork(snap.Player, artwork))
 	}
 	if d.traySvc != nil {
 		ts := toTrayState(snap.Player)
@@ -146,13 +201,145 @@ func (d *Daemon) publishExternal(snap session.Snapshot, forceTray bool) {
 	}
 }
 
+func (d *Daemon) resolveSysMediaArtwork(song *store.Song) string {
+	if song == nil {
+		return ""
+	}
+	raw := strings.TrimSpace(song.Cover)
+	if raw == "" {
+		return ""
+	}
+	if !isHTTPURL(raw) {
+		return raw
+	}
+	if d.coverCache == nil {
+		return raw
+	}
+
+	d.mu.Lock()
+	cached := d.coverPaths[raw]
+	d.mu.Unlock()
+	if cached != "" {
+		if info, err := os.Stat(cached); err == nil && !info.IsDir() && info.Size() > 0 {
+			return cached
+		}
+		d.mu.Lock()
+		if d.coverPaths[raw] == cached {
+			delete(d.coverPaths, raw)
+		}
+		d.mu.Unlock()
+	}
+
+	if path, ok := d.coverCache.Lookup(raw); ok {
+		d.mu.Lock()
+		if d.coverPaths == nil {
+			d.coverPaths = make(map[string]string)
+		}
+		d.coverPaths[raw] = path
+		d.mu.Unlock()
+		return path
+	}
+
+	d.fetchCoverAsync(song.ID, song.Source, raw)
+	return ""
+}
+
+func (d *Daemon) fetchCoverAsync(trackID, songSource, rawURL string) {
+	if d.closed.Load() || d.coverCache == nil || d.sysMedia == nil || rawURL == "" {
+		return
+	}
+	d.mu.Lock()
+	if d.coverInFlight == nil {
+		d.coverInFlight = make(map[string]struct{})
+	}
+	if _, busy := d.coverInFlight[rawURL]; busy {
+		d.mu.Unlock()
+		return
+	}
+	d.coverInFlight[rawURL] = struct{}{}
+	d.mu.Unlock()
+
+	headers := d.coverHeaders(songSource, rawURL)
+	baseCtx := d.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+
+	d.coverWG.Add(1)
+	go func() {
+		defer d.coverWG.Done()
+		defer func() {
+			d.mu.Lock()
+			delete(d.coverInFlight, rawURL)
+			d.mu.Unlock()
+		}()
+
+		ctx, cancel := context.WithTimeout(baseCtx, coverFetchTimeout)
+		defer cancel()
+
+		localPath, err := d.coverCache.Fetch(ctx, rawURL, headers)
+		if err != nil || localPath == "" || d.closed.Load() || baseCtx.Err() != nil {
+			return
+		}
+
+		d.mu.Lock()
+		if d.coverPaths == nil {
+			d.coverPaths = make(map[string]string)
+		}
+		d.coverPaths[rawURL] = localPath
+		d.mu.Unlock()
+
+		if d.session == nil || d.sysMedia == nil {
+			return
+		}
+		curSnap := d.session.Snapshot()
+		if curSnap.Player.Current == nil || songIDOf(curSnap.Player.Current) != trackID {
+			return
+		}
+		if strings.TrimSpace(curSnap.Player.Current.Cover) != rawURL {
+			return
+		}
+		d.sysMedia.Publish(toSysMediaSnapshotWithArtwork(curSnap.Player, localPath))
+	}()
+}
+
+func (d *Daemon) coverHeaders(songSource, rawURL string) map[string]string {
+	if d.session != nil {
+		if svc := d.session.Service(); svc != nil && svc.Sources() != nil {
+			if src := svc.Sources().GetString(songSource); src != nil {
+				if p, ok := src.(source.CoverHeadersProvider); ok {
+					if headers := p.CoverHeaders(); len(headers) > 0 {
+						return headers
+					}
+				}
+			}
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(songSource), string(source.Bilibili)) {
+		return map[string]string{"Referer": "https://www.bilibili.com/"}
+	}
+	if u, err := url.Parse(rawURL); err == nil {
+		host := strings.ToLower(u.Hostname())
+		if host == "hdslb.com" || strings.HasSuffix(host, ".hdslb.com") ||
+			host == "bilibili.com" || strings.HasSuffix(host, ".bilibili.com") {
+			return map[string]string{"Referer": "https://www.bilibili.com/"}
+		}
+	}
+	return nil
+}
+
+func isHTTPURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
 func (d *Daemon) handleFeatureInvalidation(kind string) {
 	if d.events == nil {
 		return
 	}
 	switch kind {
 	case "library.changed":
-		d.events.Append("library.changed", map[string]any{"action": "updated"})
+		d.events.Append(control.EventLibraryChanged, map[string]any{"action": "updated"})
 	case "settings.changed":
 		if svc := d.session.Service(); svc != nil {
 			lf := svc.Preferences().LocalFirst
@@ -161,7 +348,7 @@ func (d *Daemon) handleFeatureInvalidation(kind string) {
 			d.localFirst = lf
 			d.mu.Unlock()
 			if prev != lf {
-				d.events.Append("playback.settings", map[string]any{
+				d.events.Append(control.EventPlaybackSettings, map[string]any{
 					"changes": map[string]any{"local_first": lf},
 				})
 			}
@@ -247,6 +434,14 @@ func (d *Daemon) seekAndBroadcast(ctx context.Context, posMS int64) error {
 }
 
 func toSysMediaSnapshot(st player.State) sysmedia.Snapshot {
+	artwork := ""
+	if st.Current != nil {
+		artwork = st.Current.Cover
+	}
+	return toSysMediaSnapshotWithArtwork(st, artwork)
+}
+
+func toSysMediaSnapshotWithArtwork(st player.State, artwork string) sysmedia.Snapshot {
 	snap := sysmedia.Snapshot{
 		Duration: st.Duration,
 		Position: st.Position,
@@ -262,7 +457,7 @@ func toSysMediaSnapshot(st player.State) sysmedia.Snapshot {
 		snap.Title = st.Current.DisplayTitle()
 		snap.Artist = st.Current.Artist
 		snap.Album = st.Current.Album
-		snap.Artwork = st.Current.Cover
+		snap.Artwork = artwork
 	}
 	switch st.Mode {
 	case player.ModeLoopOne:

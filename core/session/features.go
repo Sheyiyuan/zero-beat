@@ -256,6 +256,46 @@ func (f *Features) Logout(ctx context.Context, id string) error {
 	})
 	return err
 }
+
+// ReloadAuth 从本地数据库重新加载所有账号音源的登录态（包含登录、更新与登出清理），
+// 并返回本次实际变更的音源列表与最新的账号摘要。
+func (f *Features) ReloadAuth(ctx context.Context) (AuthReloadResult, error) {
+	return feature(f, ctx, func(context.Context) (AuthReloadResult, error) {
+		f.authMu.Lock()
+		reloaded := f.s.svc.ReloadSessions()
+		sources := f.s.svc.Sources().AccountSources()
+		accounts := make([]AuthAccountSummary, 0, len(sources))
+		for _, src := range sources {
+			user := src.User()
+			loggedIn := src.LoggedIn() || user.LoggedIn
+			accounts = append(accounts, AuthAccountSummary{
+				Source:   src.ID(),
+				Name:     src.Name(),
+				LoggedIn: loggedIn,
+				UserID:   user.ID,
+				Username: user.Name,
+			})
+		}
+		f.authMu.Unlock()
+
+		if len(reloaded) > 0 {
+			f.changed("auth.changed")
+			f.changed("library.changed")
+		}
+		return AuthReloadResult{
+			Reloaded: reloaded,
+			Accounts: accounts,
+		}, nil
+	})
+}
+
+// ReloadAuth 从本地数据库热重载各音源账号会话，无需重启会话或守护进程。
+func (s *Session) ReloadAuth(ctx context.Context) (AuthReloadResult, error) {
+	if s == nil || s.features == nil {
+		return AuthReloadResult{}, ErrClosed
+	}
+	return s.features.ReloadAuth(ctx)
+}
 func (f *Features) Comments(ctx context.Context, ref source.Ref, page int) (source.CommentPage, error) {
 	return feature(f, ctx, func(ctx context.Context) (source.CommentPage, error) {
 		src := f.s.svc.Sources().Get(ref.Source)

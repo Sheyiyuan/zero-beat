@@ -20,6 +20,8 @@ const (
 	MethodCoreInfo = "core.info"
 	// MethodCoreShutdown 请求 Core Daemon 优雅退出。
 	MethodCoreShutdown = "core.shutdown"
+	// MethodAuthReload 从本地持久化存储热重载各音源账号会话。
+	MethodAuthReload = "auth.reload"
 )
 
 // CoreInfo 描述运行中的 Core Daemon 实例信息，由 core.info 返回。
@@ -52,6 +54,7 @@ var queryMethods = []string{
 
 var commandMethods = []string{
 	MethodCoreShutdown,
+	MethodAuthReload,
 	"player.play", "player.pause", "player.resume", "player.toggle", "player.stop",
 	"player.next", "player.prev", "player.seek", "player.volume", "player.mode", "player.fm", "settings.set",
 	"player.enqueue", "player.insert_next", "player.queue_move", "player.queue_remove", "player.queue_clear",

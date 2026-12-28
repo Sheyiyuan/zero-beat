@@ -96,6 +96,7 @@ type Session struct {
 
 	notice      string
 	noticeLevel string
+	lastEnded   TrackEndRecord
 
 	// 私人 FM 状态仅在串行循环内访问。
 	fmSource        source.ID
@@ -631,6 +632,7 @@ func (s *Session) publish() {
 		PlayWhenReady: s.playWhenReady,
 		Notice:        s.notice,
 		NoticeLevel:   s.noticeLevel,
+		LastEnded:     cloneTrackEndRecord(s.lastEnded),
 	}
 	s.mu.Lock()
 	if reflect.DeepEqual(s.snap, next) {
@@ -650,6 +652,15 @@ func (s *Session) publish() {
 
 func cloneSnapshot(in Snapshot) Snapshot {
 	in.Player = cloneState(in.Player)
+	in.LastEnded = cloneTrackEndRecord(in.LastEnded)
+	return in
+}
+
+func cloneTrackEndRecord(in TrackEndRecord) TrackEndRecord {
+	if in.Track != nil {
+		cp := *in.Track
+		in.Track = &cp
+	}
 	return in
 }
 

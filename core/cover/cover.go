@@ -74,6 +74,23 @@ func Fetch(ctx context.Context, rawURL string, headers map[string]string) (strin
 	return cache.Fetch(ctx, rawURL, headers)
 }
 
+// Lookup 检查 rawURL 对应的封面是否已缓存在本地磁盘，不发起任何网络请求。
+// 命中时返回本地文件路径与 true；未命中或 URL 无效时返回 "", false。
+func (c *Cache) Lookup(rawURL string) (string, bool) {
+	if c == nil || rawURL == "" {
+		return "", false
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", false
+	}
+	path := c.cachedPath(hashURL(rawURL))
+	if path == "" {
+		return "", false
+	}
+	return path, true
+}
+
 // Fetch 下载并缓存封面，返回本地文件路径。
 func (c *Cache) Fetch(ctx context.Context, rawURL string, headers map[string]string) (string, error) {
 	if rawURL == "" {

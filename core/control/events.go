@@ -16,10 +16,35 @@ const eventLogCapacity = 256
 const (
 	// EventUIActivate 在托盘点击等场景下广播，用于唤起处于隐藏状态的 GUI 客户端。
 	EventUIActivate = "ui.activate"
-	// EventPlaybackSeeked 在播放器跳转进度时广播。
-	EventPlaybackSeeked = "playback.seeked"
 	// EventCoreShuttingDown 在 Core Daemon 优雅退出前广播，供前端区分主动退出与意外断连。
 	EventCoreShuttingDown = "core.shutting_down"
+
+	// EventPlaybackTrack 在当前曲目变更时广播。
+	EventPlaybackTrack = "playback.track"
+	// EventPlaybackState 在播放状态跳变时广播。
+	EventPlaybackState = "playback.state"
+	// EventPlaybackSeeked 在播放器跳转进度时广播。
+	EventPlaybackSeeked = "playback.seeked"
+	// EventPlaybackMode 在播放模式变更时广播。
+	EventPlaybackMode = "playback.mode"
+	// EventPlaybackSettings 在播放设置项变更时广播。
+	EventPlaybackSettings = "playback.settings"
+	// EventPlaybackFailed 在播放器进入失败状态时广播。
+	EventPlaybackFailed = "playback.failed"
+
+	// EventTrackEnded 在当前曲目自然播完或片段播完时广播。
+	EventTrackEnded = "track.ended"
+	// EventQueueUpdated 在播放队列成员或顺序变化时广播。
+	EventQueueUpdated = "queue.updated"
+	// EventQueueEnded 在播完当前曲目且无下一首可续播（如顺序模式播到队尾）时广播。
+	EventQueueEnded = "queue.ended"
+
+	// EventLibraryChanged 在歌单或曲库变更时广播。
+	EventLibraryChanged = "library.changed"
+	// EventTaskChanged 在后台歌单/文件夹任务状态变更时广播。
+	EventTaskChanged = "task.changed"
+	// EventActivePlaylistChanged 在播放队列关联的歌单变更时广播（保留历史命名）。
+	EventActivePlaylistChanged = "active_playlist_changed"
 )
 
 // Event 是运行中实例记录的一次播放器或控制面变化。

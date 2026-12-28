@@ -124,6 +124,15 @@ type Accepted struct {
 	Started   bool
 }
 
+// TrackEndRecord 记录最近一次自然播完或片段播完的曲目摘要，
+// 供上层宿主在自动切歌覆盖 StateEnded 时也能可靠观测到曲目结束与队尾结束事件。
+type TrackEndRecord struct {
+	Seq        uint64
+	Track      *store.Song
+	Reason     string // "natural_end" 或 "clip_end"
+	QueueEnded bool
+}
+
 // Snapshot 是 UI 应消费的播放快照。PlaybackID 为空表示当前没有已加载的代次。
 type Snapshot struct {
 	Player        player.State
@@ -131,6 +140,22 @@ type Snapshot struct {
 	PlayWhenReady bool
 	Notice        string
 	NoticeLevel   string
+	LastEnded     TrackEndRecord
+}
+
+// AuthAccountSummary 描述热重载后的单个音源账号摘要（不含 cookie 或 token）。
+type AuthAccountSummary struct {
+	Source   source.ID
+	Name     string
+	LoggedIn bool
+	UserID   string
+	Username string
+}
+
+// AuthReloadResult 是 ReloadAuth 的执行结果。
+type AuthReloadResult struct {
+	Reloaded []source.ID
+	Accounts []AuthAccountSummary
 }
 
 // SourceStatus 是「我的」页展示的音源摘要，不含 cookie 或 token。
