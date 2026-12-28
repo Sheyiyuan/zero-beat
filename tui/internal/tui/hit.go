@@ -15,6 +15,7 @@ const (
 	hitLibraryPlaylist
 	hitLibraryPlaylistPane
 	hitLibrarySong
+	hitDiscoverRow
 	hitQueueSong
 	hitSearchResult
 	hitDownloadRow
@@ -22,6 +23,10 @@ const (
 	hitLyricRow
 	hitSyncStatus
 	hitBrowseRow
+	hitContentRow
+	hitMixRow
+	hitSyncRow
+	hitConflictRow
 )
 
 type hitZone struct {
@@ -37,6 +42,9 @@ func (z hitZone) contains(x, y int) bool {
 
 // frameFits 判断底部栏是否完整渲染；终端过矮时坐标不可信。
 func (m *Model) frameFits() bool {
+	if m.currentViewSpec().chromeless {
+		return m.height >= 2
+	}
 	total := 2 + m.bodyHeight() + 1 + 3
 	if _, ok := m.downloadLineText(); ok {
 		total++
@@ -100,13 +108,20 @@ func (m *Model) hitAt(x, y int) (hitZone, bool) {
 }
 
 func (m *Model) hitZones() []hitZone {
-	if m.width <= 0 || m.height <= 0 || m.view == viewLogin {
+	if m.width <= 0 || m.height <= 0 {
 		return nil
 	}
+	spec := m.currentViewSpec()
 	var zones []hitZone
-	// 页头：zero / 页面菜单 / 账户。始终按渲染出的位置命中。
-	accountX := m.headerAccountStart()
+	// 页头：zero / 页面菜单 / 账户。登录页无右侧账户区，仅保留左侧 zero 与页面菜单可点击。
 	zones = append(zones, hitZone{target: hitAbout, x: 0, y: 0, w: min(6, m.width), h: 1})
+	if spec.chromeless {
+		if m.width > 6 {
+			zones = append(zones, hitZone{target: hitPageMenu, x: 6, y: 0, w: m.width - 6, h: 1})
+		}
+		return zones
+	}
+	accountX := m.headerAccountStart()
 	if accountX > 6 {
 		zones = append(zones, hitZone{target: hitPageMenu, x: 6, y: 0, w: accountX - 6, h: 1})
 	}
@@ -119,83 +134,8 @@ func (m *Model) hitZones() []hitZone {
 
 	bodyH := m.bodyHeight()
 	top := 2
-	switch m.view {
-	case viewLibrary:
-		sideW := m.librarySideWidth()
-		if sideW > 0 {
-			start, end := m.windowRangeKeep(scrollLibraryPlaylists, len(m.playlists), m.playlistIdx, bodyH-1)
-			for i := start; i < end; i++ {
-				zones = append(zones, hitZone{
-					target: hitLibraryPlaylist, x: 0, y: top + 1 + (i - start), w: sideW, h: 1, index: i,
-				})
-			}
-		}
-		start, end := m.windowRangeKeep(scrollLibrarySongs, len(m.songs), m.songIdx, bodyH-1)
-		x := 0
-		if sideW > 0 {
-			x = sideW + 1
-		}
-		for i := start; i < end; i++ {
-			zones = append(zones, hitZone{
-				target: hitLibrarySong, x: x, y: top + 1 + (i - start), w: m.width - x, h: 1, index: i,
-			})
-		}
-		if sideW > 0 {
-			// 歌单栏的标题与空白区域放在行命中区之后，右键可新建/同步歌单；
-			// 点在具体歌单行上时仍优先命中该行。
-			zones = append(zones, hitZone{
-				target: hitLibraryPlaylistPane, x: 0, y: top, w: sideW, h: bodyH,
-			})
-		}
-	case viewSearch:
-		if m.searchBusy {
-			break
-		}
-		n := len(m.localResults)
-		searchKey := scrollSearchLocal
-		if m.searchMode == searchSource {
-			n = m.currentSearchLen()
-			searchKey = scrollSearchSource
-		}
-		start, end := m.windowRangeKeep(searchKey, n, m.searchIdx, bodyH-2)
-		for i := start; i < end; i++ {
-			zones = append(zones, hitZone{
-				target: hitSearchResult, x: 0, y: top + 2 + (i - start), w: m.width, h: 1, index: i,
-			})
-		}
-	case viewQueue:
-		start, end := m.windowRangeKeep(scrollQueue, len(m.queue), m.queueCursor, bodyH-1)
-		for i := start; i < end; i++ {
-			zones = append(zones, hitZone{
-				target: hitQueueSong, x: 0, y: top + 1 + (i - start), w: m.width, h: 1, index: i,
-			})
-		}
-	case viewDownloads:
-		start, end := m.windowRangeKeep(scrollDownloads, len(m.downloadItems), m.downloadIdx, bodyH-1)
-		for i := start; i < end; i++ {
-			zones = append(zones, hitZone{
-				target: hitDownloadRow, x: 0, y: top + 1 + (i - start), w: m.width, h: 1, index: i,
-			})
-		}
-	case viewFolders:
-		start, end := m.windowRangeKeep(scrollFolders, len(m.folderItems), m.folderIdx, bodyH-1)
-		for i := start; i < end; i++ {
-			zones = append(zones, hitZone{
-				target: hitFolderRow, x: 0, y: top + 1 + (i - start), w: m.width, h: 1, index: i,
-			})
-		}
-	case viewLyrics:
-		contentH := bodyH - 1 // 最后一行显示歌词来源，不参与选句。
-		rows, start := m.lyricWindow(contentH)
-		for pos := 0; pos < contentH; pos++ {
-			idx := start + pos
-			if idx < 0 || idx >= len(rows) {
-				continue
-			}
-			zones = append(zones, hitZone{
-				target: hitLyricRow, x: 0, y: top + pos, w: m.width, h: 1, index: rows[idx].lineIdx,
-			})
-		}
+	if spec.hitZones != nil {
+		zones = append(zones, spec.hitZones(m, top, bodyH)...)
 	}
 
 	// 底部常驻区。
@@ -219,6 +159,179 @@ func (m *Model) hitZones() []hitZone {
 		if x, w, ok := m.modeZone(); ok {
 			zones = append(zones, hitZone{target: hitMode, x: x, y: m.height - 3, w: w, h: 1})
 		}
+	}
+	return zones
+}
+
+func (m *Model) libraryHitZones(top, bodyH int) []hitZone {
+	var zones []hitZone
+	sideW := m.librarySideWidth()
+	if sideW > 0 {
+		start, end := m.windowRangeKeep(scrollLibraryPlaylists, len(m.playlists), m.playlistIdx, bodyH-1)
+		for i := start; i < end; i++ {
+			zones = append(zones, hitZone{
+				target: hitLibraryPlaylist, x: 0, y: top + 1 + (i - start), w: sideW, h: 1, index: i,
+			})
+		}
+	}
+	start, end := m.windowRangeKeep(scrollLibrarySongs, len(m.songs), m.songIdx, bodyH-1)
+	x := 0
+	if sideW > 0 {
+		x = sideW + 1
+	}
+	for i := start; i < end; i++ {
+		zones = append(zones, hitZone{
+			target: hitLibrarySong, x: x, y: top + 1 + (i - start), w: m.width - x, h: 1, index: i,
+		})
+	}
+	if sideW > 0 {
+		zones = append(zones, hitZone{
+			target: hitLibraryPlaylistPane, x: 0, y: top, w: sideW, h: bodyH,
+		})
+	}
+	return zones
+}
+
+func (m *Model) discoverHitZones(top, bodyH int) []hitZone {
+	b := m.discover
+	if b == nil || b.busy || len(b.result.Entries) == 0 {
+		return nil
+	}
+	listH := max(1, bodyH-1)
+	start, end := m.windowRangeKeep(scrollDiscover, len(b.result.Entries), b.cursor, listH)
+	zones := make([]hitZone, 0, end-start)
+	for i := start; i < end; i++ {
+		zones = append(zones, hitZone{
+			target: hitDiscoverRow, x: 0, y: top + 1 + (i - start), w: m.width, h: 1, index: i,
+		})
+	}
+	return zones
+}
+
+func (m *Model) searchHitZones(top, bodyH int) []hitZone {
+	if m.searchBusy {
+		return nil
+	}
+	n := len(m.localResults)
+	searchKey := scrollSearchLocal
+	if m.searchMode == searchSource {
+		n = m.currentSearchLen()
+		searchKey = scrollSearchSource
+	}
+	start, end := m.windowRangeKeep(searchKey, n, m.searchIdx, bodyH-2)
+	zones := make([]hitZone, 0, end-start)
+	for i := start; i < end; i++ {
+		zones = append(zones, hitZone{
+			target: hitSearchResult, x: 0, y: top + 2 + (i - start), w: m.width, h: 1, index: i,
+		})
+	}
+	return zones
+}
+
+func (m *Model) queueHitZones(top, bodyH int) []hitZone {
+	start, end := m.windowRangeKeep(scrollQueue, len(m.queue), m.queueCursor, bodyH-1)
+	zones := make([]hitZone, 0, end-start)
+	for i := start; i < end; i++ {
+		zones = append(zones, hitZone{
+			target: hitQueueSong, x: 0, y: top + 1 + (i - start), w: m.width, h: 1, index: i,
+		})
+	}
+	return zones
+}
+
+func (m *Model) downloadsHitZones(top, bodyH int) []hitZone {
+	start, end := m.windowRangeKeep(scrollDownloads, len(m.downloadItems), m.downloadIdx, bodyH-1)
+	zones := make([]hitZone, 0, end-start)
+	for i := start; i < end; i++ {
+		zones = append(zones, hitZone{
+			target: hitDownloadRow, x: 0, y: top + 1 + (i - start), w: m.width, h: 1, index: i,
+		})
+	}
+	return zones
+}
+
+func (m *Model) foldersHitZones(top, bodyH int) []hitZone {
+	start, end := m.windowRangeKeep(scrollFolders, len(m.folderItems), m.folderIdx, bodyH-1)
+	zones := make([]hitZone, 0, end-start)
+	for i := start; i < end; i++ {
+		zones = append(zones, hitZone{
+			target: hitFolderRow, x: 0, y: top + 1 + (i - start), w: m.width, h: 1, index: i,
+		})
+	}
+	return zones
+}
+
+func (m *Model) lyricsHitZones(top, bodyH int) []hitZone {
+	contentH := bodyH - 1
+	rows, start := m.lyricWindow(contentH)
+	var zones []hitZone
+	for pos := 0; pos < contentH; pos++ {
+		idx := start + pos
+		if idx < 0 || idx >= len(rows) {
+			continue
+		}
+		zones = append(zones, hitZone{
+			target: hitLyricRow, x: 0, y: top + pos, w: m.width, h: 1, index: rows[idx].lineIdx,
+		})
+	}
+	return zones
+}
+
+func (m *Model) mixHitZones(top, bodyH int) []hitZone {
+	if m.mix == nil || len(m.mix.items) == 0 {
+		return nil
+	}
+	start, end := windowRange(len(m.mix.items), m.mix.idx, max(1, bodyH-2))
+	zones := make([]hitZone, 0, end-start)
+	for i := start; i < end; i++ {
+		zones = append(zones, hitZone{
+			target: hitMixRow, x: 0, y: top + 1 + (i - start), w: m.width, h: 1, index: i,
+		})
+	}
+	return zones
+}
+
+func (m *Model) syncHitZones(top, bodyH int) []hitZone {
+	if m.syncEdit != "" {
+		return nil
+	}
+	rowTop, start, end := m.syncRowLayout(bodyH)
+	if end <= start {
+		return nil
+	}
+	zones := make([]hitZone, 0, end-start)
+	for i := start; i < end; i++ {
+		zones = append(zones, hitZone{
+			target: hitSyncRow, x: 0, y: top + rowTop + (i - start), w: m.width, h: 1, index: i,
+		})
+	}
+	return zones
+}
+
+func (m *Model) conflictsHitZones(top, bodyH int) []hitZone {
+	entities := m.syncConflicts.Entities
+	if len(entities) == 0 {
+		return nil
+	}
+	visible := max(1, (bodyH-5)/2)
+	cursor := clampInt(m.syncConflictIdx, 0, len(entities)-1)
+	start := 0
+	if cursor >= visible {
+		start = cursor - visible + 1
+	}
+	var zones []hitZone
+	for i := start; i < len(entities) && i < start+visible; i++ {
+		y := top + 3 + (i-start)*2
+		if y >= top+bodyH {
+			break
+		}
+		h := 2
+		if y+h > top+bodyH {
+			h = 1
+		}
+		zones = append(zones, hitZone{
+			target: hitConflictRow, x: 0, y: y, w: m.width, h: h, index: i,
+		})
 	}
 	return zones
 }

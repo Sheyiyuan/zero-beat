@@ -389,12 +389,19 @@ func TestDiscoverInPageMenuAndPalettePreservesRefID(t *testing.T) {
 	src.browseFn = func(_ context.Context, r source.BrowseRef, p int) (source.BrowsePage, error) {
 		return source.BrowsePage{Title: "栏目:" + r.String(), Page: p}, nil
 	}
-	// 无浏览根入口时不显示发现菜单项。
+	// 无浏览根入口时，「发现」仍常驻页面菜单，但切入后渲染清晰空态。
 	m.sources = source.NewRegistry(&fakeSource{id: source.NetEase, name: "网易云", mark: "网"})
+	m.width, m.height = 80, 20
 	m.openPageMenu(6, 1)
-	if menuHasAct(m.menu, actDiscover) {
-		t.Fatal("没有支持 BrowseRoots 的音源时不应显示发现入口")
+	if len(m.menu.items) != len(m.activeNavPages()) || m.menu.items[1].label != "发现" {
+		t.Fatalf("发现页应常驻页面菜单第 2 项: %+v", m.menu.items)
 	}
+	x, y, _, _, _ := m.menuLayout()
+	m.Update(tea.MouseClickMsg{X: x + 2, Y: y + 2, Button: tea.MouseLeft})
+	if m.view != viewDiscover || !strings.Contains(m.View().Content, "当前没有支持发现与浏览的音源") {
+		t.Fatalf("无浏览音源时发现页应显示清晰空态:\n%s", m.View().Content)
+	}
+	_ = m.switchView(viewLibrary)
 
 	neSrc := &discoverSourceFake{
 		browseSourceFake: &browseSourceFake{contentSource: &contentSource{fakeSource: &fakeSource{id: source.NetEase, name: "网易云", mark: "网"}}},
@@ -415,38 +422,46 @@ func TestDiscoverInPageMenuAndPalettePreservesRefID(t *testing.T) {
 	m.width, m.height = 80, 20
 	m.openPageMenu(6, 1)
 	assertFrame(t, m.View().Content, m.width, m.height)
-	idx := len(navPages)
-	if len(m.menu.items) != idx+1 || m.menu.items[idx].act != actDiscover || !strings.Contains(m.View().Content, "发现 / 电台与热门") {
-		t.Fatalf("发现入口未出现在页面菜单: %+v", m.menu.items)
+	if len(m.menu.items) != len(m.activeNavPages()) || m.menu.items[1].label != "发现" {
+		t.Fatalf("发现入口未出现在页面菜单第 2 项: %+v", m.menu.items)
 	}
+	// 取消默认裸数字键翻页后，在页面菜单中按 4 不再直接跳转。
 	contentText(m, "4")
-	if m.view != viewQueue || m.menu != nil {
-		t.Fatal("已有数字快捷键切页不应受影响")
+	if m.view != viewLibrary || m.menu == nil {
+		t.Fatalf("页面菜单不再支持裸数字键 4 直接跳页: view=%v menu=%v", m.view, m.menu != nil)
 	}
-	m.openPageMenu(6, 1)
-	x, y, _, _, _ := m.menuLayout()
-	m.Update(tea.MouseClickMsg{X: x + 2, Y: y + 1 + idx, Button: tea.MouseLeft})
-	if m.browse == nil || !m.browse.isRoots || m.menu != nil || len(m.browse.result.Entries) != 3 {
-		t.Fatalf("点击发现菜单应打开聚合根入口: %+v", m.browse)
+	x, y, _, _, _ = m.menuLayout()
+	m.Update(tea.MouseClickMsg{X: x + 2, Y: y + 2, Button: tea.MouseLeft})
+	if m.view != viewDiscover || m.discover == nil || !m.discover.isRoots || m.menu != nil || len(m.discover.result.Entries) != 3 {
+		t.Fatalf("点击发现菜单应切入一级发现页并展示聚合根入口: view=%v discover=%+v", m.view, m.discover)
 	}
 	view := m.View().Content
 	if !strings.Contains(view, "[网]") || !strings.Contains(view, "[B]") || !strings.Contains(view, "音乐区全站热榜") {
-		t.Fatalf("聚合根入口缺少平台标记或副标题:\n%s", view)
+		t.Fatalf("发现页聚合根入口缺少平台标记或副标题:\n%s", view)
 	}
 	// 移动到 B 站音乐排行榜（带 Ref.ID="3"）并按 Enter 进入，验证 ID 保留且 Backspace 返回根层。
 	contentKey(m, tea.Key{Code: tea.KeyDown})
 	contentKey(m, tea.Key{Code: tea.KeyDown})
 	cmd := contentKey(m, tea.Key{Code: tea.KeyEnter})
 	wantRank := source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseRanking, ID: "3"}
-	if cmd == nil || m.browse.ref != wantRank {
-		t.Fatalf("进入 B 站音乐排行榜丢失 ID: got %+v want %+v", m.browse.ref, wantRank)
+	if cmd == nil || m.discover.ref != wantRank {
+		t.Fatalf("进入 B 站音乐排行榜丢失 ID: got %+v want %+v", m.discover.ref, wantRank)
 	}
 	m.Update(cmd())
+	// 切去曲库再切回发现页，保留浏览层级与光标。
+	_ = m.switchView(viewLibrary)
+	_ = m.switchView(viewDiscover)
+	if m.discover.ref != wantRank {
+		t.Fatalf("切页回来应保留发现页浏览层级: got %+v want %+v", m.discover.ref, wantRank)
+	}
 	contentKey(m, tea.Key{Code: tea.KeyBackspace})
-	if !m.browse.isRoots {
+	if !m.discover.isRoots {
 		t.Fatal("Backspace 应返回聚合根选择层")
 	}
 	contentKey(m, tea.Key{Code: tea.KeyEscape})
+	if m.view != viewLibrary {
+		t.Fatalf("发现页根层按 Esc 应返回曲库，实际 %v", viewNames[m.view])
+	}
 
 	// 命令面板：检查 Subtitle 展示（空副标题回退为「浏览公开内容」）以及 Ref.ID 保留。
 	items := m.paletteItems()

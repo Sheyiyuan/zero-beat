@@ -10,21 +10,17 @@ import (
 // maxPasteRunes 限制粘贴写入输入框的长度，避免误贴整篇文章把界面和歌单名撑坏。
 const maxPasteRunes = 512
 
-// handlePaste 把终端粘贴内容写入当前激活的输入框；
+// handlePaste 把终端粘贴内容写入当前激活的浮层或视图输入框；
 // 在非输入状态下粘贴受支持的平台链接（如合集/收藏夹/稍后再看/视频链接）时直接解析并打开。
 func (m *Model) handlePaste(content string) tea.Cmd {
 	text := sanitizePastedText(content)
 	if text == "" {
 		return nil
 	}
+	if cmd, handled := m.handleOverlayPaste(content, text); handled {
+		return cmd
+	}
 	switch {
-	case m.palette != nil:
-		m.palette.input = appendInput(m.palette.input, text)
-		m.palette.idx = 0
-	case m.aliasEdit != nil:
-		m.aliasEdit.input = appendInput(m.aliasEdit.input, text)
-	case m.prompt != promptNone:
-		m.promptInput = appendInput(m.promptInput, text)
 	case m.view == viewSearch && m.searchEditing:
 		m.searchInput = appendInput(m.searchInput, text)
 	case m.view == viewSync && m.syncEdit != "":
@@ -34,7 +30,7 @@ func (m *Model) handlePaste(content string) tea.Cmd {
 		} else {
 			m.syncInput = appendInput(m.syncInput, text)
 		}
-	case !m.hardModal() && m.menu == nil && m.view != viewSync && m.view != viewConflicts && m.view != viewLogin:
+	case !m.hardModal() && !m.currentViewSpec().blockGlobal && !m.currentViewSpec().chromeless:
 		if strings.HasPrefix(text, "http://") || strings.HasPrefix(text, "https://") {
 			if cmd, matched := m.openLink(text); matched {
 				return cmd

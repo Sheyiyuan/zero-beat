@@ -72,6 +72,9 @@ func clipAllowsPosition(target time.Duration, clip store.Clip, duration time.Dur
 // previewForSeek 在片段编辑时检查目标位置是否越出旧区间；
 // 越界就切到整首预览，并把播放直接定位到目标，避免被旧 -t 截住。
 func (m *Model) previewForSeek(target time.Duration) (bool, tea.Cmd) {
+	if m.isDaemonClient() {
+		return false, nil
+	}
 	if m.clip == nil || m.clip.previewing || m.current == nil {
 		return false, nil
 	}
@@ -194,7 +197,7 @@ func (m *Model) handleClipKey(key tea.Key) (tea.Model, tea.Cmd) {
 		return m, m.cancelClipEditor()
 	case key.Code == tea.KeyEnter:
 		return m, m.saveClip()
-	case key.Code == tea.KeySpace || key.Text == " ":
+	case m.match(keymap.PlayPause, key):
 		return m, m.togglePlayback()
 	case m.match(keymap.ClipSetStart, key):
 		m.setClipStart()
@@ -220,6 +223,9 @@ func (m *Model) handleClipKey(key tea.Key) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) clipPosition() time.Duration {
+	if m.isDaemonClient() {
+		return m.daemonLivePosition()
+	}
 	var pos time.Duration
 	m.withController(func(c *player.Controller) { pos = c.LivePosition() })
 	if pos > 0 {
@@ -282,7 +288,14 @@ func (m *Model) cancelClipEditor() tea.Cmd {
 	}
 	original := sanitizeClip(c.original, m.duration)
 	m.setActiveClip(c.songID, original)
-	pos := clampClipStart(m.clipPosition(), original, m.duration)
+	livePos := m.clipPosition()
+	pos := clampClipStart(livePos, original, m.duration)
+	if m.isDaemonClient() {
+		if pos != livePos {
+			return m.daemonSeek(pos, true, "")
+		}
+		return nil
+	}
 	if m.engine == nil {
 		m.withController(func(c *player.Controller) { c.SetPosition(pos) })
 		m.persistQueue()
@@ -359,6 +372,10 @@ func (m *Model) saveClip() tea.Cmd {
 		return nil
 	}
 	start := time.Duration(clip.StartMS) * time.Millisecond
+	if m.isDaemonClient() {
+		m.setNotice("已保存片段，正在从起点重新播放", false)
+		return m.daemonPlaySong(*m.current, start)
+	}
 	if m.engine == nil {
 		m.withController(func(c *player.Controller) {
 			c.SetPosition(start)

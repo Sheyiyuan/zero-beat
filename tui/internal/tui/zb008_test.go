@@ -313,8 +313,11 @@ func TestBilibiliMultiPartBadgesProfilesSeasonAndRoots(t *testing.T) {
 
 	// 3. 登录 B 站后，发现根入口与命令面板均包含「订阅的收藏夹与合集」（collected）与「稍后再看」（watch-later）。
 	m.openBrowseRoots()
+	if m.view != viewDiscover || m.discover == nil {
+		t.Fatalf("openBrowseRoots 应切入发现页: view=%v discover=%v", m.view, m.discover)
+	}
 	var hasCollected, hasWatchLater bool
-	for _, entry := range m.browse.result.Entries {
+	for _, entry := range m.discover.result.Entries {
 		if entry.Ref.Kind == source.BrowseCollected {
 			hasCollected = true
 		}
@@ -323,9 +326,9 @@ func TestBilibiliMultiPartBadgesProfilesSeasonAndRoots(t *testing.T) {
 		}
 	}
 	if !hasCollected || !hasWatchLater {
-		t.Fatalf("登录 B 站后发现根入口应包含 collected 与 watch-later: %+v", m.browse.result.Entries)
+		t.Fatalf("登录 B 站后发现根入口应包含 collected 与 watch-later: %+v", m.discover.result.Entries)
 	}
-	m.closeBrowse()
+	_ = m.switchView(viewLibrary)
 }
 
 func TestReadOnlyRemoteFoldersMarkedAndExcludedFromCloudTargets(t *testing.T) {

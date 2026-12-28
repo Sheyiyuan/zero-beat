@@ -7,7 +7,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sheyiyuan/zero-beat/core/app"
-	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
 	"github.com/sheyiyuan/zero-beat/tui/internal/keymap"
 )
@@ -55,8 +54,8 @@ const (
 	actProfiles
 	actVideoParts
 	actEditAlias
-	actOpenBilibili
-	actDiscover
+	actOpenSource
+	actOpenBilibili = actOpenSource
 )
 
 type menuItem struct {
@@ -189,12 +188,6 @@ func (m *Model) handleMenuKey(key tea.Key) (tea.Model, tea.Cmd) {
 	case key.Code == tea.KeyEnter || key.Code == tea.KeySpace:
 		return m.applyMenu()
 	}
-	if m.menu.kind == menuPage && len(key.Text) == 1 {
-		if n := int(key.Text[0]) - int('1'); n >= 0 && n < 9 && n < len(m.menu.items) {
-			m.menu.idx = n
-			return m.applyMenu()
-		}
-	}
 	return m, nil
 }
 
@@ -250,6 +243,16 @@ func (m *Model) runMenuAction(menu menuState, item menuItem) (tea.Model, tea.Cmd
 			}
 			return m, m.playLocalResult(menu.songIdx)
 		case viewDownloads:
+			return m, m.playDownloadIndex(menu.songIdx)
+		case viewDiscover:
+			if m.browse != nil {
+				m.browse.cursor = menu.songIdx
+				return m, m.activateBrowseEntry()
+			}
+			if m.discover != nil {
+				m.discover.cursor = menu.songIdx
+				return m, m.activateDiscoverEntry()
+			}
 			return m, m.playSong(menu.song)
 		default:
 			m.songIdx = menu.songIdx
@@ -312,14 +315,7 @@ func (m *Model) runMenuAction(menu menuState, item menuItem) (tea.Model, tea.Cmd
 	case actProfiles:
 		return m, m.openProfiles(menu.song)
 	case actVideoParts:
-		if id := menu.song.ExternalID(); id != "" {
-			return m, m.openBrowse(source.BrowseRef{
-				Source: source.ID(menu.song.Source),
-				Kind:   source.BrowseVideoParts,
-				ID:     id,
-			})
-		}
-		return m, nil
+		return m, m.openVideoParts(menu.song)
 	case actEditAlias:
 		if menu.kind == menuLyrics && m.current != nil {
 			m.openAliasEditor(*m.current)
@@ -327,12 +323,10 @@ func (m *Model) runMenuAction(menu menuState, item menuItem) (tea.Model, tea.Cmd
 		}
 		m.openAliasEditor(menu.song)
 		return m, nil
-	case actOpenBilibili:
-		return m, m.openBilibiliVideo(menu.song)
+	case actOpenSource:
+		return m, m.openInSource(menu.song)
 	case actRelated:
 		return m, m.openRelated(menu.song)
-	case actDiscover:
-		return m, m.openBrowseRoots()
 	case actPlaylistPlay:
 		return m, m.playPlaylistFromMenu(menu.playlistIdx)
 	case actPlaylistRefresh:

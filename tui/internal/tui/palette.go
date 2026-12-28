@@ -42,7 +42,9 @@ const (
 	palComments         paletteAction = "comments"
 	palRelated          paletteAction = "related"
 	palEditAlias        paletteAction = "edit-alias"
-	palOpenBilibili     paletteAction = "open-bilibili"
+	palOpenSource       paletteAction = "open-source"
+	palOpenBilibili     paletteAction = palOpenSource
+	palVideoParts       paletteAction = "video-parts"
 	palDiscover         paletteAction = "discover"
 )
 
@@ -51,6 +53,8 @@ type paletteItem struct {
 	label     string
 	desc      string
 	browseRef *source.BrowseRef
+	navIdx    int
+	hasNav    bool
 }
 
 type paletteState struct {
@@ -74,7 +78,7 @@ func (m *Model) paletteItems() []paletteItem {
 	if m.autoGain {
 		autoLabel = "自动响度均衡：开启"
 	}
-	if m.engine != nil && !m.engine.AutoGainSupported() {
+	if !m.autoGainSupported() {
 		autoLabel = "自动响度均衡：不可用"
 		autoDesc = "当前 ffmpeg 缺少 loudnorm 滤镜"
 	}
@@ -87,7 +91,6 @@ func (m *Model) paletteItems() []paletteItem {
 		{action: palLocalFirst, label: "本地优先：" + localState, desc: "已下载歌曲优先播放本地文件"},
 		{action: palAutoGain, label: autoLabel, desc: autoDesc},
 		{action: palAbout, label: "关于 zero-beat", desc: "版本、许可证与项目地址"},
-		{action: palSync, label: "跨设备同步", desc: "git 仓库、加密登录态与冲突处理"},
 		{action: palProfiles, label: "当前播放的作者主页", desc: "多位作者先选择，只有一位直接进入"},
 		{action: palSelectedProfiles, label: "选中歌曲的歌手 / 用户主页", desc: "浏览选中歌曲的关联主页、分 P 或合集"},
 		{action: palEditAlias, label: "设置歌名别名", desc: "为选中或当前播放曲目设置/清除自定义歌名"},
@@ -103,18 +106,16 @@ func (m *Model) paletteItems() []paletteItem {
 		if m.supportsContent(song, contentRelated) {
 			items = append(items, paletteItem{action: palRelated, label: "选中曲目的相关推荐", desc: "播放、加入队列或歌单"})
 		}
-		if _, ok := bilibiliVideoURL(song, 0); ok {
-			items = append(items, paletteItem{action: palOpenBilibili, label: "在 B 站打开视频", desc: "用系统浏览器打开当前或选中 B 站视频，播放中自动暂停"})
+	}
+	if song, ok := m.actionSong(); ok {
+		if m.canOpenVideoParts(song) {
+			items = append(items, paletteItem{action: palVideoParts, label: m.videoPartsLabel(song), desc: "浏览并播放该 B 站视频的全部多 P 分集"})
+		}
+		if m.canOpenInSource(song) {
+			items = append(items, paletteItem{action: palOpenSource, label: "在来源打开", desc: "在浏览器打开来源页面，或在文件管理器定位本地文件"})
 		}
 	}
 	if m.sources != nil {
-		if len(m.allBrowseRoots()) > 0 {
-			items = append(items, paletteItem{
-				action: palDiscover,
-				label:  "发现 / 电台与热门",
-				desc:   "聚合全部音源的推荐、榜单、电台与热门分区",
-			})
-		}
 		for _, src := range m.sources.All() {
 			if b := m.browseSource(src.ID()); b != nil {
 				for _, root := range b.BrowseRoots() {
@@ -167,19 +168,38 @@ func (m *Model) paletteItems() []paletteItem {
 		}
 	}
 
-	if p, ok := m.currentPlaylist(); ok {
-		switch p.Kind {
-		case "remote":
-			if !app.IsDailyPlaylist(p) {
-				items = append(items, paletteItem{action: palUnlock, label: "解锁当前同步歌单", desc: "保留曲目，断开远端同步"})
+	if m.view == viewLibrary {
+		if p, ok := m.currentPlaylist(); ok {
+			switch p.Kind {
+			case "remote":
+				if !app.IsDailyPlaylist(p) {
+					items = append(items, paletteItem{action: palUnlock, label: "解锁当前同步歌单", desc: "保留曲目，断开远端同步"})
+				}
+			case "mixin":
+				items = append(items, paletteItem{action: palEditMix, label: "编辑当前混合歌单", desc: "增删引用的歌单"})
+			case "folder":
+				items = append(items,
+					paletteItem{action: palRescanFolder, label: "重新扫描当前文件夹", desc: "磁盘变化后手动刷新"},
+					paletteItem{action: palSetFolderRoot, label: "更换当前文件夹", desc: "换一个目录并重新扫描"})
 			}
-		case "mixin":
-			items = append(items, paletteItem{action: palEditMix, label: "编辑当前混合歌单", desc: "增删引用的歌单"})
-		case "folder":
-			items = append(items,
-				paletteItem{action: palRescanFolder, label: "重新扫描当前文件夹", desc: "磁盘变化后手动刷新"},
-				paletteItem{action: palSetFolderRoot, label: "更换当前文件夹", desc: "换一个目录并重新扫描"})
 		}
+	}
+	for i, nav := range m.activeNavPages() {
+		act := nav.palAction
+		if act == "" {
+			act = paletteAction("nav:" + nav.name)
+		}
+		label := nav.palLabel
+		if label == "" {
+			label = "前往 · " + nav.name
+		}
+		items = append(items, paletteItem{
+			action: act,
+			label:  label,
+			desc:   nav.palDesc,
+			navIdx: i,
+			hasNav: true,
+		})
 	}
 	return items
 }
@@ -222,19 +242,7 @@ func (m *Model) handlePaletteKey(key tea.Key) (tea.Model, tea.Cmd) {
 		if p.mode == paletteName {
 			return m, m.commitPaletteName()
 		}
-		items := m.filteredPaletteItems()
-		if len(items) == 0 {
-			return m, nil
-		}
-		if p.idx >= len(items) {
-			p.idx = len(items) - 1
-		}
-		chosen := items[p.idx]
-		if chosen.browseRef != nil {
-			m.palette = nil
-			return m, m.openBrowse(*chosen.browseRef)
-		}
-		return m, m.runPaletteAction(chosen.action)
+		return m, m.commitPaletteSelection()
 	case tea.KeyUp:
 		if p.mode == paletteCommands {
 			items := m.filteredPaletteItems()
@@ -270,6 +278,40 @@ func (m *Model) handlePaletteKey(key tea.Key) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m *Model) scrollPalette(dir int) {
+	if m.palette == nil || m.palette.mode != paletteCommands {
+		return
+	}
+	items := m.filteredPaletteItems()
+	if len(items) == 0 {
+		return
+	}
+	m.palette.idx = clampInt(m.palette.idx+dir, 0, len(items)-1)
+}
+
+func (m *Model) commitPaletteSelection() tea.Cmd {
+	p := m.palette
+	if p == nil || p.mode != paletteCommands {
+		return nil
+	}
+	items := m.filteredPaletteItems()
+	if len(items) == 0 {
+		return nil
+	}
+	p.idx = clampInt(p.idx, 0, len(items)-1)
+	chosen := items[p.idx]
+	if chosen.browseRef != nil {
+		m.palette = nil
+		return m.openBrowse(*chosen.browseRef)
+	}
+	if chosen.hasNav && chosen.action != palDiscover && chosen.action != palSync {
+		m.palette = nil
+		_, cmd := m.openPage(chosen.navIdx)
+		return cmd
+	}
+	return m.runPaletteAction(chosen.action)
+}
+
 func (m *Model) runPaletteAction(action paletteAction) tea.Cmd {
 	m.palette = nil
 	if cmd, ok := m.browsePaletteAction(action); ok {
@@ -290,21 +332,23 @@ func (m *Model) runPaletteAction(action paletteAction) tea.Cmd {
 	case palRelated:
 		return m.openSelectedContent(contentRelated)
 	case palEditAlias:
-		if song, ok := m.selectedContentSong(); ok {
+		if song, ok := m.actionSong(); ok {
 			m.openAliasEditor(song)
-			return nil
-		}
-		if m.current != nil {
-			m.openAliasEditor(*m.current)
 			return nil
 		}
 		m.setNotice("当前页面没有选中的歌曲", true)
 		return nil
-	case palOpenBilibili:
-		if song, ok := m.selectedContentSong(); ok {
-			return m.openBilibiliVideo(song)
+	case palOpenSource:
+		if song, ok := m.actionSong(); ok {
+			return m.openInSource(song)
 		}
-		m.setNotice("没有选中的 B 站视频", true)
+		m.setNotice("当前页面没有可打开的歌曲", true)
+		return nil
+	case palVideoParts:
+		if song, ok := m.actionSong(); ok {
+			return m.openVideoParts(song)
+		}
+		m.setNotice("当前页面没有选中的 B 站视频", true)
 		return nil
 	case palBrowseLink, palBlank, palLocalOnly, palAddFolder, palSetFolderRoot:
 		m.palette = &paletteState{mode: paletteName, action: action}
@@ -406,7 +450,7 @@ func (m *Model) commitPaletteName() tea.Cmd {
 			return nil
 		}
 		m.pendingPlaylistID = p.ID
-		m.view = viewLibrary
+		m.switchView(viewLibrary)
 		m.setNotice("已新建仅本机歌单："+p.Title, false)
 		return m.loadLocalPlaylistsCmd()
 	case palBlank:
@@ -416,7 +460,7 @@ func (m *Model) commitPaletteName() tea.Cmd {
 			return nil
 		}
 		m.pendingPlaylistID = p.ID
-		m.view = viewLibrary
+		m.switchView(viewLibrary)
 		m.setNotice("已新建本地歌单："+p.Title, false)
 		return m.loadLocalPlaylistsCmd()
 	case palNewMix:
@@ -435,12 +479,33 @@ func (m *Model) commitPaletteName() tea.Cmd {
 			return nil
 		}
 		m.pendingPlaylistID = p.ID
-		m.mix = nil
-		m.view = viewLibrary
+		m.switchView(viewLibrary)
 		m.setNotice("已新建混合歌单："+p.Title, false)
 		return m.loadLocalPlaylistsCmd()
 	}
 	return nil
+}
+
+func (m *Model) paletteMaxVisible() int {
+	maxRows := m.height - 6
+	if maxRows < 4 {
+		maxRows = 4
+	}
+	if maxRows > 18 {
+		maxRows = 18
+	}
+	return maxRows
+}
+
+func (m *Model) paletteWindow(total int) (int, int) {
+	if total <= 0 {
+		return 0, 0
+	}
+	idx := 0
+	if m.palette != nil {
+		idx = clampInt(m.palette.idx, 0, total-1)
+	}
+	return windowRange(total, idx, m.paletteMaxVisible())
 }
 
 func (m *Model) paletteLines() []string {
@@ -486,22 +551,25 @@ func (m *Model) paletteLines() []string {
 		items := m.filteredPaletteItems()
 		if len(items) == 0 {
 			out = append(out, boxLine(st.dim.Render("没有匹配的命令"), inner))
-		}
-		if p.idx >= len(items) {
-			p.idx = max(0, len(items)-1)
-		}
-		for i, item := range items {
-			line := "▸ " + item.label
-			if item.desc != "" {
-				line += "  " + st.dim.Render(item.desc)
+		} else {
+			if p.idx >= len(items) {
+				p.idx = max(0, len(items)-1)
 			}
-			if i == p.idx {
-				out = append(out, boxLine(st.selected.Render(padRight(line, inner-1)), inner))
-			} else {
-				out = append(out, boxLine(line, inner))
+			start, end := m.paletteWindow(len(items))
+			for i := start; i < end; i++ {
+				item := items[i]
+				line := "▸ " + item.label
+				if item.desc != "" {
+					line += "  " + st.dim.Render(item.desc)
+				}
+				if i == p.idx {
+					out = append(out, boxLine(st.selected.Render(padRight(line, inner-1)), inner))
+				} else {
+					out = append(out, boxLine(line, inner))
+				}
 			}
 		}
-		out = append(out, boxLine(st.dim.Render("↑/↓ 选择 · enter 确认 · esc 关闭"), inner))
+		out = append(out, boxLine(st.dim.Render("↑/↓ / 滚轮 选择 · enter / 点击 确认 · esc 关闭"), inner))
 	}
 	out = append(out, boxBottom(width))
 	return out

@@ -79,10 +79,7 @@ func (m *Model) closeContent() {
 }
 
 func (m *Model) selectedContentSong() (store.Song, bool) {
-	if m.view == viewLyrics && m.current != nil {
-		return *m.current, true
-	}
-	return m.selectedDownloadSong()
+	return m.selectedViewSong()
 }
 
 func (m *Model) openSelectedContent(kind contentKind) tea.Cmd {
@@ -216,6 +213,10 @@ func (m *Model) handleContentKey(key tea.Key) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	switch {
+	case c.kind == contentComments && m.match(keymap.OpenSource, key):
+		return m, m.openInSource(c.song)
+	case c.kind == contentComments && m.match(keymap.VideoParts, key) && m.canOpenVideoParts(c.song):
+		return m, m.openVideoParts(c.song)
 	case c.kind == contentComments && m.match(keymap.CommentAuthor, key):
 		_, authors := m.commentLinesAndAuthors()
 		if len(authors) > 0 {
@@ -253,14 +254,7 @@ func (m *Model) handleContentKey(key tea.Key) (tea.Model, tea.Cmd) {
 	song := app.SongFromTrack(c.related[c.cursor].Track)
 	switch {
 	case key.Code == tea.KeyEnter || m.match(keymap.PlaySelected, key):
-		song = m.ensureStored(song)
-		m.withQueueChange("enqueue", func(p *player.Controller) { p.SetIndex(p.Enqueue(song)) })
-		m.queueCursor = m.queueIdx
-		m.setPlayingPlaylist("")
-		m.persistQueue()
-		m.closeContent()
-		m.closeBrowse()
-		return m, m.playSong(song)
+		return m, m.playRelatedIndex(c.cursor)
 	case m.match(keymap.Enqueue, key):
 		cmd := m.enqueueSong(song)
 		c.feedback = "已加入队列：" + song.DisplayTitle()
@@ -273,8 +267,33 @@ func (m *Model) handleContentKey(key tea.Key) (tea.Model, tea.Cmd) {
 		m.closeContent()
 		m.closeBrowse()
 		return m, m.openAddSongPicker(song)
+	case m.match(keymap.VideoParts, key) && m.canOpenVideoParts(song):
+		return m, m.openVideoParts(song)
+	case m.match(keymap.OpenSource, key):
+		return m, m.openInSource(song)
 	}
 	return m, nil
+}
+
+func (m *Model) playRelatedIndex(idx int) tea.Cmd {
+	c := m.content
+	if c == nil || c.kind != contentRelated || idx < 0 || idx >= len(c.related) {
+		return nil
+	}
+	song := app.SongFromTrack(c.related[idx].Track)
+	if m.isDaemonClient() {
+		m.closeContent()
+		m.closeBrowse()
+		return m.daemonPlaySong(song, 0)
+	}
+	song = m.ensureStored(song)
+	m.withQueueChange("enqueue", func(p *player.Controller) { p.SetIndex(p.Enqueue(song)) })
+	m.queueCursor = m.queueIdx
+	m.setPlayingPlaylist("")
+	m.persistQueue()
+	m.closeContent()
+	m.closeBrowse()
+	return m.playSong(song)
 }
 
 func (m *Model) contentWidth() int      { return min(m.width, max(4, min(96, m.width-4))) }
@@ -481,7 +500,14 @@ func (m *Model) contentLines() []string {
 	out = append(out, boxLine(st.warn.Render(truncate(status, textW)), inner))
 	hint := m.firstKey(keymap.Profiles) + " 当前作者 · " + m.firstKey(keymap.CommentAuthor) + " 评论作者 · r 刷新 · esc 关闭"
 	if c.kind == contentRelated {
-		hint = "enter 播放 · " + m.firstKey(keymap.Enqueue) + " 队列 · " + m.firstKey(keymap.PlayNext) + " 下一首 · " + m.firstKey(keymap.AddPlaylist) + " 歌单 · r 刷新 · esc 关闭"
+		hint = "enter 播放 · " + m.firstKey(keymap.Enqueue) + " 队列 · " + m.firstKey(keymap.PlayNext) + " 下一首 · " + m.firstKey(keymap.AddPlaylist) + " 歌单"
+		if len(c.related) > 0 {
+			sel := app.SongFromTrack(c.related[clampInt(c.cursor, 0, len(c.related)-1)].Track)
+			if m.canOpenVideoParts(sel) {
+				hint += " · " + m.firstKey(keymap.VideoParts) + " 分P"
+			}
+		}
+		hint += " · " + m.firstKey(keymap.OpenSource) + " 来源 · r 刷新 · esc 关闭"
 	}
 	out = append(out, boxLine(st.dim.Render(truncate(hint, textW)), inner), boxBottom(width))
 	return out

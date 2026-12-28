@@ -111,14 +111,20 @@ func (m *Model) helpLines(width int) []string {
 	add(m.helpKeys(keymap.BindLyrics), "歌词来源：绑定平台歌曲 / LRCLIB / 本地 LRC / 本机曲目，x 解除")
 
 	section("浏览")
-	add("Tab / Shift+Tab", "正向 / 反向轮转全部视图（也可点页头页面名打开菜单）")
-	add("1-9", "直达曲库、本地搜索、音源搜索、队列、歌词、帮助、登录、导入歌单、下载；同步页用 Tab 或 ctrl+s")
+	navNames := make([]string, 0, len(m.activeNavPages()))
+	for _, p := range m.activeNavPages() {
+		navNames = append(navNames, p.name)
+	}
+	add("Tab / Shift+Tab", "正向 / 反向轮转视图（"+strings.Join(navNames, " → ")+"）；也可点页头页面名或用命令面板直达")
 	add(joinKeys(m.helpKeys(keymap.Down), m.helpKeys(keymap.Up)), "上下移动")
 	add(joinKeys(m.helpKeys(keymap.Top), m.helpKeys(keymap.Bottom)), "跳到列表顶部 / 底部")
 	add(joinKeys(m.helpKeys(keymap.PageUp), m.helpKeys(keymap.PageDown)), "向上 / 向下翻页")
 	add(joinKeys(m.helpKeys(keymap.Left), m.helpKeys(keymap.Right)), "切换歌单 / 歌曲操作焦点（曲库）")
 	add(m.helpKeys(keymap.QueueView), "打开播放列表")
-	add(m.helpKeys(keymap.New), "打开命令面板（新建本地/仅本机/混合歌单、添加本地文件夹、自动响度均衡、跨设备同步、解锁、关于）")
+	add(m.helpKeys(keymap.New), "打开命令面板（直达各页面、新建本地/仅本机/混合歌单、添加本地文件夹、自动响度均衡、在来源打开、查看分 P、跨设备同步、关于）")
+	add(m.helpKeys(keymap.EditAlias), "为选中或当前播放曲目设置 / 清除歌名别名")
+	add(m.helpKeys(keymap.OpenSource), "在来源打开（B 站 / 网易云网页自动暂停播放，本地文件在文件管理器定位）")
+	add(m.helpKeys(keymap.VideoParts), "查看 B 站视频全部分 P（曲库 / 队列 / 搜索 / 下载 / 歌词 / 发现 / 推荐通用）")
 	add("文件夹歌单", "只读：只扫描当前层，子文件夹不进入；r 重新扫描，R 改名，D 移除（不删音频）；仅本机歌单不进同步")
 	add(m.helpKeys(keymap.Folders), "浏览并导入远端歌单")
 	add(m.helpKeys(keymap.Downloads), "打开下载管理（播放/重新下载/取消/删除/查看缺失文件）")
@@ -148,8 +154,8 @@ func (m *Model) helpLines(width int) []string {
 
 	section("发现与播客")
 	add(m.helpKeys(keymap.Profiles), "当前播放歌曲的作者：多位时选择，只有一位直接进入主页")
-	add(m.helpKeys(keymap.New), "发现 / 电台与热门、打开主页或栏目链接；也可从页头页面菜单进入")
-	add("enter / 双击 / backspace", "浏览浮层中打开栏目或播放整页 / 返回上层；esc 关闭")
+	add(m.helpKeys(keymap.New), "发现 / 电台与热门是一级视图（Tab 或页头菜单可直达），也可在命令面板打开主页或粘贴链接")
+	add("enter / 双击 / backspace", "发现页与浏览浮层中打开栏目或播放整页 / 返回上层；esc 返回或关闭")
 	add("p / S", "播放整页或开启私人漫游 FM / 将可导入栏目加入曲库")
 	add("[ / ]", "主页与节目列表翻页；r 刷新、重试或 FM 换一批")
 	section("评论与推荐")
@@ -236,75 +242,62 @@ func (m *Model) helpLines(width int) []string {
 	return out
 }
 
-// hintLine 返回底部快捷键提示；完整列表交给 H 弹窗。
+// hintLine 返回底部快捷键提示；统一由 viewSpecs 分发，完整列表交给 H 弹窗。
 func (m *Model) hintLine() string {
-	switch m.view {
-	case viewSearch:
-		if m.searchEditing {
-			if m.searchMode == searchSource && m.supportsTypedSearch() {
-				return "enter 搜索 · ctrl+g 切类型 · esc 取消"
-			}
-			return "enter 搜索 · esc 取消"
-		}
-		if m.searchMode == searchSource {
-			if m.activeSearchKind() == source.SearchRadios {
-				return "enter 打开电台 · " + m.firstKey(keymap.Search) + " 编辑 · " + m.firstKey(keymap.Source) + " 换源 · ctrl+g 切类型 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
-			}
-			kindHint := ""
-			if m.supportsTypedSearch() {
-				kindHint = "ctrl+g 切类型 · "
-			}
-			return "enter 播放 · " + m.firstKey(keymap.Search) + " 编辑 · " + m.firstKey(keymap.DownloadSelected) + " 下载选中 · " + m.firstKey(keymap.Download) + " 下载当前 · " + m.firstKey(keymap.Source) + " 换源 · " + kindHint + m.firstKey(keymap.HelpPopup) + " 帮助"
-		}
-		return "enter 播放 · " + m.firstKey(keymap.LocalSearch) + " 编辑 · " + m.firstKey(keymap.DownloadSelected) + " 下载选中 · " + m.firstKey(keymap.Download) + " 下载当前 · r 切换歌单/全部 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
-	case viewQueue:
-		return "enter 播放 · " + m.firstKey(keymap.DownloadSelected) + " 下载选中 · " + m.firstKey(keymap.Download) + " 下载当前 · " + m.firstKey(keymap.PlayNext) + " 下一首 · " + m.firstKey(keymap.Remove) + " 移除 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
-	case viewFolders:
-		return "enter 添加 · " + m.firstKey(keymap.Source) + " 切源 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
-	case viewMix:
-		return "space 勾选 · enter 下一步 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
-	case viewDownloads:
-		return "enter 播放 · " + m.firstKey(keymap.DownloadSelected) + " 重下 · x 取消 · X 全部取消 · " + m.firstKey(keymap.Remove) + " 移除记录 · " + m.firstKey(keymap.Delete) + " 删文件 · " + m.firstKey(keymap.LoginImage) + " 目录 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
-	case viewLibrary:
-		if n := m.selectionCount(); n > 0 && m.libraryFocus == focusSongs {
-			return fmt.Sprintf("已选 %d 首 · enter 播放 · %s 加入歌单 · %s 下载 · %s 下一首 · %s 队列 · %s 移除 · esc 取消",
-				n, m.firstKey(keymap.AddPlaylist), m.firstKey(keymap.DownloadSelected),
-				m.firstKey(keymap.PlayNext), m.firstKey(keymap.Enqueue), m.firstKey(keymap.Remove))
-		}
-		if m.resumeAt > 0 && m.state == audio.StatePaused {
-			return "space 继续 · enter 播放 · H 帮助"
-		}
-		if m.libraryFocus == focusPlaylists {
-			if p, ok := m.currentPlaylist(); ok && p.Kind == store.PlaylistKindFolder {
-				return "↑/↓ 选歌单 · → 切到歌曲 · enter 播放 · " + m.firstKey(keymap.Refresh) + " 重新扫描 · " + m.firstKey(keymap.Rename) + " 改名 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
-			}
-			return "↑/↓ 选歌单 · " + m.firstKey(keymap.New) + " 新建歌单 · → 切到歌曲 · enter 播放歌单 · " + m.firstKey(keymap.DownloadSelected) + " 下载歌单 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
-		}
-		return "↑/↓ 选歌曲 · " + m.firstKey(keymap.Select) + " 标记 · " + m.firstKey(keymap.SelectAll) + " 全选 · ← 切到歌单 · enter 播放 · " + m.firstKey(keymap.Download) + " 下载当前 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
-	case viewLyrics:
-		translation := "ctrl+t 翻译"
-		if m.lyricHideTranslation {
-			translation = "ctrl+t 显示翻译"
-		}
-		mark := m.firstKey(keymap.Select) + " 标记"
-		if n := len(m.lyricSelection); n > 0 {
-			return fmt.Sprintf("已选 %d 句 · Y 复制 · esc 取消 · %s · %s · ↑/↓ 选句", n, mark, translation)
-		}
-		return mark + " · Y 复制 · " + translation + " · ↑/↓ 选句 · enter 跳转 · esc 回播放 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
-	case viewHelp:
-		return m.firstKey(keymap.HelpPopup) + " 弹窗 · esc 返回"
-	case viewSync:
-		return "↑/↓ 选择 · enter 执行 · esc 返回"
-	case viewConflicts:
-		return "l 本地 · r 远程 · b 两者 · L/R 全部 · enter 应用 · esc 返回"
-	case viewLogin:
-		if _, ok := m.userFor(m.loginSource); ok {
-			return "↑/↓ 切源 · " + m.firstKey(keymap.Refresh) + " 刷新账号 · W/" + m.firstKey(keymap.Logout) + " 退出 · esc 返回"
-		}
-		return "↑/↓ 切源 · " + m.firstKey(keymap.Refresh) + " 刷新 · " + m.firstKey(keymap.LoginImage) + " 图片 · esc 返回"
-	default:
-		return m.firstKey(keymap.HelpPopup) + " 帮助 · " + m.firstKey(keymap.Login) + " 账户 · " + m.firstKey(keymap.New) + " 新建"
+	if fn := m.currentViewSpec().hintLine; fn != nil {
+		return fn(m)
 	}
+	return m.firstKey(keymap.HelpPopup) + " 帮助 · " + m.firstKey(keymap.Login) + " 账户 · " + m.firstKey(keymap.New) + " 新建"
+}
+
+func (m *Model) searchHintLine() string {
+	if m.searchEditing {
+		if m.searchMode == searchSource && m.supportsTypedSearch() {
+			return "enter 搜索 · ctrl+g 切类型 · esc 取消"
+		}
+		return "enter 搜索 · esc 取消"
+	}
+	if m.searchMode == searchSource {
+		if m.activeSearchKind() == source.SearchRadios {
+			return "enter 打开电台 · " + m.firstKey(keymap.Search) + " 编辑 · " + m.firstKey(keymap.Source) + " 换源 · ctrl+g 切类型 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
+		}
+		kindHint := ""
+		if m.supportsTypedSearch() {
+			kindHint = "ctrl+g 切类型 · "
+		}
+		return "enter 播放 · " + m.firstKey(keymap.Search) + " 编辑 · " + m.firstKey(keymap.DownloadSelected) + " 下载选中 · " + m.firstKey(keymap.Download) + " 下载当前 · " + m.firstKey(keymap.Source) + " 换源 · " + kindHint + m.firstKey(keymap.HelpPopup) + " 帮助"
+	}
+	return "enter 播放 · " + m.firstKey(keymap.LocalSearch) + " 编辑 · " + m.firstKey(keymap.DownloadSelected) + " 下载选中 · " + m.firstKey(keymap.Download) + " 下载当前 · r 切换歌单/全部 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
+}
+
+func (m *Model) libraryHintLine() string {
+	if n := m.selectionCount(); n > 0 && m.libraryFocus == focusSongs {
+		return fmt.Sprintf("已选 %d 首 · enter 播放 · %s 加入歌单 · %s 下载 · %s 下一首 · %s 队列 · %s 移除 · esc 取消",
+			n, m.firstKey(keymap.AddPlaylist), m.firstKey(keymap.DownloadSelected),
+			m.firstKey(keymap.PlayNext), m.firstKey(keymap.Enqueue), m.firstKey(keymap.Remove))
+	}
+	if m.resumeAt > 0 && m.state == audio.StatePaused {
+		return m.firstKey(keymap.PlayPause) + " 继续 · enter 播放 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
+	}
+	if m.libraryFocus == focusPlaylists {
+		if p, ok := m.currentPlaylist(); ok && p.Kind == store.PlaylistKindFolder {
+			return "↑/↓ 选歌单 · → 切到歌曲 · enter 播放 · " + m.firstKey(keymap.Refresh) + " 重新扫描 · " + m.firstKey(keymap.Rename) + " 改名 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
+		}
+		return "↑/↓ 选歌单 · " + m.firstKey(keymap.New) + " 新建歌单 · → 切到歌曲 · enter 播放歌单 · " + m.firstKey(keymap.DownloadSelected) + " 下载歌单 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
+	}
+	return "↑/↓ 选歌曲 · " + m.firstKey(keymap.Select) + " 标记 · " + m.firstKey(keymap.SelectAll) + " 全选 · ← 切到歌单 · enter 播放 · " + m.firstKey(keymap.Download) + " 下载当前 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
+}
+
+func (m *Model) lyricsHintLine() string {
+	translation := "ctrl+t 翻译"
+	if m.lyricHideTranslation {
+		translation = "ctrl+t 显示翻译"
+	}
+	mark := m.firstKey(keymap.Select) + " 标记"
+	if n := len(m.lyricSelection); n > 0 {
+		return fmt.Sprintf("已选 %d 句 · Y 复制 · esc 取消 · %s · %s · ↑/↓ 选句", n, mark, translation)
+	}
+	return mark + " · Y 复制 · " + translation + " · ↑/↓ 选句 · enter 跳转 · esc 回播放 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
 }
 
 func signedSeconds(ms int) string {

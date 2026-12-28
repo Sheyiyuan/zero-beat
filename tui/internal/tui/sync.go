@@ -66,24 +66,18 @@ type syncRow struct {
 	disabled bool
 }
 
-// leaveSyncPage 离开同步页时清掉口令缓冲，避免它在内存里长期停留。
+func (m *Model) emptySyncStatus() syncpkg.Status {
+	return syncpkg.Status{}
+}
+
+// leaveSyncPage 离开同步页时经 switchView 自动触发 onLeave 清掉口令缓冲。
 func (m *Model) leaveSyncPage() {
-	m.view = viewLibrary
-	m.syncEdit = ""
-	m.syncInput = ""
-	m.syncPass = ""
+	_ = m.switchView(viewLibrary)
 }
 
 // openSyncPage 打开同步页并刷新状态。
 func (m *Model) openSyncPage() tea.Cmd {
-	m.view = viewSync
-	m.syncEdit = ""
-	m.syncInput = ""
-	if m.syncMgr == nil {
-		m.syncStatus = syncpkg.Status{}
-		return nil
-	}
-	return m.syncStatusCmd()
+	return m.switchView(viewSync)
 }
 
 // waitSyncCmd 把 Manager 事件桥接成 tea.Msg；每处理一次都要重新挂上。
@@ -105,241 +99,6 @@ func (m *Model) syncConfigured() bool { return m.syncStatus.Configured }
 func (m *Model) syncNeedsInit() bool {
 	return !m.syncConfigured() || m.syncStatus.LastSyncAt.IsZero() ||
 		(m.syncStatus.SyncAccounts && (!m.syncStatus.KeyMatchesRepo || m.syncStatus.KeyIssue != ""))
-}
-
-func (m *Model) syncRows() []syncRow {
-	rows := make([]syncRow, 0, 12)
-	if m.syncNeedsInit() {
-		ack := "[ ] 我已知晓：歌单会以明文推送到仓库"
-		if m.syncAck {
-			ack = "[x] 我已知晓：歌单会以明文推送到仓库"
-		}
-		rows = append(rows, syncRow{action: syncActAck, label: ack, hint: "space 切换"})
-	}
-	remote := m.syncStatus.Remote
-	if remote == "" {
-		remote = "未设置"
-	}
-	rows = append(rows, syncRow{action: syncActRemote, label: "仓库地址 · " + truncate(remote, 48), hint: "enter 编辑"})
-	if m.syncStatus.Remote != "" {
-		mode := syncpkg.RemoteMode(m.syncStatus.Remote)
-		next, convertible := syncpkg.ToggleRemoteScheme(m.syncStatus.Remote)
-		hint := ""
-		if convertible {
-			hint = "enter 切换为 " + syncModeLabel(syncpkg.RemoteMode(next))
-		}
-		rows = append(rows, syncRow{
-			action:   syncActMode,
-			label:    "连接方式 · " + syncModeLabel(mode),
-			hint:     hint,
-			disabled: !convertible,
-		})
-	}
-	if m.syncStatus.Remote != "" {
-		rows = append(rows, syncRow{action: syncActTest, label: "测试连接", hint: "enter 执行"})
-	}
-	rows = append(rows, syncRow{action: syncActBranch, label: "分支 · " + m.syncStatus.Branch, hint: "enter 编辑"})
-	accounts := "关闭（默认）"
-	if m.syncStatus.SyncAccounts {
-		accounts = "开启"
-	}
-	rows = append(rows, syncRow{action: syncActAccounts, label: "登录态同步 · " + accounts, hint: "enter 切换"})
-	if m.syncStatus.SyncAccounts {
-		pass := "未输入"
-		if m.syncPass != "" {
-			pass = "已输入（提交后清除）"
-		}
-		rows = append(rows, syncRow{action: syncActPass, label: "同步口令 · " + pass, hint: "enter 输入（至少 12 字符）"})
-	}
-	if m.syncNeedsInit() {
-		hint := "enter 执行"
-		switch {
-		case !m.syncAck:
-			hint = "先按 space 确认明文提示"
-		case m.syncStatus.SyncAccounts && m.syncPass == "":
-			hint = "先输入同步口令"
-		}
-		rows = append(rows, syncRow{action: syncActInit, label: "初始化 / 加入仓库", hint: hint})
-	}
-	rows = append(rows, syncRow{action: syncActNow, label: "立即同步", hint: "enter 执行", disabled: !m.syncConfigured()})
-	if m.syncStatus.Conflicts > 0 || m.syncStatus.ConflictTx != "" {
-		rows = append(rows, syncRow{action: syncActConflicts,
-			label: fmt.Sprintf("处理冲突 · %d 项", m.syncStatus.Conflicts), hint: "enter 打开"})
-		rows = append(rows, syncRow{action: syncActDiscard, label: "放弃本轮冲突并重新拉取", hint: "enter 执行"})
-	}
-	if m.syncConfigured() && m.syncStatus.SyncAccounts {
-		rows = append(rows, syncRow{action: syncActRotate, label: "更换口令并推送", hint: "enter 执行"})
-	}
-	if m.syncStatus.SyncAccounts && m.syncStatus.KeyCached {
-		rows = append(rows, syncRow{action: syncActForget, label: "忘记本机密钥", hint: "enter 执行"})
-	}
-	auto := "开"
-	if !m.syncStatus.Auto {
-		auto = "关"
-	}
-	rows = append(rows, syncRow{action: syncActAuto, label: "自动同步 · " + auto, hint: "enter 切换", disabled: !m.syncConfigured()})
-	if strings.HasPrefix(m.syncStatus.Remote, "http://") || strings.HasPrefix(m.syncStatus.Remote, "https://") {
-		rows = append(rows, syncRow{action: syncActToken, label: "配置 HTTPS 令牌（0600 兜底）", hint: "enter 输入"})
-	}
-	rows = append(rows, syncRow{action: syncActArchive, label: "打开归档目录", hint: "enter 打开"})
-	return rows
-}
-
-func (m *Model) renderSync(h int) []string {
-	out := make([]string, 0, h)
-	add := func(line string) { out = append(out, truncate(line, m.width)) }
-
-	status := m.syncStatus
-	if m.syncMgr == nil && !status.Configured {
-		add(" " + st.warn.Render("同步不可用：未能初始化同步管理器。"))
-	} else if !status.Configured {
-		add(" " + st.muted.Render("同步尚未配置。填写仓库地址，确认明文提示后初始化；登录态同步默认关闭。"))
-		add(" " + st.dim.Render(truncate("地址可直接填 SSH（git@host:owner/repo.git）或 HTTPS。", max(1, m.width-4))))
-	} else {
-		line := " " + st.muted.Render("状态 ") + st.text.Render(status.Summary())
-		if status.Conflicts > 0 {
-			line += st.dim.Render(" · ") + st.warn.Render(fmt.Sprintf("%d 个冲突", status.Conflicts))
-		}
-		add(line)
-		backend := string(status.RequestedBackend)
-		if backend == "" {
-			backend = "auto"
-		}
-		if status.ActualBackend != "" {
-			backend += "（上次 " + string(status.ActualBackend) + "）"
-		}
-		add(" " + st.muted.Render("同步后端 ") + st.text.Render(backend))
-		add(" " + st.muted.Render("仓库 ") + st.text.Render(truncate(status.Remote, max(1, m.width-10))))
-		keyline := "未保存"
-		if status.KeyCached {
-			keyline = fmt.Sprintf("已保存（版本 %d）", status.KeyVersion)
-			if !status.KeyMatchesRepo {
-				keyline = fmt.Sprintf("版本 %d，属于另一个仓库", status.KeyVersion)
-			}
-		}
-		line = fmt.Sprintf(" %s %s · %s %s", st.muted.Render("分支"), st.text.Render(status.Branch), st.muted.Render("认证"), st.text.Render(status.Auth))
-		if status.SyncAccounts {
-			line += " · " + st.muted.Render("密钥 ") + st.text.Render(keyline)
-		}
-		add(line)
-		if status.AuthHint != "" {
-			add(" " + st.dim.Render(status.AuthHint))
-		}
-	}
-	if m.localOnly > 0 || m.localAnnotation > 0 {
-		add(fmt.Sprintf(" %s %s · %s %s", st.muted.Render("仅本机"),
-			st.text.Render(fmt.Sprintf("%d 个歌单", m.localOnly)),
-			st.muted.Render("本机注释"), st.text.Render(fmt.Sprintf("%d 条", m.localAnnotation))))
-		add(" " + st.dim.Render(truncate("仅本机数据不进仓库，其它设备不会看到，也不会被同步删除。", max(1, m.width-4))))
-	}
-	if status.SyncAccounts && status.KeyIssue != "" {
-		add(" " + st.warn.Render(truncate("密钥："+status.KeyIssue, max(1, m.width-4))))
-	}
-	if status.LastError != "" {
-		add(" " + st.err.Render(truncate("上次失败："+status.LastError, max(1, m.width-4))))
-	}
-	switch syncpkg.RemoteMode(status.Remote) {
-	case syncpkg.ModeSSH:
-		add(" " + st.dim.Render(truncate("SSH 使用 ssh-agent / ~/.ssh/config；22 端口不通时可切 HTTPS。", max(1, m.width-4))))
-	case syncpkg.ModeHTTPS:
-		add(" " + st.dim.Render(truncate("HTTPS 使用系统 credential helper；也可配置 0600 令牌。", max(1, m.width-4))))
-	}
-
-	if m.syncEdit != "" {
-		add("")
-		input := m.syncInput
-		if syncEditMasked(m.syncEdit) {
-			// 用 ASCII 星号而不是圆点：极简终端/字体里 • 可能宽度异常或显示为空白。
-			input = strings.Repeat("*", len([]rune(input)))
-		}
-		cursor := st.accent.Render("▏")
-		add(" " + st.accent.Render(syncEditLabel(m.syncEdit)) + st.text.Render(truncate(input, max(1, m.width-16))) + cursor)
-		add(" " + st.dim.Render("enter 确认 · esc 取消"+(syncEditSecret(m.syncEdit)+"")))
-		return padLines(out, h)
-	}
-
-	add("")
-	rows := m.syncRows()
-	if m.syncCursor >= len(rows) {
-		m.syncCursor = len(rows) - 1
-	}
-	if m.syncCursor < 0 {
-		m.syncCursor = 0
-	}
-	visible := h - len(out) - 1
-	if visible < 1 {
-		visible = 1
-	}
-	start := 0
-	if m.syncCursor >= visible {
-		start = m.syncCursor - visible + 1
-	}
-	for i := start; i < len(rows) && i < start+visible; i++ {
-		row := rows[i]
-		marker := "  "
-		style := st.text
-		if i == m.syncCursor {
-			marker = st.accent.Render("› ")
-			style = st.accent
-		}
-		line := " " + marker + style.Render(truncate(row.label, max(1, m.width-6)))
-		if row.hint != "" && !row.disabled && m.width > visWidth(line)+len(row.hint)+4 {
-			line += st.dim.Render("  " + row.hint)
-		}
-		if row.disabled {
-			line = " " + marker + st.dim.Render(truncate(row.label, max(1, m.width-6)))
-		}
-		add(line)
-	}
-	if m.syncBusy {
-		add("")
-		add(" " + st.warn.Render("同步进行中…"))
-	} else if len(status.Warnings) > 0 {
-		add("")
-		add(" " + st.warn.Render(truncate("提示："+status.Warnings[0], max(1, m.width-4))))
-	}
-	if status.Configured && status.SyncAccounts {
-		add("")
-		add(" " + st.dim.Render(truncate("私有仓库只提供访问控制；登录态同步可能被平台风控失效。", max(1, m.width-4))))
-	}
-	return padLines(out, h)
-}
-
-func syncModeLabel(mode string) string {
-	switch mode {
-	case syncpkg.ModeSSH:
-		return "SSH"
-	case syncpkg.ModeHTTPS:
-		return "HTTPS"
-	case syncpkg.ModeLocal:
-		return "本地仓库"
-	}
-	return "其他"
-}
-
-func syncEditLabel(edit string) string {
-	switch edit {
-	case "remote":
-		return "仓库地址："
-	case "branch":
-		return "分支："
-	case "pass":
-		return "同步口令："
-	case "token":
-		return "HTTPS 令牌："
-	}
-	return "输入："
-}
-
-func syncEditMasked(edit string) bool {
-	return edit == "pass" || edit == "token"
-}
-
-func syncEditSecret(edit string) string {
-	if edit == "pass" || edit == "token" {
-		return "（输入不回显，保存后立即从界面清除）"
-	}
-	return ""
 }
 
 func (m *Model) handleSyncKey(key tea.Key) (tea.Model, tea.Cmd) {
@@ -403,6 +162,14 @@ func (m *Model) handleSyncKey(key tea.Key) (tea.Model, tea.Cmd) {
 			m.syncCursor++
 		}
 		return m, nil
+	case m.match(keymap.PageUp, key):
+		return m, m.pageMove(-1)
+	case m.match(keymap.PageDown, key):
+		return m, m.pageMove(1)
+	case m.match(keymap.Top, key):
+		return m, m.moveTopCmd()
+	case m.match(keymap.Bottom, key):
+		return m, m.moveBottomCmd()
 	case key.Code == tea.KeySpace || key.Text == " ":
 		rows := m.syncRows()
 		if m.syncCursor >= 0 && m.syncCursor < len(rows) && rows[m.syncCursor].action == syncActAck {
@@ -687,178 +454,6 @@ func (m *Model) discardSyncConflictCmd() tea.Cmd {
 	}
 }
 
-func (m *Model) loadConflictsCmd() tea.Cmd {
-	mgr := m.syncMgr
-	return func() tea.Msg {
-		index, err := mgr.Client().Conflicts()
-		return syncConflictsMsg{index: index, err: err}
-	}
-}
-
-func (m *Model) applyConflictsCmd() tea.Cmd {
-	if m.syncMgr == nil || m.syncConflicts.TxID == "" {
-		return nil
-	}
-	choices := make(map[string]syncpkg.Choice, len(m.syncChoices))
-	for k, v := range m.syncChoices {
-		choices[k] = v
-	}
-	txid := m.syncConflicts.TxID
-	mgr := m.syncMgr
-	m.syncBusy = true
-	return func() tea.Msg {
-		res, err := mgr.Client().Resolve(context.Background(), txid, choices)
-		return syncResultMsg{kind: "resolve", result: res, err: err}
-	}
-}
-
-// conflictsComplete 判断是否每个实体都做了选择。
-func (m *Model) conflictsComplete() bool {
-	for _, entity := range m.syncConflicts.Entities {
-		if _, ok := m.syncChoices[entity.Entity]; !ok {
-			return false
-		}
-	}
-	return len(m.syncConflicts.Entities) > 0
-}
-
-func (m *Model) conflictMissing() int {
-	n := 0
-	for _, entity := range m.syncConflicts.Entities {
-		if _, ok := m.syncChoices[entity.Entity]; !ok {
-			n++
-		}
-	}
-	return n
-}
-
-func (m *Model) renderConflicts(h int) []string {
-	out := make([]string, 0, h)
-	add := func(line string) { out = append(out, truncate(line, m.width)) }
-	index := m.syncConflicts
-	add(fmt.Sprintf(" %s %s · %s", st.muted.Render("冲突事务"), index.TxID,
-		st.muted.Render(fmt.Sprintf("共 %d 项", len(index.Entities)))))
-	add(" " + st.dim.Render("逐项选择；全部选完后按 enter 应用并推送。"))
-	add("")
-	entities := index.Entities
-	visible := max(1, (h-5)/2)
-	if m.syncConflictIdx >= len(entities) {
-		m.syncConflictIdx = len(entities) - 1
-	}
-	if m.syncConflictIdx < 0 {
-		m.syncConflictIdx = 0
-	}
-	start := 0
-	if m.syncConflictIdx >= visible {
-		start = m.syncConflictIdx - visible + 1
-	}
-	for i := start; i < len(entities) && i < start+visible; i++ {
-		entity := entities[i]
-		marker := "  "
-		if i == m.syncConflictIdx {
-			marker = st.accent.Render("› ")
-		}
-		choice, ok := m.syncChoices[entity.Entity]
-		choiceText := st.warn.Render("未选择")
-		if ok {
-			choiceText = st.ok.Render(syncChoiceLabel(choice))
-		}
-		line := " " + marker + st.text.Render(truncate(syncpkg.DescribeEntity(entity), max(1, m.width-20))) +
-			st.dim.Render(" · ") + choiceText
-		add(line)
-		add("    " + st.dim.Render(truncate(syncpkg.SummarizeConflict(entity), max(1, m.width-6))))
-	}
-	if len(entities) > visible {
-		add(" " + st.dim.Render(fmt.Sprintf("%d/%d", m.syncConflictIdx+1, len(entities))))
-	}
-	add("")
-	add(" " + st.dim.Render("↑/↓ 选择 · ←/→ 或 l/r 本地/远程 · b 保留两者 · L/R 全部 · enter 应用 · esc 返回"))
-	if missing := m.conflictMissing(); missing > 0 {
-		add(" " + st.warn.Render(fmt.Sprintf("还有 %d 项未选择，应用不可用", missing)))
-	}
-	return padLines(out, h)
-}
-
-func syncChoiceLabel(choice syncpkg.Choice) string {
-	switch choice {
-	case syncpkg.KeepLocal:
-		return "保留本地"
-	case syncpkg.KeepRemote:
-		return "保留远程"
-	case syncpkg.KeepBoth:
-		return "保留两者"
-	}
-	return "未选择"
-}
-
-func (m *Model) handleConflictKey(key tea.Key) (tea.Model, tea.Cmd) {
-	if isCtrl(key, 'c') {
-		m.shutdown()
-		return m, tea.Quit
-	}
-	entities := m.syncConflicts.Entities
-	switch {
-	case key.Code == tea.KeyTab:
-		m.view = viewSync
-		return m, m.syncStatusCmd()
-	// b 在冲突页是「保留两者」，优先于可配置的返回键；返回用 esc。
-	case isKey(key, "b"):
-		m.setConflictChoice(syncpkg.KeepBoth)
-		return m, nil
-	case m.match(keymap.Back, key), key.Code == tea.KeyEscape:
-		m.view = viewSync
-		return m, nil
-	case m.match(keymap.Up, key):
-		if m.syncConflictIdx > 0 {
-			m.syncConflictIdx--
-		}
-		return m, nil
-	case m.match(keymap.Down, key):
-		if m.syncConflictIdx < len(entities)-1 {
-			m.syncConflictIdx++
-		}
-		return m, nil
-	case isKey(key, "l"), m.match(keymap.Left, key):
-		m.setConflictChoice(syncpkg.KeepLocal)
-		return m, nil
-	case isKey(key, "r"), m.match(keymap.Right, key):
-		m.setConflictChoice(syncpkg.KeepRemote)
-		return m, nil
-	case isKey(key, "L"):
-		for _, entity := range entities {
-			m.syncChoices[entity.Entity] = syncpkg.KeepLocal
-		}
-		return m, nil
-	case isKey(key, "R"):
-		for _, entity := range entities {
-			m.syncChoices[entity.Entity] = syncpkg.KeepRemote
-		}
-		return m, nil
-	case isEnterKey(key):
-		if !m.conflictsComplete() {
-			m.setNotice("还有冲突未选择", true)
-			return m, nil
-		}
-		return m, m.applyConflictsCmd()
-	}
-	return m, nil
-}
-
-func (m *Model) setConflictChoice(choice syncpkg.Choice) {
-	if m.syncConflictIdx < 0 || m.syncConflictIdx >= len(m.syncConflicts.Entities) {
-		return
-	}
-	entity := m.syncConflicts.Entities[m.syncConflictIdx]
-	if choice == syncpkg.KeepBoth && !entity.SupportsBoth() {
-		m.setNotice("这个实体不支持「保留两者」", true)
-		return
-	}
-	if m.syncChoices == nil {
-		m.syncChoices = map[string]syncpkg.Choice{}
-	}
-	m.syncChoices[entity.Entity] = choice
-}
-
 // handleSyncResult 处理初始化、改口令、解冲突等长操作的结果。
 func (m *Model) handleSyncResult(msg syncResultMsg) (tea.Model, tea.Cmd) {
 	m.syncBusy = false
@@ -1039,14 +634,4 @@ func (m *Model) notifySyncIfChanged() {
 	}
 	m.syncRev = rev
 	m.syncMgr.NotifyChange()
-}
-
-func padLines(lines []string, h int) []string {
-	for len(lines) < h {
-		lines = append(lines, "")
-	}
-	if len(lines) > h {
-		lines = lines[:h]
-	}
-	return lines
 }

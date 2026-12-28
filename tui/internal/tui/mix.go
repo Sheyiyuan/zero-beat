@@ -57,8 +57,8 @@ func (m *Model) openMixEditor(id string) tea.Cmd {
 		m.setNotice("没有可引用的歌单", true)
 		return nil
 	}
+	_ = m.switchView(viewMix)
 	m.mix = &mixState{editingID: id, items: items, selected: selected}
-	m.view = viewMix
 	return nil
 }
 
@@ -71,9 +71,7 @@ func (m *Model) handleMixKey(key tea.Key) (tea.Model, tea.Cmd) {
 		m.shutdown()
 		return m, tea.Quit
 	case key.Code == tea.KeyEscape || m.match(keymap.Back, key):
-		m.mix = nil
-		m.view = viewLibrary
-		return m, nil
+		return m, m.switchView(viewLibrary)
 	case m.match(keymap.Up, key):
 		if m.mix.idx > 0 {
 			m.mix.idx--
@@ -84,6 +82,10 @@ func (m *Model) handleMixKey(key tea.Key) (tea.Model, tea.Cmd) {
 			m.mix.idx++
 		}
 		return m, nil
+	case m.match(keymap.PageUp, key):
+		return m, m.pageMove(-1)
+	case m.match(keymap.PageDown, key):
+		return m, m.pageMove(1)
 	case key.Code == tea.KeySpace || key.Text == " ":
 		if m.mix.idx >= 0 && m.mix.idx < len(m.mix.items) {
 			id := m.mix.items[m.mix.idx].ID
@@ -130,9 +132,8 @@ func (m *Model) commitMix() tea.Cmd {
 			m.setError(err)
 			return nil
 		}
-		m.mix = nil
 		m.pendingPlaylistID = id
-		m.view = viewLibrary
+		_ = m.switchView(viewLibrary)
 		m.setNotice("已更新混合歌单引用", false)
 		return m.loadLocalPlaylistsCmd()
 	}

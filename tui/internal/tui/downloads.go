@@ -19,15 +19,9 @@ type downloadItem struct {
 }
 
 func (m *Model) openDownloads() tea.Cmd {
-	m.view = viewDownloads
 	m.downloadIdx = 0
-	m.downloadsBusy = true
 	m.resetMarquee()
-	// 底部状态行已经提示过失败；进下载页即视为用户已看到，清掉失败任务。
-	if m.downloads != nil {
-		m.downloads.ClearFinished()
-	}
-	return m.loadDownloadsCmd()
+	return m.switchView(viewDownloads)
 }
 
 func (m *Model) loadDownloadsCmd() tea.Cmd {
@@ -73,6 +67,11 @@ func (m *Model) handleDownloadsKey(key tea.Key) (tea.Model, tea.Cmd) {
 	case m.match(keymap.Enqueue, key):
 		if item, ok := m.selectedDownload(); ok && item.entry.Song.ID != "" {
 			return m, m.enqueueSong(item.entry.Song)
+		}
+		return m, nil
+	case m.match(keymap.PlayNext, key):
+		if item, ok := m.selectedDownload(); ok && item.entry.Song.ID != "" {
+			return m, m.insertNext(item.entry.Song)
 		}
 		return m, nil
 	case m.match(keymap.AddPlaylist, key):
@@ -161,20 +160,25 @@ func (m *Model) deleteDownloadFile(id string) tea.Cmd {
 	if !ok {
 		return m.removeDownloadRecord(id)
 	}
+	var stopCmd tea.Cmd
 	if m.current != nil && m.current.ID == id {
-		m.stopPlayback("download_removed")
+		if m.isDaemonClient() {
+			stopCmd = m.daemonRPCCmd("player.stop", nil, "")
+		} else {
+			m.stopPlayback("download_removed")
+		}
 	}
 	if err := os.Remove(item.entry.Download.Path); err != nil && !os.IsNotExist(err) {
 		m.setError(err)
-		return nil
+		return stopCmd
 	}
 	if err := m.service().DeleteDownload(id); err != nil {
 		m.setError(err)
-		return nil
+		return stopCmd
 	}
 	m.setNotice("已删除本地文件", false)
 	m.downloadsBusy = true
-	return m.loadDownloadsCmd()
+	return tea.Batch(stopCmd, m.loadDownloadsCmd())
 }
 
 // cancelSelectedDownload 取消下载页选中歌曲对应的下载任务。

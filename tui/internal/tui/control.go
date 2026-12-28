@@ -86,57 +86,21 @@ func (m *Model) controlSnapshot() controlState {
 	if m.current != nil {
 		s.Current = songInfo(*m.current)
 	}
-	switch m.view {
-	case viewQueue:
-		if m.queueCursor >= 0 && m.queueCursor < len(m.queue) {
-			s.Selected = songInfo(m.queue[m.queueCursor])
-		}
-	case viewSearch:
-		// 搜索页的焦点在搜索结果上，和曲库的 songIdx 不是一回事。
-		switch {
-		case m.searchMode == searchSource:
-			if song, ok := m.selectedSearchSong(m.searchIdx); ok {
-				s.Selected = songInfo(song)
-			}
-		case m.searchMode != searchSource && m.searchIdx >= 0 && m.searchIdx < len(m.localResults):
-			s.Selected = songInfo(m.localResults[m.searchIdx])
-		}
-	case viewLibrary, viewLyrics:
-		if m.songIdx >= 0 && m.songIdx < len(m.songs) {
-			s.Selected = songInfo(m.songs[m.songIdx])
-		}
+	if song, ok := m.selectedViewSong(); ok {
+		s.Selected = songInfo(song)
 	}
 	return s
 }
 
-// textInputFocused 报告当前是否有文本框会消费字符；判断顺序与 handleKey 的路由一致。
+// textInputFocused 报告当前是否有文本框会消费字符；判断顺序与 overlaySpecs / viewSpecs 完全一致。
 //
 // 控制通道的 +type 只在有输入态时放行：否则字符会落进全局快捷键，
 // 例如 +type q 会直接退出，绕过 deniedControl。
 func (m *Model) textInputFocused() bool {
-	switch {
-	case m.menu != nil, m.content != nil, m.browse != nil:
-		return false
-	case m.palette != nil:
-		return true
-	case m.aliasEdit != nil:
-		return true
-	case m.prompt != promptNone:
-		return true
-	case m.clip != nil:
-		return false
-	case m.picker != nil:
-		return true
-	case m.helpPopup, m.aboutPopup:
-		return false
-	case m.view == viewSearch && m.searchEditing:
-		return true
-	case m.view == viewSync:
-		// 同步页只有已经进入编辑态才保证字符都进输入缓冲；
-		// 未进入编辑态时，部分字符会被当成导航键。
-		return m.syncEdit != ""
+	if spec := m.activeOverlay(); spec != nil {
+		return spec.textInput != nil && spec.textInput(m)
 	}
-	return false
+	return m.viewInputActive()
 }
 
 // deniedControl 返回该按键命中的受限动作；未命中时第二个返回值为 false。

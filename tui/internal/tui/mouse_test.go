@@ -302,7 +302,16 @@ func TestMouseClickPageMenuItemSwitchesView(t *testing.T) {
 	if !ok {
 		t.Fatal("页面菜单应已打开")
 	}
-	idx := 3 // 队列
+	idx := -1
+	for i, item := range m.menu.items {
+		if item.label == "队列" {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		t.Fatalf("页面菜单缺少「队列」: %+v", m.menu.items)
+	}
 	updated, _ := m.Update(tea.MouseClickMsg{X: x + 2, Y: y + 1 + idx, Button: tea.MouseLeft})
 	mm := updated.(*Model)
 	if mm.view != viewQueue {

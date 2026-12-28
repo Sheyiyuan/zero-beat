@@ -48,7 +48,21 @@ func (m *Model) closeBrowse() {
 	}
 	m.browse = nil
 }
+
+func (m *Model) activeBrowseState() *browseState {
+	if m.browse != nil {
+		return m.browse
+	}
+	if m.view == viewDiscover {
+		return m.discover
+	}
+	return nil
+}
+
 func (m *Model) browseSource(id source.ID) source.Browser {
+	if m.sources == nil {
+		return nil
+	}
 	s := m.sources.Get(id)
 	if s == nil || !s.Caps().Has(source.CapBrowse) {
 		return nil
@@ -108,26 +122,12 @@ func (m *Model) openLink(raw string) (tea.Cmd, bool) {
 	return nil, false
 }
 
-func (m *Model) openBrowseRoots() tea.Cmd {
-	m.closeBrowse()
-	roots := m.allBrowseRoots()
-	m.browse = &browseState{
-		isRoots: true,
-		result: source.BrowsePage{
-			Title:       "发现 / 电台与热门",
-			Description: "聚合全部音源的推荐、榜单、电台与热门分区",
-			Entries:     roots,
-			Page:        1,
-		},
-	}
-	return nil
-}
 func (m *Model) openProfiles(song store.Song) tea.Cmd {
 	m.closeBrowse()
 	return m.enterProfiles(song)
 }
 func (m *Model) enterProfiles(song store.Song) tea.Cmd {
-	return m.pushBrowse(&browseState{song: &song, ref: source.BrowseRef{Source: source.ID(song.Source)}, result: source.BrowsePage{Title: "歌手 / 用户主页"}})
+	return m.pushBrowseIn(&m.browse, &browseState{song: &song, ref: source.BrowseRef{Source: source.ID(song.Source)}, result: source.BrowsePage{Title: "歌手 / 用户主页"}})
 }
 
 // openCurrentProfiles 固定使用按键时的当前播放曲目，不随列表焦点变化。
@@ -138,20 +138,17 @@ func (m *Model) openCurrentProfiles() tea.Cmd {
 		if m.content != nil {
 			m.content.feedback = message
 		}
-		if m.browse != nil {
-			m.browse.feedback = message
+		if b := m.activeBrowseState(); b != nil {
+			b.feedback = message
 		}
 		return nil
 	}
 	song := *m.current
 	m.closeContent()
-	return m.pushBrowse(&browseState{song: &song, authorsOnly: true, ref: source.BrowseRef{Source: source.ID(song.Source)}, result: source.BrowsePage{Title: "当前播放 · 作者"}})
+	return m.pushBrowseIn(&m.browse, &browseState{song: &song, authorsOnly: true, ref: source.BrowseRef{Source: source.ID(song.Source)}, result: source.BrowsePage{Title: "当前播放 · 作者"}})
 }
 func (m *Model) openSelectedProfiles() tea.Cmd {
-	song, ok := m.selectedDownloadSong()
-	if m.view == viewLyrics && m.current != nil {
-		song, ok = *m.current, true
-	}
+	song, ok := m.selectedViewSong()
 	if !ok {
 		m.setNotice("当前页面没有选中的歌曲", true)
 		return nil
@@ -161,23 +158,29 @@ func (m *Model) openSelectedProfiles() tea.Cmd {
 func (m *Model) openBrowse(ref source.BrowseRef) tea.Cmd {
 	m.closeBrowse()
 	m.browse = &browseState{ref: ref, result: source.BrowsePage{Title: "内容浏览"}}
-	return m.requestBrowse(1)
+	return m.requestBrowseIn(&m.browse, 1)
 }
 func (m *Model) enterBrowse(ref source.BrowseRef) tea.Cmd {
-	return m.pushBrowse(&browseState{ref: ref, result: source.BrowsePage{Title: "内容浏览"}})
+	return m.enterBrowseIn(&m.browse, ref)
 }
-func (m *Model) pushBrowse(next *browseState) tea.Cmd {
-	if old := m.browse; old != nil {
+func (m *Model) enterBrowseIn(slot **browseState, ref source.BrowseRef) tea.Cmd {
+	return m.pushBrowseIn(slot, &browseState{ref: ref, result: source.BrowsePage{Title: "内容浏览"}})
+}
+func (m *Model) pushBrowseIn(slot **browseState, next *browseState) tea.Cmd {
+	if old := *slot; old != nil {
 		if old.cancel != nil {
 			old.cancel()
 		}
 		next.history = append(append([]*browseState{}, old.history...), old)
 	}
-	m.browse = next
-	return m.requestBrowse(1)
+	*slot = next
+	return m.requestBrowseIn(slot, 1)
 }
 func (m *Model) requestBrowse(page int) tea.Cmd {
-	b := m.browse
+	return m.requestBrowseIn(&m.browse, page)
+}
+func (m *Model) requestBrowseIn(slot **browseState, page int) tea.Cmd {
+	b := *slot
 	if b == nil {
 		return nil
 	}
@@ -205,8 +208,8 @@ func (m *Model) requestBrowse(page int) tea.Cmd {
 	ref, request, p, authorsOnly := b.ref, b.request, b.requestPage, b.authorsOnly
 	var song *store.Song
 	if b.song != nil {
-		copy := *b.song
-		song = &copy
+		cp := *b.song
+		song = &cp
 	}
 	return func() tea.Msg {
 		defer cancel()
@@ -235,13 +238,14 @@ func (m *Model) requestBrowse(page int) tea.Cmd {
 		return browseMsg{request: request, result: result, err: err}
 	}
 }
+
 func (m *Model) handleBrowseMsg(msg tea.Msg) (tea.Cmd, bool) {
 	switch v := msg.(type) {
 	case browseImportMsg:
 		if v.err != nil {
 			m.setError(v.err)
-			if m.browse != nil {
-				m.browse.feedback = "加入曲库失败：" + contentOneLine(v.err.Error())
+			if b := m.activeBrowseState(); b != nil {
+				b.feedback = "加入曲库失败：" + contentOneLine(v.err.Error())
 			}
 			return nil, true
 		}
@@ -253,8 +257,8 @@ func (m *Model) handleBrowseMsg(msg tea.Msg) (tea.Cmd, bool) {
 			label = "浏览歌单"
 		}
 		m.setNotice("已加入曲库："+label, false)
-		if m.browse != nil {
-			m.browse.feedback = "已加入曲库：" + label
+		if b := m.activeBrowseState(); b != nil {
+			b.feedback = "已加入曲库：" + label
 		}
 		if m.store != nil {
 			return m.loadLocalPlaylistsCmd(), true
@@ -263,24 +267,30 @@ func (m *Model) handleBrowseMsg(msg tea.Msg) (tea.Cmd, bool) {
 	case personalFMMsg:
 		if v.err != nil {
 			m.setError(v.err)
-			if m.browse != nil {
-				m.browse.feedback = contentOneLine(v.err.Error())
+			if b := m.activeBrowseState(); b != nil {
+				b.feedback = contentOneLine(v.err.Error())
 			}
 			return nil, true
 		}
 		if len(v.songs) == 0 {
 			m.setNotice("私人漫游暂无推荐曲目", true)
-			if m.browse != nil {
-				m.browse.feedback = "私人漫游暂无推荐曲目"
+			if b := m.activeBrowseState(); b != nil {
+				b.feedback = "私人漫游暂无推荐曲目"
 			}
 			return nil, true
 		}
-		return m.playBrowseTracks(v.songs, 0, "已开启私人漫游 FM"), true
+		return m.playBrowseTracksIn(v.songs, 0, "已开启私人漫游 FM", m.browse != nil), true
 	case browseMsg:
-		b := m.browse
-		if b == nil || !b.busy || b.request != v.request {
+		var slot **browseState
+		switch {
+		case m.browse != nil && m.browse.busy && m.browse.request == v.request:
+			slot = &m.browse
+		case m.discover != nil && m.discover.busy && m.discover.request == v.request:
+			slot = &m.discover
+		default:
 			return nil, true
 		}
+		b := *slot
 		b.busy = false
 		if v.err != nil {
 			b.err = v.err.Error()
@@ -293,9 +303,8 @@ func (m *Model) handleBrowseMsg(msg tea.Msg) (tea.Cmd, bool) {
 		if b.song != nil && len(v.result.Entries) == 1 {
 			entry := v.result.Entries[0]
 			if entry.Track == nil && (entry.Ref.ID != "" || source.ValidateBrowseRef(entry.Ref) == nil) {
-				// 跳过单项选择层，失败后重试目标主页，返回时也不出现多余的一层。
-				m.browse = &browseState{ref: entry.Ref, history: b.history, result: source.BrowsePage{Title: entry.Title}}
-				return m.requestBrowse(1), true
+				*slot = &browseState{ref: entry.Ref, history: b.history, result: source.BrowsePage{Title: entry.Title}}
+				return m.requestBrowseIn(slot, 1), true
 			}
 		}
 		return nil, true
@@ -303,6 +312,7 @@ func (m *Model) handleBrowseMsg(msg tea.Msg) (tea.Cmd, bool) {
 		return nil, false
 	}
 }
+
 func (m *Model) scrollBrowse(n int) {
 	if m.browse != nil {
 		m.browse.cursor = clampInt(m.browse.cursor+n, 0, max(0, len(m.browse.result.Entries)-1))
@@ -321,8 +331,7 @@ func browsePageTracks(entries []source.BrowseEntry) ([]store.Song, map[int]int) 
 	return songs, idxMap
 }
 
-func (m *Model) browseImportTarget() (source.BrowseRef, string, bool) {
-	b := m.browse
+func (m *Model) browseImportTargetOf(b *browseState) (source.BrowseRef, string, bool) {
 	if b == nil || b.busy {
 		return source.BrowseRef{}, "", false
 	}
@@ -338,13 +347,23 @@ func (m *Model) browseImportTarget() (source.BrowseRef, string, bool) {
 	return source.BrowseRef{}, "", false
 }
 
+func (m *Model) browseImportTarget() (source.BrowseRef, string, bool) {
+	return m.browseImportTargetOf(m.browse)
+}
+
 func (m *Model) playBrowseTracks(songs []store.Song, startIdx int, notice string) tea.Cmd {
+	return m.playBrowseTracksIn(songs, startIdx, notice, true)
+}
+
+func (m *Model) playBrowseTracksIn(songs []store.Song, startIdx int, notice string, closeOverlay bool) tea.Cmd {
 	if len(songs) == 0 {
 		return nil
 	}
 	startIdx = clampInt(startIdx, 0, len(songs)-1)
 	if m.isDaemonClient() {
-		m.closeBrowse()
+		if closeOverlay {
+			m.closeBrowse()
+		}
 		if cmd := m.daemonPlayBatch("play", "", songs, startIdx, notice); cmd != nil {
 			return cmd
 		}
@@ -357,16 +376,20 @@ func (m *Model) playBrowseTracks(songs []store.Song, startIdx int, notice string
 	m.setPlayingPlaylist("")
 	m.loadQueue(stored, startIdx)
 	m.persistQueue()
-	m.closeBrowse()
+	if closeOverlay {
+		m.closeBrowse()
+	}
 	if notice != "" {
 		m.setNotice(notice, false)
 	}
 	return m.playSong(m.queue[m.queueIdx])
 }
 
-func (m *Model) startPersonalFM(srcID source.ID) tea.Cmd {
+func (m *Model) startPersonalFMIn(srcID source.ID, closeOverlay bool) tea.Cmd {
 	if m.isDaemonClient() {
-		m.closeBrowse()
+		if closeOverlay {
+			m.closeBrowse()
+		}
 		return m.daemonStartFM(srcID)
 	}
 	svc := m.service()
@@ -374,8 +397,8 @@ func (m *Model) startPersonalFM(srcID source.ID) tea.Cmd {
 	if parent == nil {
 		parent = context.Background()
 	}
-	if m.browse != nil {
-		m.browse.feedback = "正在开启私人漫游…"
+	if b := m.activeBrowseState(); b != nil {
+		b.feedback = "正在开启私人漫游…"
 	}
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(parent, 30*time.Second)
@@ -385,10 +408,10 @@ func (m *Model) startPersonalFM(srcID source.ID) tea.Cmd {
 	}
 }
 
-func (m *Model) importBrowseTarget(ref source.BrowseRef, title string) tea.Cmd {
+func (m *Model) importBrowseTargetIn(b *browseState, ref source.BrowseRef, title string) tea.Cmd {
 	if m.isDaemonClient() {
-		if m.browse != nil {
-			m.browse.feedback = "正在加入曲库…"
+		if b != nil {
+			b.feedback = "正在加入曲库…"
 		}
 		return m.daemonImportBrowse(ref, title)
 	}
@@ -397,8 +420,8 @@ func (m *Model) importBrowseTarget(ref source.BrowseRef, title string) tea.Cmd {
 	if parent == nil {
 		parent = context.Background()
 	}
-	if m.browse != nil {
-		m.browse.feedback = "正在加入曲库…"
+	if b != nil {
+		b.feedback = "正在加入曲库…"
 	}
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(parent, 45*time.Second)
@@ -412,56 +435,85 @@ func (m *Model) importBrowseTarget(ref source.BrowseRef, title string) tea.Cmd {
 }
 
 func (m *Model) activateBrowseEntry() tea.Cmd {
-	b := m.browse
+	return m.activateBrowseEntryIn(&m.browse, true)
+}
+
+func (m *Model) activateBrowseEntryIn(slot **browseState, isOverlay bool) tea.Cmd {
+	b := *slot
 	if b == nil || b.busy || b.err != "" {
 		return nil
 	}
 	if b.ref.Kind == source.BrowseFM {
-		return m.startPersonalFM(b.ref.Source)
+		return m.startPersonalFMIn(b.ref.Source, isOverlay)
 	}
 	if b.cursor < 0 || b.cursor >= len(b.result.Entries) {
 		return nil
 	}
 	item := b.result.Entries[b.cursor]
 	if item.Track == nil {
-		return m.enterBrowse(item.Ref)
+		return m.enterBrowseIn(slot, item.Ref)
 	}
 	songs, idxMap := browsePageTracks(b.result.Entries)
-	return m.playBrowseTracks(songs, idxMap[b.cursor], "")
+	return m.playBrowseTracksIn(songs, idxMap[b.cursor], "", isOverlay)
+}
+
+func (m *Model) popBrowseHistory(slot **browseState) (tea.Cmd, bool) {
+	b := *slot
+	if b == nil || len(b.history) == 0 {
+		return nil, false
+	}
+	if b.cancel != nil {
+		b.cancel()
+	}
+	*slot = b.history[len(b.history)-1]
+	if (*slot).busy {
+		return m.requestBrowseIn(slot, (*slot).requestPage), true
+	}
+	return nil, true
 }
 
 func (m *Model) handleBrowseKey(key tea.Key) (tea.Model, tea.Cmd) {
-	b := m.browse
+	return m.handleBrowseKeyIn(&m.browse, true, key)
+}
+
+func (m *Model) handleBrowseKeyIn(slot **browseState, isOverlay bool, key tea.Key) (tea.Model, tea.Cmd) {
+	b := *slot
 	if b == nil {
 		return m, nil
 	}
-	switch {
-	case isCtrl(key, 'c'):
-		m.closeBrowse()
-		m.shutdown()
-		return m, tea.Quit
-	case m.match(keymap.Profiles, key):
-		return m, m.openCurrentProfiles()
-	case key.Code == tea.KeyEscape:
-		m.closeBrowse()
-		return m, nil
-	case key.Code == tea.KeyBackspace || m.match(keymap.Back, key):
-		if len(b.history) == 0 {
+	if isOverlay {
+		switch {
+		case isCtrl(key, 'c'):
 			m.closeBrowse()
-		} else {
-			if b.cancel != nil {
-				b.cancel()
+			m.shutdown()
+			return m, tea.Quit
+		case m.match(keymap.Profiles, key):
+			return m, m.openCurrentProfiles()
+		case key.Code == tea.KeyEscape:
+			m.closeBrowse()
+			return m, nil
+		case key.Code == tea.KeyBackspace || m.match(keymap.Back, key):
+			if cmd, popped := m.popBrowseHistory(slot); popped {
+				return m, cmd
 			}
-			m.browse = b.history[len(b.history)-1]
-			if m.browse.busy {
-				// 父页在加载时被当前作者入口打断，返回后恢复请求。
-				return m, m.requestBrowse(m.browse.requestPage)
-			}
+			m.closeBrowse()
+			return m, nil
+		}
+	} else if key.Code == tea.KeyBackspace {
+		if cmd, popped := m.popBrowseHistory(slot); popped {
+			return m, cmd
 		}
 		return m, nil
 	}
 	if b.busy {
-		return m, nil
+		if isOverlay {
+			return m, nil
+		}
+		return m.handleCommonPlaybackKey(key)
+	}
+	pageStep := m.browseBodyHeight()
+	if !isOverlay {
+		pageStep = max(1, m.bodyHeight()-1)
 	}
 	switch {
 	case m.match(keymap.Refresh, key):
@@ -469,95 +521,165 @@ func (m *Model) handleBrowseKey(key tea.Key) (tea.Model, tea.Cmd) {
 			b.result.Entries = m.allBrowseRoots()
 			b.cursor = clampInt(b.cursor, 0, max(0, len(b.result.Entries)-1))
 			b.feedback = "已刷新发现入口"
+			if !isOverlay {
+				m.setNotice("已刷新发现入口", false)
+			}
 			return m, nil
 		}
-		return m, m.requestBrowse(b.requestPage)
+		return m, m.requestBrowseIn(slot, b.requestPage)
 	case m.match(keymap.Up, key):
-		m.scrollBrowse(-1)
+		b.cursor = clampInt(b.cursor-1, 0, max(0, len(b.result.Entries)-1))
 		return m, nil
 	case m.match(keymap.Down, key):
-		m.scrollBrowse(1)
+		b.cursor = clampInt(b.cursor+1, 0, max(0, len(b.result.Entries)-1))
 		return m, nil
 	case m.match(keymap.PageUp, key):
-		m.scrollBrowse(-m.browseBodyHeight())
+		b.cursor = clampInt(b.cursor-pageStep, 0, max(0, len(b.result.Entries)-1))
 		return m, nil
 	case m.match(keymap.PageDown, key):
-		m.scrollBrowse(m.browseBodyHeight())
+		b.cursor = clampInt(b.cursor+pageStep, 0, max(0, len(b.result.Entries)-1))
 		return m, nil
 	case m.match(keymap.Top, key) || key.Code == tea.KeyHome:
 		b.cursor = 0
 		return m, nil
 	case m.match(keymap.Bottom, key) || key.Code == tea.KeyEnd:
-		m.scrollBrowse(len(b.result.Entries))
+		b.cursor = max(0, len(b.result.Entries)-1)
 		return m, nil
 	case key.Text == "[" && b.result.Page > 1:
-		return m, m.requestBrowse(b.result.Page - 1)
+		return m, m.requestBrowseIn(slot, b.result.Page-1)
 	case key.Text == "]" && b.result.HasMore:
-		return m, m.requestBrowse(b.result.Page + 1)
+		return m, m.requestBrowseIn(slot, b.result.Page+1)
 	case isKey(key, "p"):
 		if b.ref.Kind == source.BrowseFM {
-			return m, m.startPersonalFM(b.ref.Source)
+			return m, m.startPersonalFMIn(b.ref.Source, isOverlay)
 		}
 		if b.cursor >= 0 && b.cursor < len(b.result.Entries) {
 			entry := b.result.Entries[b.cursor]
 			if entry.Track == nil && entry.Ref.Kind == source.BrowseFM {
-				return m, m.startPersonalFM(entry.Ref.Source)
+				return m, m.startPersonalFMIn(entry.Ref.Source, isOverlay)
 			}
 		}
 		if songs, _ := browsePageTracks(b.result.Entries); len(songs) > 0 {
-			return m, m.playBrowseTracks(songs, 0, fmt.Sprintf("开始播放：%s（%d 首）", b.result.Title, len(songs)))
+			return m, m.playBrowseTracksIn(songs, 0, fmt.Sprintf("开始播放：%s（%d 首）", b.result.Title, len(songs)), isOverlay)
 		}
 		return m, nil
 	case isKey(key, "S"):
-		if ref, title, ok := m.browseImportTarget(); ok {
-			return m, m.importBrowseTarget(ref, title)
+		if ref, title, ok := m.browseImportTargetOf(b); ok {
+			return m, m.importBrowseTargetIn(b, ref, title)
 		}
 		return m, nil
 	}
 	if b.err != "" {
-		return m, nil
+		if isOverlay {
+			return m, nil
+		}
+		return m.handleCommonPlaybackKey(key)
 	}
 	if b.ref.Kind == source.BrowseFM && (key.Code == tea.KeyEnter || m.match(keymap.PlaySelected, key)) {
-		return m, m.startPersonalFM(b.ref.Source)
+		return m, m.startPersonalFMIn(b.ref.Source, isOverlay)
 	}
 	if len(b.result.Entries) == 0 {
-		return m, nil
+		if isOverlay {
+			return m, nil
+		}
+		return m.handleCommonPlaybackKey(key)
 	}
+	b.cursor = clampInt(b.cursor, 0, len(b.result.Entries)-1)
 	item := b.result.Entries[b.cursor]
 	if item.Track == nil {
-		if key.Code == tea.KeyEnter {
-			return m, m.enterBrowse(item.Ref)
+		if key.Code == tea.KeyEnter || m.match(keymap.PlaySelected, key) {
+			return m, m.enterBrowseIn(slot, item.Ref)
 		}
-		return m, nil
+		if isOverlay {
+			return m, nil
+		}
+		return m.handleCommonPlaybackKey(key)
 	}
 	song := app.SongFromTrack(*item.Track)
 	switch {
 	case key.Code == tea.KeyEnter || m.match(keymap.PlaySelected, key):
-		return m, m.activateBrowseEntry()
+		return m, m.activateBrowseEntryIn(slot, isOverlay)
 	case m.match(keymap.Enqueue, key):
 		cmd := m.enqueueSong(song)
 		b.feedback = "已加入队列：" + song.DisplayTitle()
 		return m, cmd
-	case isKey(key, "P") && item.Track.PartCount > 1 && item.Track.Source == source.Bilibili && item.Track.ExternalID != "":
-		return m, m.enterBrowse(source.BrowseRef{
+	case m.match(keymap.VideoParts, key) && m.canOpenVideoParts(song):
+		return m, m.enterBrowseIn(slot, source.BrowseRef{
 			Source: source.Bilibili,
 			Kind:   source.BrowseVideoParts,
-			ID:     item.Track.ExternalID,
+			ID:     song.ExternalID(),
 		})
+	case m.match(keymap.OpenSource, key):
+		return m, m.openInSource(song)
+	case m.match(keymap.EditAlias, key):
+		m.openAliasEditor(song)
+		return m, nil
 	case m.match(keymap.PlayNext, key):
 		cmd := m.insertNext(song)
 		b.feedback = m.note.text
 		return m, cmd
 	case m.match(keymap.AddPlaylist, key):
-		m.closeBrowse()
+		if isOverlay {
+			m.closeBrowse()
+		}
 		return m, m.openAddSongPicker(song)
 	case m.match(keymap.Comments, key):
 		return m, m.openComments(song)
 	case m.match(keymap.Related, key) && m.supportsContent(song, contentRelated):
 		return m, m.openRelated(song)
 	}
-	return m, nil
+	if isOverlay {
+		return m, nil
+	}
+	return m.handleCommonPlaybackKey(key)
 }
+
+func (m *Model) formatBrowseEntryLine(e source.BrowseEntry, tw int, selected bool) string {
+	prefix := "› "
+	srcID := e.Ref.Source
+	if e.Track != nil {
+		prefix = "♪ "
+		srcID = e.Track.Source
+	}
+	if mark := m.sourceMark(srcID); mark != "" && mark != "?" {
+		prefix += "[" + mark + "] "
+	}
+	if e.Track != nil && e.Track.PartCount > 1 {
+		prefix += fmt.Sprintf("[%dP] ", e.Track.PartCount)
+	}
+	line := prefix + contentOneLine(e.Title)
+	if e.Subtitle != "" {
+		line += " · " + contentOneLine(e.Subtitle)
+	} else if e.Track != nil && e.Track.Artist != "" {
+		line += " · " + contentOneLine(e.Track.Artist)
+	}
+	line = truncate(line, tw)
+	if selected {
+		return st.selected.Render(padRight(line, tw))
+	}
+	return line
+}
+
+func (m *Model) browseStatusLine(b *browseState) string {
+	status := fmt.Sprintf("第 %d 页 · %d 项", max(1, b.result.Page), len(b.result.Entries))
+	if b.result.HasMore {
+		status += " · ] 下一页"
+	}
+	if b.feedback != "" {
+		status = b.feedback
+	}
+	if b.result.Notice != "" {
+		status = b.result.Notice
+	}
+	if b.busy {
+		status = "加载中…"
+	}
+	if b.err != "" {
+		status = "加载失败：" + contentOneLine(b.err)
+	}
+	return status
+}
+
 func (m *Model) browseBodyHeight() int { return max(1, m.height-9) }
 func (m *Model) browseLines() []string {
 	b := m.browse
@@ -576,30 +698,7 @@ func (m *Model) browseLines() []string {
 	start := max(0, cursor-h+1)
 	var rows []string
 	for i := start; i < min(len(b.result.Entries), start+h); i++ {
-		e := b.result.Entries[i]
-		prefix := "› "
-		srcID := e.Ref.Source
-		if e.Track != nil {
-			prefix = "♪ "
-			srcID = e.Track.Source
-		}
-		if mark := m.sourceMark(srcID); mark != "" && mark != "?" {
-			prefix += "[" + mark + "] "
-		}
-		if e.Track != nil && e.Track.PartCount > 1 {
-			prefix += fmt.Sprintf("[%dP] ", e.Track.PartCount)
-		}
-		line := prefix + contentOneLine(e.Title)
-		if e.Subtitle != "" {
-			line += " · " + contentOneLine(e.Subtitle)
-		} else if e.Track != nil && e.Track.Artist != "" {
-			line += " · " + contentOneLine(e.Track.Artist)
-		}
-		line = truncate(line, tw)
-		if i == cursor {
-			line = st.selected.Render(padRight(line, tw))
-		}
-		rows = append(rows, line)
+		rows = append(rows, m.formatBrowseEntryLine(b.result.Entries[i], tw, i == cursor))
 	}
 	if len(rows) == 0 {
 		empty := "暂无公开内容"
@@ -619,22 +718,7 @@ func (m *Model) browseLines() []string {
 	for _, line := range rows {
 		out = append(out, boxLine(line, inner))
 	}
-	status := fmt.Sprintf("第 %d 页 · %d 项", max(1, b.result.Page), len(b.result.Entries))
-	if b.result.HasMore {
-		status += " · ] 下一页"
-	}
-	if b.feedback != "" {
-		status = b.feedback
-	}
-	if b.result.Notice != "" {
-		status = b.result.Notice
-	}
-	if b.busy {
-		status = "加载中…"
-	}
-	if b.err != "" {
-		status = "加载失败：" + contentOneLine(b.err)
-	}
+	status := m.browseStatusLine(b)
 	pageSongs, _ := browsePageTracks(b.result.Entries)
 	var hintParts []string
 	switch {
@@ -659,8 +743,8 @@ func (m *Model) browseLines() []string {
 	if cursor < len(b.result.Entries) && b.result.Entries[cursor].Track != nil {
 		track := b.result.Entries[cursor].Track
 		song := app.SongFromTrack(*track)
-		if track.PartCount > 1 && track.Source == source.Bilibili && track.ExternalID != "" {
-			contentHint += " · P 全部分 P"
+		if m.canOpenVideoParts(song) {
+			contentHint += " · " + m.firstKey(keymap.VideoParts) + " 分 P"
 		}
 		if m.supportsContent(song, contentComments) {
 			contentHint += " · " + m.firstKey(keymap.Comments) + " 评论"
@@ -677,6 +761,7 @@ func (m *Model) browseLines() []string {
 	out = append(out, boxLine(truncate(status, tw), inner), boxLine(truncate(hint, tw), inner), boxLine(truncate(contentHint, tw), inner), boxBottom(w))
 	return out
 }
+
 func (m *Model) browsePaletteAction(action paletteAction) (tea.Cmd, bool) {
 	raw := string(action)
 	if strings.HasPrefix(raw, "browse-root:") {

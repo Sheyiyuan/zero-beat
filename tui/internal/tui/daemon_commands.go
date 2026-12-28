@@ -1,0 +1,267 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	corecontrol "github.com/sheyiyuan/zero-beat/core/control"
+	"github.com/sheyiyuan/zero-beat/core/source"
+	"github.com/sheyiyuan/zero-beat/core/store"
+)
+
+// ---- Daemon 模式的播放与队列 RPC 命令封装 ----
+
+func daemonTrackRefParam(song store.Song) map[string]any {
+	song = store.NormalizeSong(song)
+	return map[string]any{
+		"source":      song.Source,
+		"external_id": song.ExternalID(),
+		"page":        max(1, song.Page),
+		"cid":         strconv.FormatInt(song.CID, 10),
+	}
+}
+
+func (m *Model) daemonSongParam(song store.Song) map[string]any {
+	song = m.ensureStored(song)
+	if song.ID != "" && m.store != nil {
+		return map[string]any{"song_id": song.ID}
+	}
+	if song.Source != "" && song.ExternalID() != "" {
+		return map[string]any{"track_ref": daemonTrackRefParam(song)}
+	}
+	return map[string]any{"song_id": song.ID}
+}
+
+func (m *Model) daemonPlaySong(song store.Song, startAt time.Duration) tea.Cmd {
+	params := m.daemonSongParam(song)
+	if startAt > 0 {
+		params["start_at_ms"] = startAt.Milliseconds()
+	}
+	return m.daemonRPCCmd("player.play", params, "")
+}
+
+func (m *Model) daemonPlayQueueIndex(idx int) tea.Cmd {
+	if idx < 0 || idx >= len(m.queue) {
+		return nil
+	}
+	m.queueCursor = idx
+	if m.daemonQueueRev != "" {
+		return m.daemonRPCCmd("player.play", map[string]any{
+			"queue_index":    idx,
+			"queue_revision": m.daemonQueueRev,
+		}, "")
+	}
+	return m.daemonPlaySong(m.queue[idx], 0)
+}
+
+func (m *Model) daemonPlayBatch(action, playlistID string, songs []store.Song, startIdx int, notice string) tea.Cmd {
+	return m.daemonPlayBatchOpts(action, playlistID, songs, startIdx, notice, nil)
+}
+
+func (m *Model) daemonPlayBatchOpts(action, playlistID string, songs []store.Song, startIdx int, notice string, randomStart *bool) tea.Cmd {
+	if playlistID != "" && startIdx == 0 && action == "play" {
+		params := map[string]any{
+			"action":      "play",
+			"playlist_id": playlistID,
+		}
+		if randomStart != nil {
+			params["random_start"] = *randomStart
+		}
+		return m.daemonRPCCmd("library.batch", params, notice)
+	}
+	if len(songs) == 0 {
+		return nil
+	}
+	ordered := make([]store.Song, 0, len(songs))
+	if startIdx > 0 && startIdx < len(songs) {
+		ordered = append(ordered, songs[startIdx:]...)
+		ordered = append(ordered, songs[:startIdx]...)
+	} else {
+		ordered = append(ordered, songs...)
+	}
+	ids := make([]string, 0, len(ordered))
+	for _, s := range ordered {
+		s = m.ensureStored(s)
+		if s.ID != "" {
+			ids = append(ids, s.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	params := map[string]any{
+		"action":   action,
+		"song_ids": ids,
+	}
+	if randomStart != nil {
+		params["random_start"] = *randomStart
+	}
+	return m.daemonRPCCmd("library.batch", params, notice)
+}
+
+func (m *Model) daemonSeek(position time.Duration, absolute bool, notice string) tea.Cmd {
+	target := position
+	if !absolute {
+		target = m.daemonLivePosition() + position
+	}
+	if target < 0 {
+		target = 0
+	}
+	if m.duration > 0 && target > m.duration {
+		target = m.duration
+	}
+	m.position = target
+	m.daemonPosBase = target
+	m.daemonPosAt = time.Now()
+	m.syncLyricIndex()
+	return m.daemonRPCCmd("player.seek", map[string]any{
+		"position_ms": target.Milliseconds(),
+	}, notice)
+}
+
+func (m *Model) daemonSetSetting(key string, value any, notice string) tea.Cmd {
+	return m.daemonRPCCmd("settings.set", map[string]any{
+		"key":   key,
+		"value": value,
+	}, notice)
+}
+
+func (m *Model) daemonCycleSleep() tea.Cmd {
+	slots := []int{0, 15, 30, 60, 120}
+	m.sleepSlot = (m.sleepSlot + 1) % len(slots)
+	mins := slots[m.sleepSlot]
+	notice := "睡眠定时已关闭"
+	if mins > 0 {
+		notice = fmt.Sprintf("睡眠定时：%d 分钟后暂停", mins)
+	}
+	return m.daemonSetSetting("sleep_minutes", mins, notice)
+}
+
+type daemonSearchCandidate struct {
+	Track rpcLibraryTrack `json:"track"`
+	VIP   bool            `json:"vip"`
+}
+
+type daemonSearchQueryResult struct {
+	Kind       string                  `json:"kind,omitempty"`
+	Entries    []contentBrowseEntry    `json:"entries,omitempty"`
+	HasMore    bool                    `json:"has_more,omitempty"`
+	Candidates []daemonSearchCandidate `json:"candidates,omitempty"`
+	Page       int                     `json:"page,omitempty"`
+	Pages      int                     `json:"pages,omitempty"`
+	Warning    string                  `json:"warning,omitempty"`
+}
+
+// ImportBrowse 通过 daemon RPC library.import_browse 将可导入的浏览页面加入曲库。
+func (c *DaemonClient) ImportBrowse(ctx context.Context, ref source.BrowseRef, title string) (rpcLibraryPlaylist, error) {
+	params := map[string]any{
+		"browse_ref": publicBrowseRef(ref),
+	}
+	if t := strings.TrimSpace(title); t != "" {
+		params["title"] = t
+	}
+	var out rpcLibraryPlaylist
+	err := c.Call(ctx, "library.import_browse", params, &out)
+	return out, err
+}
+
+// StartFM 通过 daemon RPC player.fm 开启指定音源（或默认音源）的私人漫游 FM。
+func (c *DaemonClient) StartFM(ctx context.Context, src source.ID) error {
+	params := map[string]any{}
+	if src != "" {
+		params["source"] = string(src)
+	}
+	return c.Call(ctx, "player.fm", params, nil)
+}
+
+// SearchQuery 通过 daemon RPC search.query 执行常规或按类型（track/radio/program）的在线搜索。
+func (c *DaemonClient) SearchQuery(ctx context.Context, query string, src source.ID, kind source.SearchKind, page int) (daemonSearchQueryResult, error) {
+	params := map[string]any{
+		"query": strings.TrimSpace(query),
+		"page":  max(1, page),
+	}
+	if src != "" {
+		params["source"] = string(src)
+	}
+	if parsed := source.ParseSearchKind(string(kind)); kind != "" {
+		params["kind"] = string(parsed)
+	}
+	var out daemonSearchQueryResult
+	err := c.Call(ctx, "search.query", params, &out)
+	return out, err
+}
+
+func (m *Model) daemonSetAliasCmd(songID, customTitle string) tea.Cmd {
+	client := m.daemon
+	if client == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), daemonRPCTimeout)
+		defer cancel()
+		err := client.Call(ctx, "library.alias.set", map[string]any{
+			"song_id":      songID,
+			"custom_title": customTitle,
+		}, nil)
+		return aliasSavedMsg{
+			songID:      songID,
+			customTitle: customTitle,
+			err:         err,
+		}
+	}
+}
+
+func (m *Model) daemonReloadAuthCmd() tea.Cmd {
+	client := m.daemon
+	if client == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		defer cancel()
+		_ = client.Call(ctx, corecontrol.MethodAuthReload, nil, nil)
+		return nil
+	}
+}
+
+func (m *Model) daemonStartFM(src source.ID) tea.Cmd {
+	params := map[string]any{}
+	if src != "" {
+		params["source"] = string(src)
+	}
+	return m.daemonRPCCmd("player.fm", params, "已开启私人漫游 FM")
+}
+
+func (m *Model) daemonImportBrowse(ref source.BrowseRef, title string) tea.Cmd {
+	client := m.daemon
+	if client == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		imported, err := client.ImportBrowse(ctx, ref, title)
+		return browseImportMsg{
+			title: imported.Title,
+			playlist: store.Playlist{
+				ID:       imported.ID,
+				Title:    imported.Title,
+				Kind:     imported.Kind,
+				Source:   imported.Source,
+				RemoteID: imported.RemoteID,
+				Count:    imported.Count,
+			},
+			err: err,
+		}
+	}
+}
+
+func clampFloat(v, low, high float64) float64 {
+	return math.Max(low, math.Min(high, v))
+}

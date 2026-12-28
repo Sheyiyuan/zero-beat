@@ -492,6 +492,17 @@ func (m *Model) commitMergeRef(target playlistTarget) tea.Cmd {
 	return m.loadLocalPlaylistsCmd()
 }
 
+func (m *Model) pickerMaxRows() int {
+	maxRows := m.height - 8
+	if maxRows < 4 {
+		maxRows = 4
+	}
+	if maxRows > 12 {
+		maxRows = 12
+	}
+	return maxRows
+}
+
 func (m *Model) targetPickerLines() []string {
 	p := m.picker
 	if p == nil {
@@ -524,14 +535,7 @@ func (m *Model) targetPickerLines() []string {
 			out = append(out, boxLine(st.dim.Render("没有匹配的歌单"), inner))
 		}
 	} else {
-		maxRows := m.height - 8
-		if maxRows < 4 {
-			maxRows = 4
-		}
-		if maxRows > 12 {
-			maxRows = 12
-		}
-		start, end := windowRange(len(items), p.idx, maxRows)
+		start, end := windowRange(len(items), p.idx, m.pickerMaxRows())
 		for i := start; i < end; i++ {
 			item := items[i]
 			tag := "本"
@@ -576,33 +580,7 @@ func (m *Model) targetPickerLines() []string {
 	return out
 }
 
-// songForPlaylistAdd 按当前视图取「要加入歌单」的那首歌：
-// 曲库/搜索取选中项，队列取光标项，歌词页取正在播放。
+// songForPlaylistAdd 按当前视图取「要加入歌单」的那首歌：直接复用 viewSpecs.selectedSong。
 func (m *Model) songForPlaylistAdd() (store.Song, bool) {
-	switch m.view {
-	case viewLibrary:
-		if m.libraryFocus != focusSongs || m.songIdx < 0 || m.songIdx >= len(m.songs) {
-			return store.Song{}, false
-		}
-		return m.songs[m.songIdx], true
-	case viewSearch:
-		if m.searchMode == searchSource {
-			return m.selectedSearchSong(m.searchIdx)
-		}
-		if m.searchIdx < 0 || m.searchIdx >= len(m.localResults) {
-			return store.Song{}, false
-		}
-		return m.localResults[m.searchIdx], true
-	case viewQueue:
-		if m.queueCursor < 0 || m.queueCursor >= len(m.queue) {
-			return store.Song{}, false
-		}
-		return m.queue[m.queueCursor], true
-	case viewLyrics:
-		if m.current == nil {
-			return store.Song{}, false
-		}
-		return *m.current, true
-	}
-	return store.Song{}, false
+	return m.selectedViewSong()
 }

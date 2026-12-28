@@ -456,6 +456,9 @@ func TestDaemonClientImportBrowseStartFMAndTypedSearch(t *testing.T) {
 func TestOpenBilibiliVideoURLAndMenu(t *testing.T) {
 	biliSong := store.Song{ID: "bili:BV1xx411c7mD:2", Source: string(source.Bilibili), RemoteID: "BV1xx411c7mD", Page: 2, Title: "测试视频"}
 	neSong := store.Song{ID: "netease:123", Source: string(source.NetEase), RemoteID: "123", Title: "网易云曲目"}
+	neProg := store.Song{ID: "netease:program:987:1", Source: string(source.NetEase), RemoteID: "program:987", Title: "网易云播客"}
+	localSong := store.Song{ID: "local:/tmp/demo.flac:1", Source: "local", RemoteID: "/tmp/demo.flac", Title: "本地无损"}
+	unknownSong := store.Song{ID: "unknown:1", Source: "unknown", Title: "无来源"}
 
 	if got, ok := bilibiliVideoURL(biliSong, 45); !ok || got != "https://www.bilibili.com/video/BV1xx411c7mD?p=2&t=45" {
 		t.Fatalf("bilibiliVideoURL(bili) = %q, %v", got, ok)
@@ -476,22 +479,40 @@ func TestOpenBilibiliVideoURLAndMenu(t *testing.T) {
 	}
 	t.Cleanup(func() { openExternalURL = prev })
 
+	var revealed []string
+	prevReveal := revealLocalFile
+	revealLocalFile = func(path string) error {
+		revealed = append(revealed, path)
+		return nil
+	}
+	t.Cleanup(func() { revealLocalFile = prevReveal })
+
 	_ = m.openBilibiliVideo(biliSong)
 	if len(opened) != 1 || opened[0] != "https://www.bilibili.com/video/BV1xx411c7mD?p=2&t=45" {
 		t.Fatalf("openBilibiliVideo 打开链接异常: %v", opened)
 	}
-	var hasMenu bool
-	for _, item := range m.contentMenuItems(biliSong) {
-		if item.act == actOpenBilibili {
-			hasMenu = true
-		}
+	_ = m.openInSource(neSong)
+	_ = m.openInSource(neProg)
+	if len(opened) != 3 || opened[1] != "https://music.163.com/#/song?id=123" || opened[2] != "https://music.163.com/#/program?id=987" {
+		t.Fatalf("openInSource 网易云链接异常: %v", opened)
 	}
-	if !hasMenu {
-		t.Fatal("B 站歌曲右键菜单应包含「在 B 站打开视频」")
+	_ = m.openInSource(localSong)
+	if len(revealed) != 1 || revealed[0] != "/tmp/demo.flac" {
+		t.Fatalf("openInSource 本地文件定位异常: %v", revealed)
 	}
-	for _, item := range m.contentMenuItems(neSong) {
-		if item.act == actOpenBilibili {
-			t.Fatal("网易云歌曲菜单不应包含「在 B 站打开视频」")
+
+	hasOpenSource := func(song store.Song) bool {
+		for _, item := range m.contentMenuItems(song) {
+			if item.act == actOpenSource {
+				return true
+			}
 		}
+		return false
+	}
+	if !hasOpenSource(biliSong) || !hasOpenSource(neSong) || !hasOpenSource(neProg) || !hasOpenSource(localSong) {
+		t.Fatal("B 站 / 网易云 / 本地歌曲右键菜单均应包含「在来源打开」")
+	}
+	if hasOpenSource(unknownSong) {
+		t.Fatal("无来源歌曲菜单不应包含「在来源打开」")
 	}
 }

@@ -100,6 +100,21 @@ func RenderDemo(name string, width, height int) string {
 	m.demoQuality = "192k"
 
 	switch name {
+	case "discover":
+		m.view = viewDiscover
+		m.discover = &browseState{
+			isRoots: true,
+			result: source.BrowsePage{
+				Title:       "发现 / 电台与热门",
+				Description: "聚合全部音源的推荐、榜单、电台与热门分区",
+				Page:        1,
+				Entries: []source.BrowseEntry{
+					{Title: "网易云播客 / 电台", Subtitle: "订阅与热门电台", Ref: source.BrowseRef{Source: source.NetEase, Kind: source.BrowseRadios}},
+					{Title: "私人漫游 FM", Subtitle: "按口味持续推荐", Ref: source.BrowseRef{Source: source.NetEase, Kind: source.BrowseFM}},
+					{Title: "B 站音乐排行榜", Subtitle: "音乐区全站热榜", Ref: source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseRanking, ID: "3"}},
+				},
+			},
+		}
 	case "profile", "radio":
 		title, desc := "歌手主页 · 示例歌手", "公开作品 · 支持翻页、播放和加入队列"
 		if name == "radio" {
@@ -170,7 +185,7 @@ func RenderDemo(name string, width, height int) string {
 			},
 		}
 	case "menu":
-		// 页头「曲库」下方的页面菜单（与点击页头页面名一致，9 项）。
+		// 页头「曲库」下方的页面菜单（与 Tab 轮转一致）。
 		m.openPageMenu(6, 2)
 	case "selection":
 		// 批量选择示例：本地歌单里勾选三首，底部提示切换成批量操作。

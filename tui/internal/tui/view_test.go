@@ -220,8 +220,8 @@ func TestSearchEnterStartsSearch(t *testing.T) {
 func TestTabCyclesPages(t *testing.T) {
 	m := fixtureModel()
 	want := []view{
-		viewSearch, viewSearch, viewQueue, viewLyrics, viewHelp, viewLogin,
-		viewFolders, viewDownloads, viewSync, viewLibrary,
+		viewDiscover, viewSearch, viewSearch, viewQueue, viewLyrics,
+		viewDownloads, viewFolders, viewSync, viewLogin, viewHelp, viewLibrary,
 	}
 	for i, w := range want {
 		updated, _ := m.Update(keyPress("", tea.KeyTab))
@@ -283,8 +283,8 @@ func TestVimDirectionKeysAndLyricsShortcut(t *testing.T) {
 func TestShiftTabCyclesPagesBackwards(t *testing.T) {
 	m := fixtureModel()
 	want := []view{
-		viewSync, viewDownloads, viewFolders, viewLogin, viewHelp, viewLyrics,
-		viewQueue, viewSearch, viewSearch, viewLibrary,
+		viewHelp, viewLogin, viewSync, viewFolders, viewDownloads,
+		viewLyrics, viewQueue, viewSearch, viewSearch, viewDiscover, viewLibrary,
 	}
 	for i, w := range want {
 		updated, _ := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab, Mod: tea.ModShift}))

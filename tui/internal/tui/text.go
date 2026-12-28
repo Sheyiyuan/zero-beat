@@ -232,6 +232,7 @@ const (
 	scrollSearchLocal      listScrollKey = "search-local"
 	scrollFolders          listScrollKey = "folders"
 	scrollDownloads        listScrollKey = "downloads"
+	scrollDiscover         listScrollKey = "discover"
 )
 
 // windowRangeKeep 返回列表可见窗口：只在光标移出当前窗口时才滚动，

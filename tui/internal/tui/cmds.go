@@ -561,58 +561,6 @@ func writeQRCodePNG(content string, srcID source.ID) string {
 	return path
 }
 
-var openExternalURL = openLocalFile
-
-// bilibiliVideoURL 构造 B 站视频观看链接；多 P 附带 p 参数，当前曲目附带播放秒数 t。
-func bilibiliVideoURL(song store.Song, positionSec int) (string, bool) {
-	if source.ID(song.Source) != source.Bilibili {
-		return "", false
-	}
-	bvid := strings.TrimSpace(song.RemoteID)
-	if bvid == "" {
-		return "", false
-	}
-	q := url.Values{}
-	if song.Page > 1 {
-		q.Set("p", fmt.Sprintf("%d", song.Page))
-	}
-	if positionSec > 0 {
-		q.Set("t", fmt.Sprintf("%d", positionSec))
-	}
-	raw := "https://www.bilibili.com/video/" + url.PathEscape(bvid)
-	if encoded := q.Encode(); encoded != "" {
-		raw += "?" + encoded
-	}
-	return raw, true
-}
-
-func (m *Model) openBilibiliVideo(song store.Song) tea.Cmd {
-	isCurrent := m.current != nil && m.current.ID == song.ID
-	posSec := 0
-	if isCurrent {
-		posSec = int(m.clipPosition() / time.Second)
-	}
-	target, ok := bilibiliVideoURL(song, posSec)
-	if !ok {
-		m.setNotice("当前曲目不是 B 站视频", true)
-		return nil
-	}
-	var pauseCmd tea.Cmd
-	if isCurrent && (m.state == audio.StatePlaying || m.state == audio.StateBuffering) {
-		if m.isDaemonClient() {
-			pauseCmd = m.daemonRPCCmd("player.pause", nil, "")
-		} else {
-			pauseCmd = m.togglePlayback()
-		}
-	}
-	if err := openExternalURL(target); err != nil {
-		m.setNotice(fmt.Sprintf("打开 B 站视频失败：%v", err), true)
-		return pauseCmd
-	}
-	m.setNotice("已在浏览器打开 B 站视频", false)
-	return pauseCmd
-}
-
 func openLocalFile(path string) error {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {

@@ -23,6 +23,10 @@ func (m *Model) selectHit(zone hitZone) tea.Cmd {
 		m.libraryFocus = focusSongs
 		m.songIdx = zone.index
 		m.resetMarquee()
+	case hitDiscoverRow:
+		if m.discover != nil {
+			m.discover.cursor = zone.index
+		}
 	case hitQueueSong:
 		m.queueCursor = zone.index
 	case hitSearchResult:
@@ -31,6 +35,14 @@ func (m *Model) selectHit(zone hitZone) tea.Cmd {
 		m.downloadIdx = zone.index
 	case hitFolderRow:
 		m.folderIdx = zone.index
+	case hitMixRow:
+		if m.mix != nil {
+			m.mix.idx = zone.index
+		}
+	case hitSyncRow:
+		m.syncCursor = zone.index
+	case hitConflictRow:
+		m.syncConflictIdx = zone.index
 	}
 	return nil
 }
@@ -40,6 +52,12 @@ func (m *Model) songAt(zone hitZone) (store.Song, view, bool) {
 	case hitLibrarySong:
 		if zone.index >= 0 && zone.index < len(m.songs) {
 			return m.songs[zone.index], viewLibrary, true
+		}
+	case hitDiscoverRow:
+		if m.discover != nil && zone.index >= 0 && zone.index < len(m.discover.result.Entries) {
+			if entry := m.discover.result.Entries[zone.index]; entry.Track != nil {
+				return app.SongFromTrack(*entry.Track), viewDiscover, true
+			}
 		}
 	case hitQueueSong:
 		if zone.index >= 0 && zone.index < len(m.queue) {
@@ -76,13 +94,7 @@ func (m *Model) openSongMenu(zone hitZone, x, y int) (tea.Model, tea.Cmd) {
 		{label: "加入队列末尾", hint: m.firstKey(keymap.Enqueue), act: actEnqueue},
 		{label: "加入歌单", hint: m.firstKey(keymap.AddPlaylist), act: actAddPlaylist},
 		{label: "下载", hint: m.firstKey(keymap.DownloadSelected), act: actDownload},
-		{label: "设置歌名别名", act: actEditAlias},
-	}
-	if zone.target == hitSearchResult && m.searchMode == searchSource && m.activeSearchKind() == source.SearchTracks &&
-		zone.index >= 0 && zone.index < len(m.searchResults) {
-		if pc := m.searchResults[zone.index].PartCount; pc > 1 && m.browseSource(source.ID(song.Source)) != nil {
-			items = append(items, menuItem{label: fmt.Sprintf("查看全部 %d 个分 P", pc), act: actVideoParts})
-		}
+		{label: "设置歌名别名", hint: m.firstKey(keymap.EditAlias), act: actEditAlias},
 	}
 	items = append(items, m.contentMenuItems(song)...)
 	switch zone.target {
@@ -101,6 +113,24 @@ func (m *Model) openSongMenu(zone hitZone, x, y int) (tea.Model, tea.Cmd) {
 	menu.origin = origin
 	m.menu = menu
 	return m, cmd
+}
+
+func (m *Model) openBrowseSongMenu(song store.Song, idx, x, y int, _ bool) (tea.Model, tea.Cmd) {
+	items := []menuItem{
+		{label: "播放", hint: "enter", act: actPlay},
+		{label: "下一首播放", hint: m.firstKey(keymap.PlayNext), act: actPlayNext},
+		{label: "加入队列末尾", hint: m.firstKey(keymap.Enqueue), act: actEnqueue},
+		{label: "加入歌单", hint: m.firstKey(keymap.AddPlaylist), act: actAddPlaylist},
+		{label: "下载", hint: m.firstKey(keymap.DownloadSelected), act: actDownload},
+		{label: "设置歌名别名", hint: m.firstKey(keymap.EditAlias), act: actEditAlias},
+	}
+	items = append(items, m.contentMenuItems(song)...)
+	menu := newMenu(menuSong, "歌曲 · "+song.DisplayTitle(), items, x, y, m.width)
+	menu.song = song
+	menu.songIdx = idx
+	menu.origin = viewDiscover
+	m.menu = menu
+	return m, nil
 }
 
 // openSongBatchMenu 在已勾选的行上右键时打开批量菜单。
@@ -190,17 +220,21 @@ func (m *Model) openPlaylistListMenu(x, y int) (tea.Model, tea.Cmd) {
 	current, hasCurrent := m.currentPlaylist()
 	items := make([]menuItem, 0, 2)
 	if hasCurrent {
-		label := "刷新当前歌单"
-		switch current.Kind {
-		case "remote", "mixin":
-			label = "同步刷新当前歌单"
-		case "folder":
-			label = "重新扫描当前文件夹"
+		if current.Kind == "remote" && current.Frozen {
+			items = append(items, menuItem{label: "已冻结 · 登录后恢复同步", disabled: true})
+		} else {
+			label := "刷新当前歌单"
+			switch current.Kind {
+			case "remote", "mixin":
+				label = "同步刷新当前歌单"
+			case "folder":
+				label = "重新扫描当前文件夹"
+			}
+			items = append(items, menuItem{label: label, hint: m.firstKey(keymap.Refresh), act: actPlaylistRefresh})
 		}
-		items = append(items, menuItem{label: label, hint: m.firstKey(keymap.Refresh), act: actPlaylistRefresh})
 	}
 	items = append(items,
-		menuItem{label: "添加本地文件夹…", hint: m.firstKey(keymap.New), act: actAddFolder},
+		menuItem{label: "添加本地文件夹…", act: actAddFolder},
 		menuItem{label: "新建 / 导入歌单…", hint: m.firstKey(keymap.New), act: actOpenPalette},
 	)
 	menu := newMenu(menuPlaylist, "歌单列表", items, x, y, m.width)
@@ -250,7 +284,7 @@ func (m *Model) openLyricsMenu(line int, x, y int) {
 		items = append(items, menuItem{label: "歌词偏移归零", hint: m.firstKey(keymap.OffsetReset), act: actOffsetReset})
 	}
 	if m.current != nil {
-		items = append(items, menuItem{label: "设置歌名别名", act: actEditAlias})
+		items = append(items, menuItem{label: "设置歌名别名", hint: m.firstKey(keymap.EditAlias), act: actEditAlias})
 		items = append(items, m.contentMenuItems(*m.current)...)
 	}
 	title := "歌词"
@@ -267,6 +301,9 @@ func (m *Model) openLyricsMenu(line int, x, y int) {
 
 func (m *Model) contentMenuItems(song store.Song) []menuItem {
 	var items []menuItem
+	if m.canOpenVideoParts(song) {
+		items = append(items, menuItem{label: m.videoPartsLabel(song), hint: m.firstKey(keymap.VideoParts), act: actVideoParts})
+	}
 	if m.supportsContent(song, contentComments) {
 		items = append(items, menuItem{label: "评论区", hint: m.firstKey(keymap.Comments), act: actComments})
 	}
@@ -276,8 +313,8 @@ func (m *Model) contentMenuItems(song store.Song) []menuItem {
 	if m.browseSource(source.ID(song.Source)) != nil {
 		items = append(items, menuItem{label: "此曲的歌手 / 用户主页", act: actProfiles})
 	}
-	if _, ok := bilibiliVideoURL(song, 0); ok {
-		items = append(items, menuItem{label: "在 B 站打开视频", act: actOpenBilibili})
+	if m.canOpenInSource(song) {
+		items = append(items, menuItem{label: "在来源打开", hint: m.firstKey(keymap.OpenSource), act: actOpenSource})
 	}
 	return items
 }

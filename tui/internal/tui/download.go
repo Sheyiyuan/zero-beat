@@ -73,30 +73,7 @@ func (m *Model) startSelectedDownload() tea.Cmd {
 }
 
 func (m *Model) selectedDownloadSong() (store.Song, bool) {
-	switch m.view {
-	case viewLibrary:
-		if m.libraryFocus == focusPlaylists {
-			return store.Song{}, false
-		}
-		if m.songIdx >= 0 && m.songIdx < len(m.songs) {
-			return m.songs[m.songIdx], true
-		}
-	case viewSearch:
-		if m.searchMode == searchSource {
-			return m.selectedSearchSong(m.searchIdx)
-		} else if m.searchIdx >= 0 && m.searchIdx < len(m.localResults) {
-			return m.localResults[m.searchIdx], true
-		}
-	case viewQueue:
-		if m.queueCursor >= 0 && m.queueCursor < len(m.queue) {
-			return m.queue[m.queueCursor], true
-		}
-	case viewDownloads:
-		if item, ok := m.selectedDownload(); ok && item.entry.Song.ID != "" {
-			return item.entry.Song, true
-		}
-	}
-	return store.Song{}, false
+	return m.selectedViewSong()
 }
 
 func (m *Model) enqueueDownload(raw store.Song, verb string) tea.Cmd {
@@ -277,7 +254,7 @@ func (m *Model) downloadLineText() (string, bool) {
 		return "", false
 	}
 	tasks := m.downloads.Tasks()
-	if len(tasks) == 0 || m.view == viewHelp || m.view == viewLogin {
+	if len(tasks) == 0 || m.currentViewSpec().hideDownload {
 		return "", false
 	}
 	running, queued, failed := 0, 0, 0
