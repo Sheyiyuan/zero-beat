@@ -96,6 +96,7 @@ func (m *Model) enqueueSong(song store.Song) tea.Cmd {
 		_ = c.Enqueue(song)
 	})
 	m.queueCursor = len(m.queue) - 1
+	m.activityQueueAdd("enqueue", song, m.queueCursor)
 	m.persistQueue()
 	m.setNotice("已加入队列："+song.Title, false)
 	return nil
@@ -119,6 +120,7 @@ func (m *Model) insertNext(song store.Song) tea.Cmd {
 	m.withQueueChange("insert_next", func(c *player.Controller) {
 		m.queueCursor = c.InsertNext(song)
 	})
+	m.activityQueueAdd("insert_next", song, m.queueCursor)
 	m.persistQueue()
 	m.setNotice("下一首播放："+song.Title, false)
 	return nil
@@ -147,6 +149,9 @@ func (m *Model) moveQueueItem(delta int) tea.Cmd {
 	})
 	if m.queueCursor == oldCursor {
 		return nil
+	}
+	if m.queueCursor >= 0 && m.queueCursor < len(m.queue) {
+		m.activityQueueReorder(m.queue[m.queueCursor], oldCursor, delta, m.queueCursor)
 	}
 	m.persistQueue()
 	return nil
@@ -183,6 +188,7 @@ func (m *Model) playQueueItemNext() tea.Cmd {
 	m.withQueueChange("reorder", func(c *player.Controller) {
 		m.queueCursor = c.MoveToNext(cursor)
 	})
+	m.activityQueueReorder(item, cursor, m.queueCursor-cursor, m.queueCursor)
 	m.persistQueue()
 	m.setNotice("下一首播放："+item.Title, false)
 	return nil
@@ -200,6 +206,7 @@ func (m *Model) removeQueueItem() tea.Cmd {
 		}, "已从队列移除："+removed.Title)
 	}
 	oldLen := len(m.queue)
+	oldCursor := m.queueCursor
 	var res player.RemoveResult
 	m.withQueueChange("remove", func(c *player.Controller) {
 		res, m.queueCursor = c.RemoveItem(m.queueCursor)
@@ -207,6 +214,7 @@ func (m *Model) removeQueueItem() tea.Cmd {
 	if len(m.queue) == oldLen {
 		return nil
 	}
+	m.activityQueueRemove(res.Removed, oldCursor, res.RemovingCurrent)
 
 	if res.RemovingCurrent {
 		if res.Empty {
@@ -236,8 +244,12 @@ func (m *Model) clearQueue() tea.Cmd {
 		}
 		return m.daemonRPCCmd("player.queue_clear", nil, notice)
 	}
+	beforeLen := len(m.queue)
 	m.withQueueChange("clear", func(c *player.Controller) { c.Clear() })
 	m.queueCursor = 0
+	if removed := beforeLen - len(m.queue); removed > 0 {
+		m.activityQueueClear(removed)
+	}
 	m.persistQueue()
 	if m.current != nil {
 		m.setNotice("已清空队列（保留当前曲目）", false)

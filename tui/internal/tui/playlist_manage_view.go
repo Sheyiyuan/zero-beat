@@ -380,6 +380,10 @@ func (m *Model) libraryHandleWheel(mouse tea.Mouse, dir int) tea.Cmd {
 		m.manage.cursor = clampInt(m.manage.cursor+step, 0, max(0, len(m.manage.rows)-1))
 		return nil
 	}
+	if m.inHistoryPlaylist() {
+		m.moveHistoryCursor(step)
+		return nil
+	}
 	m.songIdx = clampInt(m.songIdx+step, 0, max(0, len(m.songs)-1))
 	m.resetMarquee()
 	return nil
@@ -388,10 +392,14 @@ func (m *Model) libraryHandleWheel(mouse tea.Mouse, dir int) tea.Cmd {
 func (m *Model) libraryPageMove(delta int) tea.Cmd {
 	page := m.bodyHeight()
 	if m.libraryFocus == focusPlaylists {
-		return m.selectPlaylist(m.playlistIdx + delta*page)
+		return m.movePlaylist(delta * page)
 	}
 	if m.inPlaylistManage() {
 		m.manage.cursor = clampInt(m.manage.cursor+delta*page, 0, max(0, len(m.manage.rows)-1))
+		return nil
+	}
+	if m.inHistoryPlaylist() {
+		m.moveHistoryCursor(delta * page)
 		return nil
 	}
 	m.songIdx = clampInt(m.songIdx+delta*page, 0, max(0, len(m.songs)-1))
@@ -407,6 +415,10 @@ func (m *Model) libraryMoveTop() tea.Cmd {
 		m.manage.cursor = 0
 		return nil
 	}
+	if m.inHistoryPlaylist() {
+		m.historyMoveTop()
+		return nil
+	}
 	m.songIdx = 0
 	m.resetMarquee()
 	return nil
@@ -414,10 +426,14 @@ func (m *Model) libraryMoveTop() tea.Cmd {
 
 func (m *Model) libraryMoveBottom() tea.Cmd {
 	if m.libraryFocus == focusPlaylists {
-		return m.selectPlaylist(len(m.playlists) - 1)
+		return m.selectPlaylist(m.sidebarPlaylistCount() - 1)
 	}
 	if m.inPlaylistManage() {
 		m.manage.cursor = max(0, len(m.manage.rows)-1)
+		return nil
+	}
+	if m.inHistoryPlaylist() {
+		m.historyMoveBottom()
 		return nil
 	}
 	m.songIdx = max(0, len(m.songs)-1)
@@ -431,6 +447,9 @@ func (m *Model) librarySelectedSong() (store.Song, bool) {
 	}
 	if m.inPlaylistManage() {
 		return m.manageSelectedSong()
+	}
+	if m.inHistoryPlaylist() {
+		return m.historySelectedSong()
 	}
 	if m.songIdx >= 0 && m.songIdx < len(m.songs) {
 		return m.songs[m.songIdx], true

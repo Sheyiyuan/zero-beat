@@ -127,7 +127,19 @@ func (m *Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 		}
 		m.focusLyricLine(zone.index)
 		return m, nil
-	case hitLibrarySong, hitManageRow, hitDiscoverRow, hitQueueSong, hitSearchResult, hitDownloadRow:
+	case hitHistoryTab:
+		m.libraryFocus = focusSongs
+		return m, m.switchHistoryTab(historyTab(zone.index))
+	case hitHistoryFilter:
+		m.libraryFocus = focusSongs
+		if m.history.tab == historyTabRecent {
+			return m, m.toggleHistoryDedupe()
+		}
+		if m.history.tab == historyTabTimeline {
+			m.cycleHistoryEventFilter()
+		}
+		return m, nil
+	case hitLibrarySong, hitManageRow, hitDiscoverRow, hitQueueSong, hitSearchResult, hitDownloadRow, hitHistoryEvent, hitHistoryStatsRow:
 		cmd := m.selectHit(zone)
 		if m.isDoubleClick(mouse, zone) {
 			return m, tea.Batch(cmd, m.playZone(zone))
@@ -159,7 +171,7 @@ func (m *Model) handleMouseClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 
 func isSongRow(target hitTarget) bool {
 	switch target {
-	case hitLibrarySong, hitManageRow, hitDiscoverRow, hitQueueSong, hitSearchResult, hitDownloadRow:
+	case hitLibrarySong, hitManageRow, hitDiscoverRow, hitQueueSong, hitSearchResult, hitDownloadRow, hitHistoryEvent, hitHistoryStatsRow:
 		return true
 	}
 	return false
@@ -222,6 +234,14 @@ func (m *Model) playZone(zone hitZone) tea.Cmd {
 	case hitDownloadRow:
 		m.downloadIdx = zone.index
 		return m.playDownloadIndex(zone.index)
+	case hitHistoryEvent:
+		m.libraryFocus = focusSongs
+		m.history.eventIdx = zone.index
+		return m.activateHistoryRow()
+	case hitHistoryStatsRow:
+		m.libraryFocus = focusSongs
+		m.history.statsIdx = zone.index
+		return m.activateHistoryRow()
 	}
 	return nil
 }
@@ -241,6 +261,8 @@ func (m *Model) handleRightClick(mouse tea.Mouse, zone hitZone, hit bool) (tea.M
 		return m.openManageMenu(zone, mouse.X, mouse.Y)
 	case hitLibrarySong, hitDiscoverRow, hitQueueSong, hitSearchResult, hitDownloadRow:
 		return m.openSongMenu(zone, mouse.X, mouse.Y)
+	case hitHistoryTab, hitHistoryFilter, hitHistoryEvent, hitHistoryStatsRow, hitHistoryPane:
+		return m.openHistoryContextMenu(zone, mouse.X, mouse.Y)
 	case hitLyricRow:
 		m.openLyricsMenu(zone.index, mouse.X, mouse.Y)
 		return m, nil

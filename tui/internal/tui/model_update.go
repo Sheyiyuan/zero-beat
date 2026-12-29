@@ -25,6 +25,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if cmd, handled := m.handlePlaylistManageMsg(msg); handled {
 		return m, cmd
 	}
+	if cmd, handled := m.handleHistoryMsg(msg); handled {
+		return m, cmd
+	}
 	if cmd, handled := m.handleBrowseMsg(msg); handled {
 		return m, cmd
 	}
@@ -149,6 +152,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if wasPlaying && m.state == audio.StatePaused {
 				m.recordPlaybackPause("sleep_timer")
 			}
+			m.activityHeartbeat()
 		}
 		if len(m.lyricLines) > 0 {
 			// 前奏/回退到第一句之前时 ActiveIndex 返回 -1，也要如实写回，
@@ -274,9 +278,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		oldPlaylistID := m.currentPlaylistID()
 		m.recordPlaylistListChanges(msg.items)
 		m.playlists = msg.items
+		if m.pendingPlaylistID == virtualHistoryPlaylistID {
+			m.pendingPlaylistID = ""
+			m.historySelected = true
+			m.playlistIdx = len(m.playlists)
+			if msg.warn != nil {
+				m.setNotice(msg.warn.Error(), true)
+			}
+			return m, m.loadHistoryCmd(false)
+		}
 		if m.pendingPlaylistID != "" {
 			for i, p := range m.playlists {
 				if p.ID == m.pendingPlaylistID {
+					m.historySelected = false
 					m.playlistIdx = i
 					m.songIdx = 0
 					m.songs = nil
@@ -284,6 +298,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			m.pendingPlaylistID = ""
+		}
+		if m.historySelected {
+			m.playlistIdx = len(m.playlists)
+			if msg.warn != nil {
+				m.setNotice(msg.warn.Error(), true)
+			}
+			return m, m.loadHistoryCmd(true)
 		}
 		if m.playlistIdx >= len(m.playlists) {
 			m.playlistIdx = max(0, len(m.playlists)-1)
@@ -589,6 +610,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.syncSongComp(song.ID)
 			m.setActiveClip(song.ID, clip)
 			m.clearLyrics()
+			m.activitySessionRestore(song, m.position)
 			if m.position > 0 {
 				m.setNotice(fmt.Sprintf("已恢复上次进度 %s · space 继续", formatDuration(m.position)), false)
 			} else {

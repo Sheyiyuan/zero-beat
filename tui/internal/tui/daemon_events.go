@@ -176,7 +176,13 @@ func (m *Model) onDaemonTrackChanged(next *store.Song) tea.Cmd {
 	m.clipCache = store.Clip{}
 	m.clearLyrics()
 	if next == nil {
+		if m.inHistoryPlaylist() {
+			return m.loadHistoryCmd(true)
+		}
 		return nil
+	}
+	if m.inHistoryPlaylist() {
+		return tea.Batch(m.lyricsCmd(*next), m.loadHistoryCmd(true))
 	}
 	return m.lyricsCmd(*next)
 }
@@ -266,7 +272,7 @@ func (m *Model) applyDaemonEvent(msg daemonEventMsg) tea.Cmd {
 	}
 
 	switch ev.Type {
-	case "playback.track":
+	case "playback.track", "playback.track_changed":
 		var data struct {
 			Track      *daemonSongInfo `json:"track"`
 			PlaylistID string          `json:"playlist_id"`
@@ -433,6 +439,9 @@ func (m *Model) applyDaemonEvent(msg daemonEventMsg) tea.Cmd {
 		}
 		if m.inPlaylistManage() {
 			cmds = append(cmds, m.reloadPlaylistManageCmd())
+		}
+		if m.inHistoryPlaylist() {
+			cmds = append(cmds, m.loadHistoryCmd(true))
 		}
 		return tea.Batch(cmds...)
 	}

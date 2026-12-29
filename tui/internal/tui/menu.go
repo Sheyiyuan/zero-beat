@@ -63,6 +63,13 @@ const (
 	actManagePartsAll
 	actManagePartsFirst
 	actManagePartsNone
+	actHistoryTabRecent
+	actHistoryTabTimeline
+	actHistoryTabStats
+	actHistoryToggleDedupe
+	actHistoryCycleFilter
+	actHistoryRefresh
+	actHistoryPlaySong
 	actOpenBilibili = actOpenSource
 )
 
@@ -237,6 +244,9 @@ func (m *Model) applyMenu() (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) runMenuAction(menu menuState, item menuItem) (tea.Model, tea.Cmd) {
+	if cmd, handled := m.runHistoryMenuAction(menu, item); handled {
+		return m, cmd
+	}
 	switch item.act {
 	case actPlay:
 		if menu.batch {

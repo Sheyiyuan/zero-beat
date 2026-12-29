@@ -170,7 +170,11 @@ func downloadSkipReasons(downloaded, skipped int) string {
 }
 
 func (m *Model) startPlaylistDownload() tea.Cmd {
-	if m.songsBusy {
+	if m.inHistoryPlaylist() && m.history.tab != historyTabRecent {
+		m.setNotice("请切到「最近播放」列表再下载", false)
+		return nil
+	}
+	if m.songsBusy || (m.inHistoryPlaylist() && m.history.busy) {
 		m.setNotice("歌单载入中，稍后再试", false)
 		return nil
 	}

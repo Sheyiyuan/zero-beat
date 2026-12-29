@@ -19,6 +19,9 @@ import (
 
 // selectionScope 返回当前选择应归属的歌单 ID。
 func (m *Model) selectionScope() string {
+	if m.historySelected {
+		return virtualHistoryPlaylistID
+	}
 	return m.currentPlaylistID()
 }
 
@@ -279,6 +282,9 @@ func (m *Model) enqueueSelectedSongs() tea.Cmd {
 			_ = c.Enqueue(song)
 		}
 	})
+	for i, song := range prepared {
+		m.activityQueueAdd("enqueue", song, len(m.queue)-len(prepared)+i)
+	}
 	m.queueCursor = len(m.queue) - 1
 	m.persistQueue()
 	m.setNotice(fmt.Sprintf("已加入队列：%d 首", len(prepared)), false)
@@ -317,6 +323,9 @@ func (m *Model) insertSelectedNext() tea.Cmd {
 			m.queueCursor = c.InsertNext(prepared[i])
 		}
 	})
+	for _, song := range prepared {
+		m.activityQueueAdd("insert_next", song, m.queueCursor)
+	}
 	m.persistQueue()
 	m.setNotice(fmt.Sprintf("已插到下一首：%d 首", len(prepared)), false)
 	return nil

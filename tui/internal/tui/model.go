@@ -49,13 +49,14 @@ type Model struct {
 	view          view
 	ctx           context.Context
 
-	sources *source.Registry
-	store   *store.Store
-	engine  *audio.Engine
-	daemon  *DaemonClient
-	pc      *player.Controller
-	quality source.Quality
-	keys    *keymap.Keymap
+	sources  *source.Registry
+	store    *store.Store
+	engine   *audio.Engine
+	daemon   *DaemonClient
+	pc       *player.Controller
+	activity *app.ActivityRecorder
+	quality  source.Quality
+	keys     *keymap.Keymap
 
 	daemonPosBase           time.Duration
 	daemonPosAt             time.Time
@@ -99,6 +100,8 @@ type Model struct {
 	playingPlaylistID  string
 	manage             *playlistManageState
 	manageGen          int
+	historySelected    bool
+	history            historyState
 
 	// 歌曲列表的批量选择：按歌曲 ID 记录，并绑定所属歌单。
 	selectionIDs  map[string]bool
@@ -393,6 +396,7 @@ func (m *Model) Init() tea.Cmd {
 	if m.isDaemonClient() {
 		cmds = append(cmds, m.daemonFetchSnapshotCmd())
 	} else {
+		m.initActivity()
 		if m.engine != nil {
 			cmds = append(cmds, waitEngineCmd(m.engine.Events()))
 		}
@@ -551,6 +555,7 @@ func (m *Model) shutdown() {
 	m.closeContent()
 	m.cancelDownloads()
 	m.persistQueue()
+	m.stopActivity()
 	if m.syncMgr != nil {
 		m.syncMgr.Close()
 	}

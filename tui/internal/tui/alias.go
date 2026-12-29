@@ -130,6 +130,7 @@ func (m *Model) applySongAliasChange(songID, customTitle string) tea.Cmd {
 			m.downloadItems[i].entry.Song.CustomTitle = customTitle
 		}
 	}
+	m.syncHistoryAlias(songID, customTitle)
 	if customTitle != "" {
 		m.setNotice("已设置歌名别名："+customTitle, false)
 	} else {

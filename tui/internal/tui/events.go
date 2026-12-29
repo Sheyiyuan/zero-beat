@@ -58,6 +58,7 @@ func (m *Model) recordPlaybackPause(reason string) {
 		return
 	}
 	m.eventPlaybackState = audio.StatePaused
+	m.activityPause(reason)
 	m.appendTrackEvent("playback_paused", reason)
 }
 
@@ -66,6 +67,7 @@ func (m *Model) recordPlaybackResume() {
 		return
 	}
 	m.eventPlaybackState = audio.StatePlaying
+	m.activityResume()
 	m.appendTrackEvent("playback_playing", "resumed")
 }
 
@@ -78,6 +80,7 @@ func (m *Model) recordPlaybackEnd() bool {
 	if m.activeClip().EndMS > 0 {
 		reason = "clip_end"
 	}
+	m.activityComplete(reason)
 	m.appendTrackEvent("track_ended", reason)
 	return true
 }

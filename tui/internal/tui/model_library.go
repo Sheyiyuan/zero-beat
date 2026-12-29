@@ -16,6 +16,9 @@ func (m *Model) handleLibraryKey(key tea.Key) (tea.Model, tea.Cmd) {
 	if m.inPlaylistManage() && m.libraryFocus == focusSongs {
 		return m.handlePlaylistManageKey(key)
 	}
+	if m.inHistoryPlaylist() {
+		return m.handleHistoryKey(key)
+	}
 	switch {
 	case m.match(keymap.Left, key):
 		m.libraryFocus = focusPlaylists
@@ -282,6 +285,21 @@ func (m *Model) addSelectedFolder() tea.Cmd {
 // playPlaylistFromMenu 播放右键菜单选中的歌单：必要时先切过去，
 // 曲目还在异步载入时等 songsMsg 到达后自动从头播放。
 func (m *Model) playPlaylistFromMenu(idx int) tea.Cmd {
+	if idx == m.historySidebarIndex() {
+		m.libraryFocus = focusPlaylists
+		if !m.historySelected {
+			cmd := m.selectHistoryEntry()
+			m.pendingPlayPlaylist = true
+			m.setNotice("播放记录载入中，载入后自动播放…", false)
+			return cmd
+		}
+		if m.history.busy {
+			m.pendingPlayPlaylist = true
+			m.setNotice("播放记录载入中，载入后自动播放…", false)
+			return nil
+		}
+		return m.playPlaylistFromStart()
+	}
 	if idx < 0 || idx >= len(m.playlists) {
 		return nil
 	}
@@ -332,6 +350,8 @@ func (m *Model) playPlaylistAt(idx int, randomFirst bool) tea.Cmd {
 				queueLabel = "已洗牌入队"
 			}
 			notice = fmt.Sprintf("播放歌单：%s（%d 首，%s）", p.Title, len(queue), queueLabel)
+		} else if m.inHistoryPlaylist() {
+			notice = fmt.Sprintf("播放最近播放（%d 首）", len(queue))
 		}
 		playlistID := ""
 		if randomFirst {
@@ -352,29 +372,38 @@ func (m *Model) playPlaylistAt(idx int, randomFirst bool) tea.Cmd {
 			queueLabel = "已洗牌入队"
 		}
 		m.setNotice(fmt.Sprintf("播放歌单：%s（%d 首，%s）", p.Title, len(queue), queueLabel), false)
+	} else if m.inHistoryPlaylist() {
+		m.setNotice(fmt.Sprintf("播放最近播放（%d 首）", len(queue)), false)
 	}
 	return m.playSong(m.queue[m.queueIdx])
 }
 
 func (m *Model) movePlaylist(delta int) tea.Cmd {
-	return m.selectPlaylist(m.playlistIdx + delta)
+	cur := m.sidebarPlaylistCursor()
+	if cur < 0 {
+		return m.selectPlaylist(0)
+	}
+	return m.selectPlaylist(cur + delta)
 }
 
 func (m *Model) selectPlaylist(idx int) tea.Cmd {
-	if len(m.playlists) == 0 {
+	total := m.sidebarPlaylistCount()
+	if total == 0 {
 		return nil
 	}
-	if idx < 0 {
-		idx = 0
+	idx = clampInt(idx, 0, total-1)
+	if idx == m.historySidebarIndex() {
+		if m.historySelected {
+			return nil
+		}
+		return m.selectHistoryEntry()
 	}
-	if idx >= len(m.playlists) {
-		idx = len(m.playlists) - 1
-	}
-	if idx == m.playlistIdx {
+	if !m.historySelected && idx == m.playlistIdx {
 		return nil
 	}
 	m.clearSelection()
 	m.closePlaylistManage()
+	m.historySelected = false
 	m.playlistIdx = idx
 	m.songIdx = 0
 	m.songs = nil
@@ -470,6 +499,9 @@ func (m *Model) rescanFolderCmd(playlistID string) tea.Cmd {
 }
 
 func (m *Model) currentPlaylist() (store.Playlist, bool) {
+	if m.historySelected {
+		return store.Playlist{}, false
+	}
 	if m.playlistIdx < 0 || m.playlistIdx >= len(m.playlists) {
 		return store.Playlist{}, false
 	}

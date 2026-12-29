@@ -33,12 +33,22 @@ func (m *Model) renderLibrary(h int) []string {
 		if m.libraryFocus == focusPlaylists {
 			side[0] = st.accent.Render(padRight("   歌单", sideW))
 		}
-		start, end := m.windowRangeKeep(scrollLibraryPlaylists, len(m.playlists), m.playlistIdx, h-1)
+		total := m.sidebarPlaylistCount()
+		cursor := max(0, m.sidebarPlaylistCursor())
+		start, end := m.windowRangeKeep(scrollLibraryPlaylists, total, cursor, h-1)
 		for i := start; i < end; i++ {
+			if i == m.historySidebarIndex() {
+				side[1+i-start] = m.renderPlaylistRow(playlistRowSpec{
+					Selected: m.libraryFocus == focusPlaylists && m.historySelected,
+					Tag:      "历",
+					Title:    "最近播放",
+				}, sideW)
+				continue
+			}
 			p := m.playlists[i]
 			side[1+i-start] = m.renderPlaylistRow(playlistRowSpec{
 				Playing:  m.current != nil && m.playingPlaylistID != "" && p.ID == m.playingPlaylistID,
-				Selected: m.libraryFocus == focusPlaylists && i == m.playlistIdx,
+				Selected: m.libraryFocus == focusPlaylists && !m.historySelected && i == m.playlistIdx,
 				Tag:      m.playlistTag(p),
 				Title:    p.Title,
 				Count:    p.Count,
@@ -49,6 +59,8 @@ func (m *Model) renderLibrary(h int) []string {
 	var main []string
 	if m.inPlaylistManage() {
 		main = m.renderPlaylistManagePane(h, mainW)
+	} else if m.inHistoryPlaylist() {
+		main = m.renderHistoryPane(h, mainW)
 	} else {
 		main = make([]string, 0, h)
 		cur, hasCur := m.currentPlaylist()

@@ -148,6 +148,10 @@ func (m *Model) openMergePicker() tea.Cmd {
 	if m.store == nil {
 		return nil
 	}
+	if m.inHistoryPlaylist() {
+		m.setNotice("「最近播放」是动态记录，不能作为引用源", true)
+		return nil
+	}
 	sourcePlaylist, ok := m.currentPlaylist()
 	if !ok {
 		m.setNotice("先选一个源歌单", true)

@@ -125,7 +125,8 @@ func (m *Model) helpLines(width int) []string {
 	add(m.helpKeys(keymap.EditAlias), "为选中或当前播放曲目设置 / 清除歌名别名")
 	add(m.helpKeys(keymap.OpenSource), "在来源打开（B 站 / 网易云网页自动暂停播放，本地文件在文件管理器定位）")
 	add(m.helpKeys(keymap.VideoParts), "查看 B 站视频全部分 P（曲库 / 队列 / 搜索 / 下载 / 歌词 / 发现 / 推荐通用；播中多 P 底栏徽标可点击切集）")
-	add(m.helpKeys(keymap.ManagePlaylist), "切换当前歌单管理树视图（显示隐藏歌曲与多 P 目录树；space 隐藏/解锁，→/enter 展开，a 全解锁，1 仅留 P1，x 全隐藏，esc 退出）")
+	add(m.helpKeys(keymap.ManagePlaylist), "切换当前歌单管理树视图（显示隐藏歌曲与多 P 目录树；space 隐藏/解锁，→/enter 展开，a 全解锁，1 仅留 P1，x 全隐藏，esc 退出）；在「最近播放」中一键切换子视图")
+	add("[历] 最近播放", "曲库左侧内置入口（也可在命令面板直达）：支持最近播放（o 切去重/流水）、完整操作时间线（o 筛选全部/播放/队列/曲库信号）、听歌统计；s/ctrl+e/Z 或 1/2/3 切子视图，r 刷新")
 	add("文件夹歌单", "只读：只扫描当前层，子文件夹不进入；r 重新扫描，R 改名，D 移除（不删音频）；仅本机歌单不进同步")
 	add(m.helpKeys(keymap.Folders), "浏览并导入远端歌单")
 	add(m.helpKeys(keymap.Downloads), "打开下载管理（播放/重新下载/取消/删除/查看缺失文件）")
@@ -274,6 +275,9 @@ func (m *Model) searchHintLine() string {
 func (m *Model) libraryHintLine() string {
 	if m.inPlaylistManage() {
 		return m.playlistManageHintLine()
+	}
+	if m.inHistoryPlaylist() {
+		return m.historyHintLine()
 	}
 	if n := m.selectionCount(); n > 0 && m.libraryFocus == focusSongs {
 		return fmt.Sprintf("已选 %d 首 · enter 播放 · %s 加入歌单 · %s 下载 · %s 下一首 · %s 队列 · %s 移除 · esc 取消",

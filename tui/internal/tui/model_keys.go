@@ -79,6 +79,9 @@ func (m *Model) handleKey(key tea.Key) (tea.Model, tea.Cmd) {
 	case m.match(keymap.SelectAll, key):
 		return m, m.handleSelectAllKey()
 	case m.view == viewLibrary && m.match(keymap.ManagePlaylist, key):
+		if m.inHistoryPlaylist() {
+			return m, m.cycleHistoryTab(1)
+		}
 		return m, m.togglePlaylistManage()
 	case m.inPlaylistManage() && m.libraryFocus == focusSongs && (key.Code == tea.KeySpace || key.Text == " "):
 		return m.handlePlaylistManageKey(key)

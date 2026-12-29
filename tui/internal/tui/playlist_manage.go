@@ -87,6 +87,10 @@ func (m *Model) closePlaylistManage() {
 }
 
 func (m *Model) enterPlaylistManage() tea.Cmd {
+	if m.inHistoryPlaylist() {
+		m.setNotice("「最近播放」不支持歌单管理树", true)
+		return nil
+	}
 	p, ok := m.currentPlaylist()
 	if !ok {
 		m.setNotice("没有选中的歌单", true)

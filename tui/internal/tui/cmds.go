@@ -146,7 +146,11 @@ type qrPollMsg struct {
 
 // service 把当前依赖装成一个不依赖 Bubble Tea 的业务服务。
 func (m *Model) service() *app.Service {
-	return app.New(m.sources, m.store, m.lrclib)
+	svc := app.New(m.sources, m.store, m.lrclib)
+	if !m.isDaemonClient() && m.activity != nil {
+		svc.SetActivityRecorder(m.activity)
+	}
+	return svc
 }
 
 func tickCmd() tea.Cmd {
@@ -244,6 +248,9 @@ func (m *Model) loadLocalPlaylistsCmd() tea.Cmd {
 }
 
 func (m *Model) loadSongsCmd(force bool) tea.Cmd {
+	if m.historySelected {
+		return m.loadHistoryCmd(false)
+	}
 	p, ok := m.currentPlaylist()
 	if !ok {
 		return nil

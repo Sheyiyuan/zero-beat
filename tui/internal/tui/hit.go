@@ -29,6 +29,11 @@ const (
 	hitMixRow
 	hitSyncRow
 	hitConflictRow
+	hitHistoryTab
+	hitHistoryFilter
+	hitHistoryEvent
+	hitHistoryStatsRow
+	hitHistoryPane
 )
 
 type hitZone struct {
@@ -183,7 +188,7 @@ func (m *Model) libraryHitZones(top, bodyH int) []hitZone {
 	var zones []hitZone
 	sideW := m.librarySideWidth()
 	if sideW > 0 {
-		start, end := m.windowRangeKeep(scrollLibraryPlaylists, len(m.playlists), m.playlistIdx, bodyH-1)
+		start, end := m.windowRangeKeep(scrollLibraryPlaylists, m.sidebarPlaylistCount(), max(0, m.sidebarPlaylistCursor()), bodyH-1)
 		for i := start; i < end; i++ {
 			zones = append(zones, hitZone{
 				target: hitLibraryPlaylist, x: 0, y: top + 1 + (i - start), w: sideW, h: 1, index: i,
@@ -196,6 +201,8 @@ func (m *Model) libraryHitZones(top, bodyH int) []hitZone {
 	}
 	if m.inPlaylistManage() {
 		zones = append(zones, m.manageHitZones(top, bodyH, x, m.width-x)...)
+	} else if m.inHistoryPlaylist() {
+		zones = append(zones, m.historyHitZones(top, bodyH, x, m.width-x)...)
 	} else {
 		start, end := m.windowRangeKeep(scrollLibrarySongs, len(m.songs), m.songIdx, bodyH-1)
 		for i := start; i < end; i++ {

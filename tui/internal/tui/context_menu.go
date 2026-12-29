@@ -23,6 +23,15 @@ func (m *Model) selectHit(zone hitZone) tea.Cmd {
 		m.libraryFocus = focusSongs
 		m.songIdx = zone.index
 		m.resetMarquee()
+	case hitHistoryEvent:
+		m.libraryFocus = focusSongs
+		m.history.eventIdx = clampInt(zone.index, 0, max(0, len(m.filteredHistoryEvents())-1))
+	case hitHistoryStatsRow:
+		m.libraryFocus = focusSongs
+		rows := m.historyStatsRows(max(40, m.width-m.librarySideWidth()-1))
+		m.history.statsIdx = clampInt(zone.index, 0, max(0, len(rows)-1))
+	case hitHistoryPane:
+		m.libraryFocus = focusSongs
 	case hitManageRow:
 		m.libraryFocus = focusSongs
 		if m.manage != nil {
@@ -106,9 +115,22 @@ func (m *Model) openSongMenu(zone hitZone, x, y int) (tea.Model, tea.Cmd) {
 	case hitQueueSong:
 		items = append(items, menuItem{label: "从队列移除", hint: m.firstKey(keymap.Remove), act: actRemove})
 	case hitLibrarySong:
-		items = append(items, menuItem{label: "本地隐藏（不回源）", act: actHideSong})
-		items = append(items, menuItem{label: "从歌单移除", hint: m.firstKey(keymap.Remove), act: actRemove})
-		items = append(items, menuItem{label: "标记 / 取消标记", hint: m.firstKey(keymap.Select), act: actSelectToggle})
+		if m.inHistoryPlaylist() {
+			items = append(items, menuItem{label: "标记 / 取消标记", hint: m.firstKey(keymap.Select), act: actSelectToggle})
+			items = append(items,
+				menuItem{label: "切换为操作时间线", hint: "2", act: actHistoryTabTimeline},
+				menuItem{label: "切换为听歌统计", hint: "3", act: actHistoryTabStats},
+			)
+			label := "切换为按次流水"
+			if m.history.dedupeOff {
+				label = "切换为按曲目去重"
+			}
+			items = append(items, menuItem{label: label, hint: "o", act: actHistoryToggleDedupe})
+		} else {
+			items = append(items, menuItem{label: "本地隐藏（不回源）", act: actHideSong})
+			items = append(items, menuItem{label: "从歌单移除", hint: m.firstKey(keymap.Remove), act: actRemove})
+			items = append(items, menuItem{label: "标记 / 取消标记", hint: m.firstKey(keymap.Select), act: actSelectToggle})
+		}
 	}
 	if strings.TrimSpace(song.CustomTitle) != "" && strings.TrimSpace(song.Title) != "" {
 		items = append(items, menuItem{label: "原标题：" + truncate(song.Title, 32), disabled: true})
@@ -150,9 +172,11 @@ func (m *Model) openSongBatchMenu(zone hitZone, song store.Song, x, y int) (tea.
 		{label: "加入队列末尾", hint: m.firstKey(keymap.Enqueue), act: actEnqueue},
 		{label: "加入歌单", hint: m.firstKey(keymap.AddPlaylist), act: actAddPlaylist},
 		{label: fmt.Sprintf("下载 %d 首", n), hint: m.firstKey(keymap.DownloadSelected), act: actDownload},
-		{label: fmt.Sprintf("从歌单移除 %d 首", n), hint: m.firstKey(keymap.Remove), act: actRemove},
-		{label: "取消选择", hint: "esc", act: actClearSelection},
 	}
+	if !m.inHistoryPlaylist() {
+		items = append(items, menuItem{label: fmt.Sprintf("从歌单移除 %d 首", n), hint: m.firstKey(keymap.Remove), act: actRemove})
+	}
+	items = append(items, menuItem{label: "取消选择", hint: "esc", act: actClearSelection})
 	menu := newMenu(menuSong, fmt.Sprintf("已选 %d 首", n), items, x, y, m.width)
 	menu.song = song
 	menu.songIdx = zone.index
@@ -163,6 +187,9 @@ func (m *Model) openSongBatchMenu(zone hitZone, song store.Song, x, y int) (tea.
 }
 
 func (m *Model) openPlaylistMenu(zone hitZone, x, y int) (tea.Model, tea.Cmd) {
+	if zone.index == m.historySidebarIndex() {
+		return m.openHistorySidebarMenu(x, y)
+	}
 	if zone.index < 0 || zone.index >= len(m.playlists) {
 		return m, nil
 	}
@@ -226,7 +253,9 @@ func (m *Model) openPlaylistListMenu(x, y int) (tea.Model, tea.Cmd) {
 	m.libraryFocus = focusPlaylists
 	current, hasCurrent := m.currentPlaylist()
 	items := make([]menuItem, 0, 2)
-	if hasCurrent {
+	if m.inHistoryPlaylist() {
+		items = append(items, menuItem{label: "刷新播放记录", hint: m.firstKey(keymap.Refresh), act: actHistoryRefresh})
+	} else if hasCurrent {
 		if current.Kind == "remote" && current.Frozen {
 			items = append(items, menuItem{label: "已冻结 · 登录后恢复同步", disabled: true})
 		} else {
@@ -245,7 +274,9 @@ func (m *Model) openPlaylistListMenu(x, y int) (tea.Model, tea.Cmd) {
 		menuItem{label: "新建 / 导入歌单…", hint: m.firstKey(keymap.New), act: actOpenPalette},
 	)
 	menu := newMenu(menuPlaylist, "歌单列表", items, x, y, m.width)
-	if hasCurrent {
+	if m.inHistoryPlaylist() {
+		items = append(items, menuItem{label: "刷新播放记录", hint: m.firstKey(keymap.Refresh), act: actHistoryRefresh})
+	} else if hasCurrent {
 		menu.playlist = current
 		menu.playlistIdx = m.playlistIdx
 	}

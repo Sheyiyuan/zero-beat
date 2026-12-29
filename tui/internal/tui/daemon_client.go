@@ -484,6 +484,9 @@ func NewDaemonModel(sources *source.Registry, st *store.Store, syncMgr *syncpkg.
 // AttachDaemon 将现有 Model 切换到连接指定 DaemonClient 的薄客户端模式。
 func (m *Model) AttachDaemon(client *DaemonClient) {
 	m.daemon = client
+	if client != nil {
+		m.closeActivityIfAttached()
+	}
 	dir := ""
 	if client != nil {
 		dir = client.Dir()

@@ -72,6 +72,7 @@ func (m *Model) recordPlaybackFailure(song *store.Song, code string, err error) 
 	if song != nil {
 		track = songInfo(*song)
 	}
+	m.activityFail(err)
 	m.PlaybackEvents().Append("playback_failed", struct {
 		RequestID int          `json:"request_id,omitempty"`
 		Track     *controlSong `json:"track,omitempty"`
@@ -95,6 +96,7 @@ func (m *Model) stopPlayback(reason string) {
 	m.withController(func(c *player.Controller) { c.Stop() })
 	m.persistQueue()
 	if wasActive {
+		m.activityStop(reason)
 		m.PlaybackEvents().Append("playback_stopped", struct {
 			Track  *controlSong `json:"track,omitempty"`
 			Reason string       `json:"reason"`
@@ -106,6 +108,7 @@ func (m *Model) recordPlaybackSeek(previous time.Duration, requestID int) {
 	if m.current == nil || (requestID == 0 && previous.Milliseconds() == m.position.Milliseconds()) || (m.clip != nil && m.clip.previewing) {
 		return
 	}
+	m.activitySeek(previous.Milliseconds(), m.position.Milliseconds())
 	m.PlaybackEvents().Append("playback_seeked", struct {
 		Track      *controlSong `json:"track"`
 		PreviousMS int64        `json:"previous_position_ms"`
