@@ -57,6 +57,7 @@ type Session struct {
 	lock            *instance.Lock
 	store           *store.Store
 	svc             *app.Service
+	activity        *app.ActivityRecorder
 	ctrl            *player.Controller
 	adapt           *engineAdapter
 	engine          Engine
@@ -212,6 +213,7 @@ func Open(ctx context.Context, opt OpenOptions) (*Session, error) {
 
 	s.features = newFeatures(s)
 	s.features.startJobs()
+	s.initActivity(opt)
 	s.applyPreferences()
 	s.restoreQueue()
 	s.publish()
@@ -307,6 +309,7 @@ func (s *Session) restoreQueue() {
 	}
 	song := q.Songs[idx]
 	s.ctrl.RestoreSession(q.Songs, idx, &song, q.Position)
+	s.onQueueRestored(song, q.Position)
 }
 
 // Close 持久化队列、停止引擎、关闭数据库并释放实例锁。重复调用无效果。
@@ -524,6 +527,7 @@ func (s *Session) shutdownPlayback() {
 		}
 	}
 	s.ctrl.Persist()
+	s.stopActivity()
 	if s.engine != nil && s.playbackID != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		_ = s.engine.Stop(ctx, s.playbackID)
@@ -541,7 +545,9 @@ func (s *Session) onTick() {
 	if expired {
 		s.adapt.Pause()
 		s.setPlaybackState(media.StatePaused)
+		s.onActivityPause("sleep_timer")
 	}
+	s.onActivityTick()
 	s.prefetchNext()
 	s.publish()
 }

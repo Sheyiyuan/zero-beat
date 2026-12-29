@@ -30,6 +30,11 @@ func (s *Service) SaveCustomTitle(songID, title string) error {
 	}
 	bumpLibraryRevision()
 	_ = s.store.DeleteLyricCache(songID)
+	trimmed := strings.TrimSpace(title)
+	s.recordLibraryEvent(EventAliasSet, store.Song{ID: songID}, "", map[string]any{
+		"custom_title": trimmed,
+		"cleared":      trimmed == "",
+	})
 	return nil
 }
 

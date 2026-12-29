@@ -26,6 +26,8 @@ type Service struct {
 	lrclib      *lrclib.Client
 	partsSF     netguard.FlightGroup
 	backfill    partsBackfiller
+	activityMu  sync.RWMutex
+	activity    *ActivityRecorder
 }
 
 // New 构造业务服务；st 与 lrc 可以为 nil（测试或纯搜索场景）。
@@ -43,6 +45,26 @@ func (s *Service) Sources() *source.Registry { return s.sources }
 
 // Store 返回存储层。
 func (s *Service) Store() *store.Store { return s.store }
+
+// SetActivityRecorder 挂载统一行为事件记录器。
+func (s *Service) SetActivityRecorder(rec *ActivityRecorder) {
+	if s == nil {
+		return
+	}
+	s.activityMu.Lock()
+	s.activity = rec
+	s.activityMu.Unlock()
+}
+
+// Activity 返回当前挂载的行为事件记录器（未挂载时为 nil）。
+func (s *Service) Activity() *ActivityRecorder {
+	if s == nil {
+		return nil
+	}
+	s.activityMu.RLock()
+	defer s.activityMu.RUnlock()
+	return s.activity
+}
 
 // SearchResult 是合并多源搜索后的结果。
 type SearchResult struct {

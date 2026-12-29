@@ -243,10 +243,16 @@ func (f *Features) Batch(ctx context.Context, action, target string, in Selectio
 			}
 			// 目标就是歌单本身时按「播放全部」处理：随机模式下第一首也洗牌。
 			// 点某一首（target 是歌曲 ID）仍从那首开始。
+			origin := ""
+			if in.PlaylistID != "" {
+				origin = "playlist"
+			}
 			_, err = f.s.Play(ctx, PlayInput{
 				Queue:       songs,
 				QueueIndex:  index,
 				RandomStart: in.PlaylistID != "" && target == in.PlaylistID,
+				Origin:      origin,
+				PlaylistID:  in.PlaylistID,
 			})
 			if err == nil {
 				for _, song := range songs {

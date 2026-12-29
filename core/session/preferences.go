@@ -84,9 +84,11 @@ func (f *Features) PlaybackSetting(ctx context.Context, key string, value float6
 				if value < 0 || value > 2 || value != math.Trunc(value) {
 					return fmt.Errorf("音质无效")
 				}
+				prev := s.ctrl.Quality()
 				q := source.Quality(value)
 				s.ctrl.SetQuality(q)
 				s.svc.SaveQuality(q)
+				s.onActivityQualityChange(prev, q)
 			case "mute":
 				if s.ctrl.Muted() != (value != 0) {
 					s.ctrl.ToggleMute()
@@ -113,6 +115,7 @@ func (f *Features) PlaybackSetting(ctx context.Context, key string, value float6
 					return fmt.Errorf("定时范围为 0–1440 分钟")
 				}
 				s.ctrl.SetSleep(time.Duration(value * float64(time.Minute)))
+				s.onActivitySleepTimerSet(value)
 			default:
 				return ErrUnsupported
 			}

@@ -116,7 +116,12 @@ func (s *Service) AddSongToPlaylist(id string, song store.Song) error {
 		return fmt.Errorf("没有可用的存储")
 	}
 	defer bumpLibraryRevision()
-	return s.store.AddSongToPlaylist(id, store.NormalizeSong(song))
+	song = store.NormalizeSong(song)
+	if err := s.store.AddSongToPlaylist(id, song); err != nil {
+		return err
+	}
+	s.recordLibraryEvent(EventPlaylistAdd, song, id, nil)
+	return nil
 }
 
 // AddSongsToPlaylist 按顺序把多首歌写入本地/混合歌单，返回成功写入的数量。

@@ -233,8 +233,13 @@ func (c *Client) Resolve(ctx context.Context, txid string, choices map[string]Ch
 	}
 
 	result := Result{}
-	// 重新合并若产生旧仓库 accounts/*.age 冲突，静默保留（不解密、不删除）。
+	// 重新合并若产生旧仓库 accounts/*.age 或 activity/*.jsonl 冲突，自动处理。
 	remaining, err := c.resolveAccountConflicts(ctx, g, conflicts, &result)
+	if err != nil {
+		_ = g.AbortMerge(ctx)
+		return Result{}, err
+	}
+	remaining, err = c.resolveActivityConflicts(ctx, g, remaining, &result)
 	if err != nil {
 		_ = g.AbortMerge(ctx)
 		return Result{}, err
@@ -316,6 +321,7 @@ func (c *Client) Resolve(ctx context.Context, txid string, choices map[string]Ch
 	}
 	result.Playlists = imp.Playlists
 	result.Annotations = imp.Annotations
+	result.ActivityEvents = imp.ActivityEvents
 	result.Deleted = imp.Deleted
 	result.KeymapUpdated = imp.KeymapUpdate
 	result.Warnings = append(result.Warnings, imp.Warnings...)

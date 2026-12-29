@@ -59,6 +59,8 @@ func (e *AlreadyRunningError) Unwrap() error {
 type OpenOptions struct {
 	DataDir   string
 	Platform  string
+	Client    string
+	DeviceID  string
 	Lock      *bool
 	Now       func() time.Time
 	Engine    Engine
@@ -115,6 +117,8 @@ type PlayInput struct {
 	QueueIndex  int
 	StartAt     time.Duration
 	RandomStart bool
+	Origin      string
+	PlaylistID  string
 }
 
 // Accepted 是会话已经接受的播放请求。RequestID 是控制器请求号，不是播放代次。

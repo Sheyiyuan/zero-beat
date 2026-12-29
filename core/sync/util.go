@@ -15,6 +15,7 @@ const (
 	PlaylistsDir      = "playlists"
 	AnnotationsDir    = "annotations"
 	AccountsDir       = "accounts"
+	ActivityDir       = "activity"
 )
 
 // maxRepoFileSize 限制从仓库读取的单个文件，避免恶意仓库塞爆内存。

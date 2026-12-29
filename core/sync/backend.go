@@ -356,6 +356,8 @@ func (c *Client) validateTree(ctx context.Context, g *Git, rev string, key *KeyS
 			// v1 已弃用登录凭证同步：静默忽略并保留旧仓库里的加密凭证文件，
 			// 不读取、不解密、不因旧密文格式或密钥状态阻塞正常同步。
 			continue
+		case activityMonthFromPath(p) != "":
+			err = validateActivityJSONL(data)
 		}
 		if err != nil {
 			return fmt.Errorf("%w: %s: %w", ErrCorruptRepo, p, err)

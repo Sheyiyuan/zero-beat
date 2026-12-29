@@ -56,6 +56,9 @@ func (s *Service) Close() {
 		cancel()
 	}
 	s.backfill.wg.Wait()
+	if rec := s.Activity(); rec != nil {
+		rec.Close()
+	}
 }
 
 // SchedulePartsBackfill 异步调度需要补全分 P 缓存的 B 站曲目（零阻塞、FIFO 去重、严格串行后台队列）。

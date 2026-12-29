@@ -349,6 +349,7 @@ func (s *Service) SetPlaylistSongHidden(_ context.Context, playlistID string, so
 			return err
 		}
 		bumpLibraryRevision()
+		s.recordLibraryEvent(EventSongHide, song, pl.ID, nil)
 		return nil
 	}
 
@@ -368,6 +369,7 @@ func (s *Service) SetPlaylistSongHidden(_ context.Context, playlistID string, so
 			return err
 		}
 		bumpLibraryRevision()
+		s.recordLibraryEvent(EventSongUnhide, song, pl.ID, nil)
 		return nil
 	}
 
@@ -376,6 +378,7 @@ func (s *Service) SetPlaylistSongHidden(_ context.Context, playlistID string, so
 		return err
 	}
 	bumpLibraryRevision()
+	s.recordLibraryEvent(EventSongUnhide, enriched, pl.ID, map[string]any{"unlocked": true})
 	return nil
 }
 
@@ -503,6 +506,20 @@ func (s *Service) SetVideoPartsMode(ctx context.Context, playlistID, src, extern
 		}
 	}
 	bumpLibraryRevision()
+	evType := EventSongHide
+	if mode == "all" {
+		evType = EventSongUnhide
+	}
+	repSong := fallback
+	if repSong.ID == "" {
+		repSong = store.NormalizeSong(store.Song{Source: src, RemoteID: externalID, Page: 1, Title: groupTitle})
+	}
+	s.recordLibraryEvent(evType, repSong, pl.ID, map[string]any{
+		"parts_mode":  mode,
+		"source":      src,
+		"external_id": externalID,
+		"parts_count": totalParts,
+	})
 	return nil
 }
 

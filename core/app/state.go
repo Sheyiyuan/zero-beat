@@ -50,7 +50,15 @@ func (s *Service) SaveClip(songID string, clip store.Clip) error {
 		return fmt.Errorf("没有可用的存储")
 	}
 	defer bumpLibraryRevision()
-	return s.store.SetClip(songID, clip)
+	if err := s.store.SetClip(songID, clip); err != nil {
+		return err
+	}
+	s.recordLibraryEvent(EventClipEdit, store.Song{ID: songID}, "", map[string]any{
+		"start_ms": clip.StartMS,
+		"end_ms":   clip.EndMS,
+		"cleared":  clip.StartMS == 0 && clip.EndMS == 0,
+	})
+	return nil
 }
 
 // SearchSongs 在本地曲库中搜索。

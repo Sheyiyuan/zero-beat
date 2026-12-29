@@ -30,6 +30,20 @@ func (s *Session) Play(ctx context.Context, in PlayInput) (Accepted, error) {
 		if in.Song != nil || in.SongID != "" {
 			s.clearFMMode()
 		}
+		origin := in.Origin
+		if origin == "" {
+			if in.QueueIndex >= 0 {
+				origin = "queue"
+			} else {
+				origin = "search"
+			}
+		}
+		plID := in.PlaylistID
+		if plID == "" {
+			plID = s.currentPlaylistID()
+		}
+		s.onActivitySkip("switch", "explicit_play")
+		s.onActivityStartPlay(song, plID, origin, in.StartAt, false)
 		req := s.startPlay(song, in.StartAt, 0, PlayIntent{PlayWhenReady: true})
 		out = Accepted{RequestID: req, Started: true}
 		return nil
@@ -44,6 +58,7 @@ func (s *Session) Toggle(ctx context.Context) (Accepted, error) {
 		if _, ok := s.ctrl.Current(); !ok {
 			if song, ok := s.resumeTarget(); ok {
 				s.autoHold.Store(false)
+				s.onActivityStartPlay(song, s.currentPlaylistID(), "resume", 0, false)
 				out.RequestID = s.startPlay(song, 0, 0, PlayIntent{PlayWhenReady: true})
 				out.Started = true
 			}
@@ -53,9 +68,11 @@ func (s *Session) Toggle(ctx context.Context) (Accepted, error) {
 			if s.intent.PlayWhenReady {
 				s.adapt.Pause()
 				s.setPlaybackState(media.StatePaused)
+				s.onActivityPause("user_pause")
 			} else {
 				s.adapt.Resume()
 				s.setPlaybackState(media.StateBuffering)
+				s.onActivityResume()
 			}
 			s.publish()
 			return nil
@@ -63,12 +80,23 @@ func (s *Session) Toggle(ctx context.Context) (Accepted, error) {
 		res := s.ctrl.Toggle()
 		out.RequestID = s.ctrl.Export().Request
 		switch res.Action {
+		case player.TogglePaused:
+			s.onActivityPause("user_pause")
+			s.publish()
+		case player.ToggleResumed:
+			s.onActivityResume()
+			s.publish()
 		case player.ToggleNeedPlay:
 			if res.Song.ID == "" && res.Song.ExternalID() == "" {
 				s.publish()
 				return nil
 			}
 			s.autoHold.Store(false)
+			if s.activity != nil && s.activity.HasActivePlay() && s.activity.ActiveSongID() == store.NormalizeSong(res.Song).ID {
+				s.onActivityResume()
+			} else {
+				s.onActivityStartPlay(res.Song, s.currentPlaylistID(), "resume", res.StartAt, false)
+			}
 			out.RequestID = s.startPlay(res.Song, res.StartAt, 0, PlayIntent{PlayWhenReady: true})
 			out.Started = true
 		case player.ToggleBusy:
@@ -97,6 +125,7 @@ func (s *Session) Pause(ctx context.Context) error {
 		if s.noticeLevel != "error" {
 			s.clearNotice()
 		}
+		s.onActivityPause("user_pause")
 		s.ctrl.Persist()
 		s.publish()
 		return nil
@@ -109,6 +138,7 @@ func (s *Session) Resume(ctx context.Context) error {
 		if s.ctrl.Awaiting() {
 			s.adapt.Resume()
 			s.setPlaybackState(media.StateBuffering)
+			s.onActivityResume()
 			s.publish()
 			return nil
 		}
@@ -122,6 +152,7 @@ func (s *Session) Resume(ctx context.Context) error {
 			s.setPlaybackState(media.StatePlaying)
 			s.playWhenReady = true
 			s.intent.PlayWhenReady = true
+			s.onActivityResume()
 			s.ctrl.Persist()
 			s.publish()
 			return nil
@@ -133,6 +164,11 @@ func (s *Session) Resume(ctx context.Context) error {
 		at := s.ctrl.Position()
 		if at <= 0 {
 			at = s.ctrl.Export().ResumeAt
+		}
+		if s.activity != nil && s.activity.HasActivePlay() && s.activity.ActiveSongID() == store.NormalizeSong(song).ID {
+			s.onActivityResume()
+		} else {
+			s.onActivityStartPlay(song, s.currentPlaylistID(), "resume", at, false)
 		}
 		s.startPlay(song, at, 0, PlayIntent{PlayWhenReady: true})
 		return nil
@@ -182,7 +218,12 @@ func (s *Session) skip(ctx context.Context, next bool) (Accepted, error) {
 	var out Accepted
 	err := s.call(ctx, func() error {
 		s.autoHold.Store(false)
+		dir := "next"
+		if !next {
+			dir = "prev"
+		}
 		if next && s.fmSource != "" && s.ctrl.Mode() != player.ModeLoopOne && s.ctrl.Index() >= len(s.ctrl.Queue())-1 {
+			s.onActivitySkip(dir, "user_skip")
 			s.maybeRefillFM(true)
 			out = Accepted{RequestID: s.ctrl.Export().Request}
 			return nil
@@ -198,6 +239,7 @@ func (s *Session) skip(ctx context.Context, next bool) (Accepted, error) {
 		}
 		if !ok {
 			if next && s.fmSource != "" {
+				s.onActivitySkip(dir, "user_skip")
 				s.maybeRefillFM(true)
 				out = Accepted{RequestID: s.ctrl.Export().Request}
 				return nil
@@ -206,6 +248,12 @@ func (s *Session) skip(ctx context.Context, next bool) (Accepted, error) {
 			s.publish()
 			return nil
 		}
+		s.onActivitySkip(dir, "user_skip")
+		origin := "queue"
+		if s.fmSource != "" {
+			origin = "fm"
+		}
+		s.onActivityStartPlay(song, s.currentPlaylistID(), origin, 0, false)
 		out = Accepted{
 			RequestID: s.startPlay(song, 0, 0, PlayIntent{PlayWhenReady: true}),
 			Started:   true,
@@ -239,11 +287,15 @@ func (s *Session) SeekMS(ctx context.Context, positionMS int64) error {
 			return errors.New("session: 正在缓冲")
 		}
 		if res.Action == player.ToggleNeedPlay {
+			s.onActivitySeek(base.Milliseconds(), res.StartAt.Milliseconds())
 			s.autoHold.Store(false)
 			intent := PlayIntent{PlayWhenReady: !paused}
 			retry := s.ctrl.Export().Retry
 			s.startPlay(res.Song, res.StartAt, retry, intent)
 			return nil
+		}
+		if res.Err == nil {
+			s.onActivitySeek(base.Milliseconds(), s.ctrl.Position().Milliseconds())
 		}
 		s.publish()
 		return res.Err
@@ -269,8 +321,10 @@ func (s *Session) SetVolume(ctx context.Context, volume float64) error {
 // SetMode 切换播放模式并持久化。
 func (s *Session) SetMode(ctx context.Context, mode player.Mode) error {
 	return s.call(ctx, func() error {
+		prev := s.ctrl.Mode()
 		s.ctrl.SetMode(mode)
 		s.svc.SaveMode(int(mode))
+		s.onActivityModeChange(prev, mode)
 		s.ctrl.Persist()
 		s.publish()
 		return nil
@@ -280,6 +334,7 @@ func (s *Session) SetMode(ctx context.Context, mode player.Mode) error {
 // Stop cancels pending resolution and preserves the queue for an explicit resume.
 func (s *Session) Stop(ctx context.Context) error {
 	return s.call(ctx, func() error {
+		s.onActivityStop("user_stop")
 		s.intent.PlayWhenReady = false
 		s.playWhenReady = false
 		s.cancelResolve()
@@ -296,7 +351,9 @@ func (s *Session) Stop(ctx context.Context) error {
 func (s *Session) Enqueue(ctx context.Context, song store.Song) (int, error) {
 	var idx int
 	err := s.call(ctx, func() error {
-		idx = s.ctrl.Enqueue(s.remember(song))
+		remembered := s.remember(song)
+		idx = s.ctrl.Enqueue(remembered)
+		s.onActivityQueueAdd("enqueue", remembered, idx)
 		s.ctrl.Persist()
 		s.publish()
 		return nil
@@ -308,7 +365,9 @@ func (s *Session) Enqueue(ctx context.Context, song store.Song) (int, error) {
 func (s *Session) InsertNext(ctx context.Context, song store.Song) (int, error) {
 	var idx int
 	err := s.call(ctx, func() error {
-		idx = s.ctrl.InsertNext(s.remember(song))
+		remembered := s.remember(song)
+		idx = s.ctrl.InsertNext(remembered)
+		s.onActivityQueueAdd("insert_next", remembered, idx)
 		s.ctrl.Persist()
 		s.publish()
 		return nil
@@ -319,12 +378,18 @@ func (s *Session) InsertNext(ctx context.Context, song store.Song) (int, error) 
 // RemoveAt 删除队列中的一项。删掉正在播放的曲目时停止出声，不自动改播下一首。
 func (s *Session) RemoveAt(ctx context.Context, index int) error {
 	return s.call(ctx, func() error {
-		before := len(s.ctrl.Queue())
+		queue := s.ctrl.Queue()
+		before := len(queue)
+		var removed store.Song
+		if index >= 0 && index < before {
+			removed = queue[index]
+		}
 		res, _ := s.ctrl.RemoveItem(index)
 		if len(s.ctrl.Queue()) == before {
 			return ErrNotFound
 		}
 		if res.RemovingCurrent {
+			s.onActivityStop("removed_from_queue")
 			s.invalidatePlayback(true)
 			if res.Empty {
 				s.ctrl.Stop()
@@ -339,6 +404,7 @@ func (s *Session) RemoveAt(ctx context.Context, index int) error {
 				s.ctrl.Load(st)
 			}
 		}
+		s.onActivityQueueRemove(removed, index, res.RemovingCurrent)
 		s.ctrl.Persist()
 		s.publish()
 		return nil
@@ -352,7 +418,16 @@ func (s *Session) MoveAt(ctx context.Context, index, delta int) error {
 		if index < 0 || index >= len(queue) {
 			return ErrNotFound
 		}
+		moved := queue[index]
+		toIndex := index + delta
+		if toIndex < 0 {
+			toIndex = 0
+		}
+		if toIndex >= len(queue) {
+			toIndex = len(queue) - 1
+		}
 		s.ctrl.MoveItem(index, delta)
+		s.onActivityQueueReorder(moved, index, delta, toIndex)
 		s.ctrl.Persist()
 		s.publish()
 		return nil
@@ -362,8 +437,11 @@ func (s *Session) MoveAt(ctx context.Context, index, delta int) error {
 // ClearUpcoming 清空待播队列，保留当前曲目。
 func (s *Session) ClearUpcoming(ctx context.Context) error {
 	return s.call(ctx, func() error {
+		before := len(s.ctrl.Queue())
 		s.clearFMMode()
 		s.ctrl.Clear()
+		after := len(s.ctrl.Queue())
+		s.onActivityQueueClear(max(0, before-after))
 		s.ctrl.Persist()
 		s.publish()
 		return nil
@@ -411,6 +489,16 @@ func (s *Session) playReplacingQueue(in PlayInput) (int, error) {
 	}
 	current := queue[s.ctrl.Index()]
 	s.clearFMMode()
+	origin := in.Origin
+	if origin == "" {
+		origin = "playlist"
+	}
+	plID := in.PlaylistID
+	if plID == "" {
+		plID = s.currentPlaylistID()
+	}
+	s.onActivitySkip("switch", "explicit_play")
+	s.onActivityStartPlay(current, plID, origin, in.StartAt, false)
 	req := s.startPlay(current, in.StartAt, 0, PlayIntent{PlayWhenReady: true})
 	s.ctrl.Persist()
 	return req, nil

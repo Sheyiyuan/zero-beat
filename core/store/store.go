@@ -146,6 +146,66 @@ CREATE TABLE IF NOT EXISTS video_parts (
 	fetched_at  INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (source, external_id, page)
 );
+CREATE TABLE IF NOT EXISTS activity_events (
+	id          TEXT PRIMARY KEY,
+	ts          INTEGER NOT NULL,
+	session_id  TEXT NOT NULL DEFAULT '',
+	play_id     TEXT NOT NULL DEFAULT '',
+	device_id   TEXT NOT NULL DEFAULT '',
+	client      TEXT NOT NULL DEFAULT '',
+	event_type  TEXT NOT NULL,
+	song_id     TEXT NOT NULL DEFAULT '',
+	playlist_id TEXT NOT NULL DEFAULT '',
+	position_ms INTEGER NOT NULL DEFAULT 0,
+	duration_ms INTEGER NOT NULL DEFAULT 0,
+	song_title  TEXT NOT NULL DEFAULT '',
+	song_artist TEXT NOT NULL DEFAULT '',
+	song_source TEXT NOT NULL DEFAULT '',
+	payload     TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_activity_events_ts ON activity_events(ts DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_activity_events_song ON activity_events(song_id, ts DESC);
+CREATE INDEX IF NOT EXISTS idx_activity_events_play ON activity_events(play_id, ts ASC);
+CREATE INDEX IF NOT EXISTS idx_activity_events_type ON activity_events(event_type, ts DESC);
+CREATE TABLE IF NOT EXISTS play_runs (
+	play_id             TEXT PRIMARY KEY,
+	session_id          TEXT NOT NULL DEFAULT '',
+	device_id           TEXT NOT NULL DEFAULT '',
+	song_id             TEXT NOT NULL,
+	playlist_id         TEXT NOT NULL DEFAULT '',
+	origin              TEXT NOT NULL DEFAULT '',
+	started_at          INTEGER NOT NULL,
+	ended_at            INTEGER NOT NULL DEFAULT 0,
+	played_ms           INTEGER NOT NULL DEFAULT 0,
+	duration_ms         INTEGER NOT NULL DEFAULT 0,
+	end_reason          TEXT NOT NULL DEFAULT '',
+	pause_count         INTEGER NOT NULL DEFAULT 0,
+	replay_count        INTEGER NOT NULL DEFAULT 0,
+	seek_count          INTEGER NOT NULL DEFAULT 0,
+	switched_repeat_one INTEGER NOT NULL DEFAULT 0,
+	after_restart       INTEGER NOT NULL DEFAULT 0,
+	song_title          TEXT NOT NULL DEFAULT '',
+	song_artist         TEXT NOT NULL DEFAULT '',
+	song_source         TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_play_runs_started ON play_runs(started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_play_runs_song ON play_runs(song_id, started_at DESC);
+CREATE TABLE IF NOT EXISTS session_checkpoint (
+	id             INTEGER PRIMARY KEY CHECK (id = 1),
+	session_id     TEXT NOT NULL DEFAULT '',
+	play_id        TEXT NOT NULL DEFAULT '',
+	song_id        TEXT NOT NULL DEFAULT '',
+	playlist_id    TEXT NOT NULL DEFAULT '',
+	state          TEXT NOT NULL DEFAULT '',
+	position_ms    INTEGER NOT NULL DEFAULT 0,
+	duration_ms    INTEGER NOT NULL DEFAULT 0,
+	played_ms      INTEGER NOT NULL DEFAULT 0,
+	updated_at     INTEGER NOT NULL DEFAULT 0,
+	clean_shutdown INTEGER NOT NULL DEFAULT 1,
+	song_title     TEXT NOT NULL DEFAULT '',
+	song_artist    TEXT NOT NULL DEFAULT '',
+	song_source    TEXT NOT NULL DEFAULT ''
+);
 `
 
 // Open 打开（或创建）数据库并建表。

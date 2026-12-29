@@ -211,8 +211,10 @@ func (s *Session) applyEventResult(res player.EventResult) {
 				reason = "clip_end"
 			}
 		}
+		s.onActivityComplete(reason)
 		s.advanceFromEnd(endedTrack, reason)
 	case res.Err != nil:
+		s.onActivityFail(res.Err)
 		s.setNotice("播放失败："+res.Err.Error(), "error")
 	default:
 		s.publish()
@@ -251,6 +253,11 @@ func (s *Session) advanceFromEnd(endedTrack *store.Song, reason string) {
 		return
 	}
 	s.recordTrackEnd(endedTrack, reason, false)
+	origin := "queue"
+	if s.fmSource != "" {
+		origin = "fm"
+	}
+	s.onActivityStartPlay(song, s.currentPlaylistID(), origin, 0, false)
 	s.startPlay(song, 0, 0, PlayIntent{PlayWhenReady: true})
 }
 
@@ -263,6 +270,7 @@ func (s *Session) noteEngineState(st media.State) {
 		s.readyArmed = false
 		s.clearNotice()
 	}
+	s.onActivityEngineState(st)
 	s.publish()
 }
 

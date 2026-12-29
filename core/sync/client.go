@@ -90,6 +90,7 @@ type Result struct {
 	Playlists       int
 	Annotations     int
 	Accounts        int
+	ActivityEvents  int
 	Deleted         []string
 	KeymapUpdated   bool
 	Warnings        []string

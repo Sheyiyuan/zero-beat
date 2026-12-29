@@ -463,6 +463,10 @@ func (c *Client) round(ctx context.Context, g *Git, cfg Config, state *State, ke
 			if err != nil {
 				return err
 			}
+			remaining, err = c.resolveActivityConflicts(ctx, g, remaining, result)
+			if err != nil {
+				return err
+			}
 			if len(remaining) > 0 {
 				mergeHead := g.MergeHead(ctx)
 				if mergeHead == "" {
@@ -537,6 +541,7 @@ func (c *Client) round(ctx context.Context, g *Git, cfg Config, state *State, ke
 	}
 	result.Playlists = imp.Playlists
 	result.Annotations = imp.Annotations
+	result.ActivityEvents = imp.ActivityEvents
 	result.Deleted = append(result.Deleted, imp.Deleted...)
 	result.KeymapUpdated = result.KeymapUpdated || imp.KeymapUpdate
 	result.Warnings = append(result.Warnings, imp.Warnings...)
