@@ -186,7 +186,7 @@ Future<void> runSongAction(
         await showClipEditorSheet(context, song);
       }
     case 'restart':
-      ref.read(transportProvider).seek(0);
+      await ref.read(transportProvider).restart();
     case 'content':
       if (context.mounted) {
         await showContentSheet(context, song: song, initialTab: 0);

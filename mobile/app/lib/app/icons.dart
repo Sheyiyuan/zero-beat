@@ -84,4 +84,11 @@ abstract final class AppIcons {
   static const devices = LucideIcons.monitorSmartphone;
   static const cast = LucideIcons.wifi;
   static const terminal = LucideIcons.terminal;
+  static const history = LucideIcons.history;
+  static const clock = LucideIcons.clock;
+  static const stats = LucideIcons.chartColumn;
+  static const activity = LucideIcons.activity;
+  static const alert = LucideIcons.triangleAlert;
+  static const check = LucideIcons.circleCheck;
+  static const timer = LucideIcons.timer;
 }

@@ -12,6 +12,7 @@ import '../app/semantics_ids.dart';
 import '../app/theme.dart';
 import '../features/accounts_page.dart';
 import '../features/downloads_page.dart';
+import '../features/history_page.dart';
 import '../features/navigation.dart';
 import '../features/session.dart';
 import '../features/settings_page.dart';
@@ -270,6 +271,19 @@ class _MinePageState extends ConsumerState<MinePage> {
           const GroupLabel('内容与同步'),
           InsetGroup(
             children: [
+              MergeSemantics(
+                child: Semantics(
+                  identifier: SemanticsIds.mineHistory,
+                  child: ListTile(
+                    key: const Key('mine-history-entry'),
+                    title: const Text('播放记录'),
+                    subtitle: const Text('最近播放、操作时间线与听歌统计'),
+                    leading: const Icon(AppIcons.history),
+                    trailing: const Icon(AppIcons.chevronRight, size: 18),
+                    onTap: () => openHistoryPage(context),
+                  ),
+                ),
+              ),
               MergeSemantics(
                 child: Semantics(
                   identifier: SemanticsIds.mineAccounts,

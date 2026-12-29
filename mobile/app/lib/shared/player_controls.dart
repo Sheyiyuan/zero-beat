@@ -141,7 +141,7 @@ class RestartButton extends ConsumerWidget {
           constraints: constraints,
           padding: padding,
           style: style,
-          onPressed: () => ref.read(transportProvider).seek(0),
+          onPressed: () => ref.read(transportProvider).restart(),
           icon: Icon(AppIcons.restart, color: color),
         ),
       ),

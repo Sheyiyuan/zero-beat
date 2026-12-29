@@ -132,6 +132,32 @@ class Transport {
     return _seekLoop!;
   }
 
+  /// Restarts the current track via `player.restart` so core records a replay
+  /// event, falling back to `seek(0)` on older cores or minimal transports.
+  Future<void> restart() async {
+    _touch();
+    if (_api case final CoreFeatureTransport transport) {
+      final seq = ref.read(playbackClockProvider.notifier).beginSeek(0);
+      try {
+        await transport.featureCall('player.restart', const {});
+        ref
+            .read(playbackClockProvider.notifier)
+            .completeSeek(seq, succeeded: true);
+        return;
+      } on UnsupportedError {
+        ref
+            .read(playbackClockProvider.notifier)
+            .completeSeek(seq, succeeded: false);
+      } on RpcException catch (error) {
+        ref
+            .read(playbackClockProvider.notifier)
+            .completeSeek(seq, succeeded: false);
+        if (error.code != RpcCode.methodNotFound) rethrow;
+      }
+    }
+    await seek(0);
+  }
+
   Future<void> _drainSeeks() async {
     try {
       while (_queuedSeekMs != null) {
@@ -215,6 +241,11 @@ class Transport {
   Future<void> playSong(Song song, {List<Song>? context}) {
     _touch();
     return _api.play(song: song, queue: context);
+  }
+
+  Future<void> playSongId(String songId) {
+    _touch();
+    return _api.play(songId: songId);
   }
 
   Future<void> playIndex(int index) {

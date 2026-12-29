@@ -50,6 +50,7 @@ abstract final class SemanticsIds {
   static const libraryRefresh = 'zb.library.refresh';
   static const librarySelectMode = 'zb.library.select_mode';
   static const libraryManage = 'zb.library.manage';
+  static const libraryHistory = 'zb.library.history';
   static String playlistItem(String playlistId) =>
       'zb.library.playlist.$playlistId';
   static String songItem(String songId) => 'zb.song.$songId';
@@ -77,12 +78,22 @@ abstract final class SemanticsIds {
   static String lyricsLine(int index) => 'zb.lyrics.line.$index';
 
   // Mine & feature entries
+  static const mineHistory = 'zb.mine.history';
   static const mineAccounts = 'zb.mine.accounts';
   static const mineDownloads = 'zb.mine.downloads';
   static const mineSync = 'zb.mine.sync';
   static const mineTasks = 'zb.mine.tasks';
   static const mineSettings = 'zb.mine.settings';
   static const mineVersion = 'zb.mine.version';
+
+  // Playback history, timeline & listening stats
+  static const historyTabRecent = 'zb.history.tab.recent';
+  static const historyTabTimeline = 'zb.history.tab.timeline';
+  static const historyTabStats = 'zb.history.tab.stats';
+  static const historyDedupeToggle = 'zb.history.recent.dedupe';
+  static String historyTimelineFilter(String key) =>
+      'zb.history.timeline.filter.$key';
+  static String historyStatsRange(String key) => 'zb.history.stats.range.$key';
 
   // Settings
   static const settingsThemeMode = 'zb.settings.theme_mode';

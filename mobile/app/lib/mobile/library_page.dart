@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:zero_beat_core/zero_beat_core.dart';
+import 'package:zero_beat_core/zero_beat_core.dart' hide Clip;
 
 import '../app/chrome.dart';
 import '../app/icons.dart';
 import '../app/semantics_ids.dart';
 import '../app/theme.dart';
+import '../features/history_page.dart';
 import '../features/library_actions.dart';
 import '../features/navigation.dart';
 import '../features/playlist_manage_body.dart';
@@ -246,13 +247,17 @@ class MobileLibraryPage extends ConsumerWidget {
               key: const PageStorageKey('mobile-playlists'),
               physics: const AlwaysScrollableScrollPhysics(),
               padding: EdgeInsets.fromLTRB(0, 0, 0, 16 + bottomInset),
-              itemCount: library.playlists.length,
+              itemCount: library.playlists.length + 1,
               itemBuilder: (context, index) {
-                final playlist = library.playlists[index];
-                final last = index == library.playlists.length - 1;
+                if (index == 0) {
+                  return const _LibraryHistoryEntry();
+                }
+                final playlistIndex = index - 1;
+                final playlist = library.playlists[playlistIndex];
+                final last = playlistIndex == library.playlists.length - 1;
                 return Column(
                   children: [
-                    if (index > 0)
+                    if (playlistIndex > 0)
                       const Divider(height: 1, indent: 80, endIndent: 20),
                     PlaylistRow(
                       key: ValueKey('playlist-item-${playlist.id}'),
@@ -372,6 +377,58 @@ class _PlaylistDetailBodyState extends ConsumerState<_PlaylistDetailBody> {
                   ),
                 ],
               ),
+      ),
+    );
+  }
+}
+
+class _LibraryHistoryEntry extends StatelessWidget {
+  const _LibraryHistoryEntry();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+      child: MergeSemantics(
+        child: Semantics(
+          identifier: SemanticsIds.libraryHistory,
+          button: true,
+          child: Material(
+            color: context.zero.surface,
+            borderRadius: BorderRadius.circular(16),
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              key: const Key('library-history-entry'),
+              contentPadding: const EdgeInsets.fromLTRB(14, 2, 12, 2),
+              leading: Container(
+                width: 40,
+                height: 40,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: context.zero.accentSoft,
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(
+                  AppIcons.history,
+                  size: 20,
+                  color: context.zero.accent,
+                ),
+              ),
+              title: const Text(
+                '播放记录',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: const Text(
+                '最近播放、操作时间线与听歌统计',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: const Icon(AppIcons.chevronRight, size: 18),
+              onTap: () => openHistoryPage(context),
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -221,6 +221,7 @@ class SongTile extends StatelessWidget {
     required this.song,
     this.partCount = 0,
     this.onPartsTap,
+    this.extraSubtitle,
     this.selected = false,
     this.current = false,
     this.onTap,
@@ -236,6 +237,7 @@ class SongTile extends StatelessWidget {
   final Song song;
   final int partCount;
   final VoidCallback? onPartsTap;
+  final String? extraSubtitle;
   final bool selected;
   final bool current;
   final VoidCallback? onTap;
@@ -250,6 +252,7 @@ class SongTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final effectivePartCount = partCount > 0 ? partCount : song.partCount;
     final displayTitle = songDisplayTitle(song);
+    final extra = extraSubtitle?.trim() ?? '';
     final parts = <String>[
       if (current) '正在播放',
       displayTitle,
@@ -257,6 +260,7 @@ class SongTile extends StatelessWidget {
       if (song.artist.isNotEmpty) song.artist,
       sourceLabel(song.source),
       if (song.durationMs > 0) formatClock(song.durationMs),
+      if (extra.isNotEmpty) extra,
     ];
     final label = parts.join('，');
     final subtitleParts = <String>[
@@ -341,6 +345,18 @@ class SongTile extends StatelessWidget {
                               ],
                             ],
                           ),
+                          if (extra.isNotEmpty) ...[
+                            const SizedBox(height: 3),
+                            Text(
+                              extra,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: context.zero.muted,
+                                fontSize: 11.5,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
