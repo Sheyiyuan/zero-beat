@@ -1,6 +1,7 @@
 package app
 
 import (
+	"math"
 	"strconv"
 
 	"github.com/sheyiyuan/zero-beat/core/source"
@@ -11,6 +12,7 @@ type Preferences struct {
 	Volume               float64
 	CompDB               float64
 	AutoGain             bool
+	Speed                float64
 	Quality              source.Quality
 	Mode                 int
 	PlayingPlaylist      string
@@ -19,9 +21,22 @@ type Preferences struct {
 	DesktopNotifications bool
 }
 
+func clampPlaybackSpeed(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 1.0
+	}
+	if v < 0.5 {
+		return 0.5
+	}
+	if v > 2.0 {
+		return 2.0
+	}
+	return v
+}
+
 // Preferences 从 settings 表读取播放偏好，并为缺失项提供默认值。
 func (s *Service) Preferences() Preferences {
-	prefs := Preferences{Volume: 0.8, LocalFirst: true, Mouse: true}
+	prefs := Preferences{Volume: 0.8, Speed: 1.0, LocalFirst: true, Mouse: true}
 	if s.store == nil {
 		return prefs
 	}
@@ -30,6 +45,9 @@ func (s *Service) Preferences() Preferences {
 	}
 	if v, err := strconv.ParseFloat(s.store.Setting("comp_db", "0"), 64); err == nil {
 		prefs.CompDB = v
+	}
+	if v, err := strconv.ParseFloat(s.store.Setting("playback_speed", "1"), 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
+		prefs.Speed = clampPlaybackSpeed(v)
 	}
 	// 模式取值 0..3（列表循环 / 单曲 / 随机 / 顺序）；越界值按默认处理，
 	// 这样旧版本二进制读到新配置也不会崩。
@@ -71,6 +89,20 @@ func (s *Service) SaveAutoGain(enabled bool) {
 		value = "1"
 	}
 	_ = s.store.SetSetting("auto_gain", value)
+}
+
+// PlaybackSpeed 返回当前持久化的播放倍速（默认 1.0，范围 0.5–2.0）。
+func (s *Service) PlaybackSpeed() float64 {
+	return s.Preferences().Speed
+}
+
+// SaveSpeed 持久化播放倍速（夹断到 0.5–2.0）。
+func (s *Service) SaveSpeed(v float64) {
+	if s.store == nil {
+		return
+	}
+	v = clampPlaybackSpeed(v)
+	_ = s.store.SetSetting("playback_speed", strconv.FormatFloat(v, 'f', 2, 64))
 }
 
 // SongCompDB 读取单曲额外补偿（dB，相对全局）。

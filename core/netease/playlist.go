@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -101,9 +100,11 @@ func parsePlaylists(body []byte) ([]source.Playlist, error) {
 	var data struct {
 		Code     int `json:"code"`
 		Playlist []struct {
-			ID         int64  `json:"id"`
-			Name       string `json:"name"`
-			TrackCount int    `json:"trackCount"`
+			ID          int64  `json:"id"`
+			Name        string `json:"name"`
+			TrackCount  int    `json:"trackCount"`
+			Subscribed  bool   `json:"subscribed"`
+			SpecialType int    `json:"specialType"`
 		} `json:"playlist"`
 	}
 	if err := json.Unmarshal(body, &data); err != nil {
@@ -123,6 +124,7 @@ func parsePlaylists(body []byte) ([]source.Playlist, error) {
 			RemoteID: strconv.FormatInt(p.ID, 10),
 			Title:    p.Name,
 			Count:    p.TrackCount,
+			ReadOnly: p.Subscribed,
 		})
 	}
 	return out, nil
@@ -213,80 +215,6 @@ func (c *Client) songDetails(ctx context.Context, ids []string) ([]source.Track,
 		out = append(out, part...)
 	}
 	return out, nil
-}
-
-// AddToPlaylist 实现 source.PlaylistWriter：把一首歌加入当前账号的网易云歌单。
-func (c *Client) AddToPlaylist(ctx context.Context, remoteID string, ref source.Ref) error {
-	if strings.HasPrefix(ref.ExternalID, programPrefix) {
-		return fmt.Errorf("netease: 播客节目请加入本地歌单，云端歌曲歌单不支持节目")
-	}
-	if ref.Source != source.NetEase {
-		return fmt.Errorf("netease: 不能把 %s 的歌曲加入网易云歌单", ref.Source)
-	}
-	if ref.ExternalID == "" {
-		return fmt.Errorf("netease: 歌曲 ID 为空")
-	}
-	if !c.LoggedIn() {
-		return fmt.Errorf("netease: 请先登录后再写入云端歌单")
-	}
-	c.ensureCsrf()
-	id, err := strconv.ParseInt(remoteID, 10, 64)
-	if err != nil {
-		return fmt.Errorf("netease: 歌单 ID 无效: %s", remoteID)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	trackIDs, err := json.Marshal([]string{ref.ExternalID})
-	if err != nil {
-		return fmt.Errorf("netease: 编码歌曲 ID: %w", err)
-	}
-	// 新接口是 playlist/manipulate/tracks；旧的 playlist/track/add 在部分账号上会返回 401。
-	options := &neautil.Options{
-		Crypto:  "weapi",
-		Cookies: []*http.Cookie{{Name: "os", Value: "pc"}},
-	}
-	code, body, err := c.callCodeBody(ctx, "", func() (float64, []byte) {
-		c, b, _ := neautil.CreateRequest("POST",
-			"https://music.163.com/api/playlist/manipulate/tracks",
-			map[string]string{
-				"op":       "add",
-				"pid":      strconv.FormatInt(id, 10),
-				"trackIds": string(trackIDs),
-				"imme":     "true",
-			}, options)
-		return c, b
-	})
-	if err != nil {
-		return err
-	}
-	if code != 200 {
-		if int(code) == 401 {
-			return fmt.Errorf("netease: 加入歌单被拒（401）：登录态/CSRF 失效，或目标歌单不属于当前账号；请重新登录或换一个自己创建的歌单")
-		}
-		return &APIError{Code: int(code), Message: "加入歌单失败", Path: "playlist/manipulate/tracks"}
-	}
-	if err := parsePlaylistWriteResponse(body); err != nil {
-		if apiErr, ok := err.(*APIError); ok && apiErr.Code == 401 {
-			return fmt.Errorf("netease: 加入歌单被拒（401）：登录态/CSRF 失效，或目标歌单不属于当前账号；请重新登录或换一个自己创建的歌单")
-		}
-		return err
-	}
-	return nil
-}
-
-func parsePlaylistWriteResponse(body []byte) error {
-	var data struct {
-		Code    int    `json:"code"`
-		Message string `json:"message"`
-	}
-	if err := json.Unmarshal(body, &data); err != nil {
-		return fmt.Errorf("netease: 解析加歌响应: %w", err)
-	}
-	if data.Code != 0 && data.Code != 200 {
-		return &APIError{Code: data.Code, Message: data.Message, Path: "playlist/manipulate/tracks"}
-	}
-	return nil
 }
 
 type parsedPlaylist struct {

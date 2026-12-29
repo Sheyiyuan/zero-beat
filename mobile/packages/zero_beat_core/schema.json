@@ -226,6 +226,10 @@
         "type": "bool"
       },
       {
+        "name": "Speed",
+        "type": "float64"
+      },
+      {
         "name": "Quality",
         "type": "source.Quality"
       },
@@ -243,6 +247,10 @@
       },
       {
         "name": "Mouse",
+        "type": "bool"
+      },
+      {
+        "name": "DesktopNotifications",
         "type": "bool"
       }
     ],
@@ -398,6 +406,10 @@
       {
         "name": "AutoGain",
         "type": "bool"
+      },
+      {
+        "name": "Speed",
+        "type": "float64"
       },
       {
         "name": "Muted",

@@ -17,6 +17,8 @@ import (
 // Source 是 B 站音源。
 var (
 	_ source.PlaylistWriter       = (*Source)(nil)
+	_ source.PlaylistRemover      = (*Source)(nil)
+	_ source.CloudPlaylistManager = (*Source)(nil)
 	_ source.PagedPlaylistReader  = (*Source)(nil)
 	_ source.CoverHeadersProvider = (*Source)(nil)
 	_ source.CommentReader        = (*Source)(nil)
@@ -679,22 +681,6 @@ func (s *Source) SetSession(cookies map[string]string) { s.client.SetCookies(coo
 
 // Logout 实现 source.Source。
 func (s *Source) Logout() { s.client.Logout() }
-
-// AddToPlaylist 实现 source.PlaylistWriter；仅支持写入纯数字收藏夹 ID。
-func (s *Source) AddToPlaylist(ctx context.Context, remoteID string, ref source.Ref) error {
-	if ref.Source != source.Bilibili {
-		return fmt.Errorf("bilibili: 不能把 %s 的歌曲加入 B 站收藏夹", ref.Source)
-	}
-	parsed := parseRemotePlaylistID(remoteID)
-	switch parsed.kind {
-	case remotePlaylistFavorite:
-		return s.client.AddFavorite(ctx, parsed.mediaID, ref.ExternalID)
-	case remotePlaylistSeason, remotePlaylistSeries, remotePlaylistWatchLater:
-		return fmt.Errorf("bilibili: 合集、系列和稍后再看为只读歌单，仅支持写入收藏夹")
-	default:
-		return fmt.Errorf("bilibili: 收藏夹 ID 无效: %s", remoteID)
-	}
-}
 
 func mapQuality(q source.Quality) bili.Quality {
 	switch q {

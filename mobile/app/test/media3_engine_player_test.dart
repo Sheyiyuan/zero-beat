@@ -71,8 +71,10 @@ void main() {
       expect(await player.trySetFilter('loudnorm=I=-16'), isFalse);
       expect(await player.setCompensationDb(6.0), isTrue);
       await player.setVolume(65);
+      await player.setSpeed(1.5);
       await player.dispose();
       expect(await player.setCompensationDb(0.0), isFalse);
+      await player.setSpeed(1.0);
 
       expect(methodCalls, isEmpty);
       expect(eventListenCount, 0);
@@ -295,6 +297,53 @@ void main() {
       await expectLater(openFuture, throwsStateError);
       expect(methodCalls.map((c) => c.method).toList(), ['create', 'dispose']);
       expect((methodCalls[1].arguments as Map)['playerId'], 42);
+    },
+  );
+
+  test(
+    'setSpeed caches pre-open speed, flushes on open, and clamps runtime updates to [0.5, 2.0]',
+    () async {
+      final player = Media3EnginePlayer(
+        methodChannel: methodChannel,
+        eventChannel: eventChannel,
+      );
+      addTearDown(player.dispose);
+
+      await player.setSpeed(1.5);
+      expect(methodCalls, isEmpty);
+
+      await player.open(
+        url: 'https://example.test/speed.mp3',
+        headers: const {},
+        play: true,
+      );
+      await player.setSpeed(0.2);
+      await player.setSpeed(3.0);
+      await player.setSpeed(double.nan);
+      await player.setSpeed(1.25);
+      await player.dispose();
+      await player.setSpeed(1.75);
+
+      expect(
+        methodCalls.map((c) => c.method).toList(),
+        [
+          'create',
+          'setSpeed',
+          'open',
+          'setSpeed',
+          'setSpeed',
+          'setSpeed',
+          'setSpeed',
+          'dispose',
+        ],
+      );
+
+      expect((methodCalls[1].arguments as Map)['playerId'], 1);
+      expect((methodCalls[1].arguments as Map)['speed'], closeTo(1.5, 1e-6));
+      expect((methodCalls[3].arguments as Map)['speed'], closeTo(0.5, 1e-6));
+      expect((methodCalls[4].arguments as Map)['speed'], closeTo(2.0, 1e-6));
+      expect((methodCalls[5].arguments as Map)['speed'], closeTo(1.0, 1e-6));
+      expect((methodCalls[6].arguments as Map)['speed'], closeTo(1.25, 1e-6));
     },
   );
 }

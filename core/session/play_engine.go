@@ -207,6 +207,7 @@ func (s *Session) applyEventResult(res player.EventResult) {
 		if cur, ok := s.ctrl.Current(); ok {
 			cp := cur
 			endedTrack = &cp
+			s.clearSavedProgress(cur.ID)
 			if clip := s.clipFor(cur); clip.Active() && clip.EndMS > 0 {
 				reason = "clip_end"
 			}
@@ -214,6 +215,7 @@ func (s *Session) applyEventResult(res player.EventResult) {
 		s.onActivityComplete(reason)
 		s.advanceFromEnd(endedTrack, reason)
 	case res.Err != nil:
+		s.pendingResumeNotice = ""
 		s.onActivityFail(res.Err)
 		s.setNotice("播放失败："+res.Err.Error(), "error")
 	default:
@@ -257,8 +259,9 @@ func (s *Session) advanceFromEnd(endedTrack *store.Song, reason string) {
 	if s.fmSource != "" {
 		origin = "fm"
 	}
-	s.onActivityStartPlay(song, s.currentPlaylistID(), origin, 0, false)
-	s.startPlay(song, 0, 0, PlayIntent{PlayWhenReady: true})
+	startAt := s.resolveAutoResume(song, 0)
+	s.onActivityStartPlay(song, s.currentPlaylistID(), origin, startAt, false)
+	s.startPlay(song, startAt, 0, PlayIntent{PlayWhenReady: true})
 }
 
 func (s *Session) noteEngineState(st media.State) {
@@ -269,6 +272,11 @@ func (s *Session) noteEngineState(st media.State) {
 	if s.reachedReady(st) {
 		s.readyArmed = false
 		s.clearNotice()
+		if s.pendingResumeNotice != "" {
+			s.notice = s.pendingResumeNotice
+			s.noticeLevel = "info"
+			s.pendingResumeNotice = ""
+		}
 	}
 	s.onActivityEngineState(st)
 	s.publish()

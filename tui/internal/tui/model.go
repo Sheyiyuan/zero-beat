@@ -125,6 +125,7 @@ type Model struct {
 	// songCompDB 是当前曲目的额外补偿（相对全局），autoGain 是自动响度均衡开关。
 	songCompDB float64
 	autoGain   bool
+	speed      float64
 	mode       playMode
 	muted      bool
 
@@ -261,6 +262,7 @@ type Model struct {
 	pendingPlayPlaylist bool
 	pendingAddSongs     []store.Song
 	pendingDownloadID   string
+	pendingCloudSource  source.ID
 	helpOffset          int
 
 	sleepUntil time.Time
@@ -307,6 +309,7 @@ func New(sources *source.Registry, st *store.Store, engine player.Engine, syncMg
 		lyricFollow:      true,
 		selAnchor:        -1,
 		volume:           0.8,
+		speed:            1.0,
 		mode:             modeListLoop,
 		state:            media.StateIdle,
 		searchPage:       1,
@@ -341,6 +344,7 @@ func New(sources *source.Registry, st *store.Store, engine player.Engine, syncMg
 		m.autoGain = prefs.AutoGain
 	}
 	m.mode = playMode(prefs.Mode)
+	m.speed = normalizePlaybackSpeed(prefs.Speed)
 	m.quality = prefs.Quality
 	m.playingPlaylistID = prefs.PlayingPlaylist
 	m.localFirst = prefs.LocalFirst
@@ -352,6 +356,7 @@ func New(sources *source.Registry, st *store.Store, engine player.Engine, syncMg
 		engine.SetVolume(m.volume)
 		engine.SetCompensationDB(m.compDB)
 		engine.SetAutoGain(m.autoGain)
+		engine.SetSpeed(m.speed)
 	}
 	if cleaned {
 		m.setNotice("已清理旧的远端歌单，按 f 重新导入", false)
@@ -438,6 +443,7 @@ func (m *Model) playerState() player.State {
 		CompDB:         m.compDB,
 		SongCompDB:     m.songCompDB,
 		AutoGain:       m.autoGain,
+		Speed:          m.playbackSpeed(),
 		Muted:          m.muted,
 		ResumeAt:       m.resumeAt,
 		Retry:          m.retryCount,
@@ -473,6 +479,7 @@ func (m *Model) applyPlayerState(s player.State) {
 	m.compDB = s.CompDB
 	m.songCompDB = s.SongCompDB
 	m.autoGain = s.AutoGain
+	m.speed = normalizePlaybackSpeed(s.Speed)
 	m.muted = s.Muted
 	m.resumeAt = s.ResumeAt
 	m.retryCount = s.Retry

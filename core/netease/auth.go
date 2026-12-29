@@ -202,7 +202,12 @@ func (c *Client) ensureCsrf() {
 		return
 	}
 	token := hex.EncodeToString(buf)
-	jar.SetCookies(musicURL, []*http.Cookie{{Name: "__csrf", Value: token, Path: "/"}})
+	jar.SetCookies(musicURL, []*http.Cookie{{
+		Name:   "__csrf",
+		Value:  token,
+		Domain: musicURL.Hostname(),
+		Path:   "/",
+	}})
 	c.mu.Lock()
 	c.cookies["__csrf"] = token
 	c.mu.Unlock()

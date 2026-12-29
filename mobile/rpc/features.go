@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
+	"strings"
 
 	"github.com/sheyiyuan/zero-beat/core/app"
 	"github.com/sheyiyuan/zero-beat/core/session"
@@ -57,11 +59,15 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 		BrowseRef   wire.BrowseRef      `json:"browse_ref"`
 		AuthorsOnly bool                `json:"authors_only"`
 		Song        wire.Song           `json:"song"`
+		SongID      string              `json:"song_id"`
 		Songs       []wire.Song         `json:"songs"`
 		PlaylistID  string              `json:"playlist_id"`
 		Title       string              `json:"title"`
 		Kind        string              `json:"kind"`
 		LocalOnly   bool                `json:"local_only"`
+		Private     bool                `json:"private"`
+		SyncCloud   bool                `json:"sync_cloud"`
+		Unsubscribe bool                `json:"unsubscribe"`
 		Refs        []string            `json:"refs"`
 		Path        string              `json:"path"`
 		Action      string              `json:"action"`
@@ -76,6 +82,7 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 		Scope       string              `json:"scope"`
 		OffsetMS    int                 `json:"offset_ms"`
 		Value       float64             `json:"value"`
+		Speed       *float64            `json:"speed"`
 		Settings    wire.GUISettings    `json:"settings"`
 		Clip        wire.Clip           `json:"clip"`
 		PositionMS  int64               `json:"position_ms"`
@@ -133,7 +140,7 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 			if method == "download.batch.start" {
 				action = "download"
 			}
-			v, err := f.StartBatch(ctx, action, p.Target, session.Selection{PlaylistID: p.PlaylistID, Songs: songs}, p.Force)
+			v, err := f.StartBatch(ctx, action, p.Target, session.Selection{PlaylistID: p.PlaylistID, Songs: songs, SyncCloud: p.SyncCloud}, p.Force)
 			return wire.FromWork(v), err
 		case "tasks.batch_result":
 			v, err := f.BatchWork(ctx, p.ID)
@@ -233,12 +240,53 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 			ref, err := source.ParseBrowseTarget(p.Text)
 			return map[string]any{"ref": wire.FromBrowseRef(ref)}, err
 		case "library.create":
-			v, err := f.CreatePlaylist(ctx, session.PlaylistEdit{Title: p.Title, Kind: p.Kind, LocalOnly: p.LocalOnly, Refs: p.Refs})
+			v, err := f.CreatePlaylist(ctx, session.PlaylistEdit{
+				Title:     p.Title,
+				Kind:      p.Kind,
+				Source:    p.Source,
+				Private:   p.Private,
+				LocalOnly: p.LocalOnly,
+				Refs:      p.Refs,
+			})
 			return wire.FromPlaylist(v), err
 		case "library.rename", "library.delete", "library.unlock", "library.refresh", "library.refs.set":
 			action := map[string]string{"library.rename": "rename", "library.delete": "delete", "library.unlock": "unlock", "library.refresh": "refresh", "library.refs.set": "refs"}[method]
-			_, err := f.EditPlaylist(ctx, action, session.PlaylistEdit{ID: p.ID, Title: p.Title, Refs: p.Refs})
+			id := strings.TrimSpace(p.ID)
+			if id == "" {
+				id = strings.TrimSpace(p.PlaylistID)
+			}
+			_, err := f.EditPlaylist(ctx, action, session.PlaylistEdit{
+				ID:          id,
+				Title:       p.Title,
+				Refs:        p.Refs,
+				SyncCloud:   p.SyncCloud,
+				Unsubscribe: p.Unsubscribe,
+			})
 			return empty(err)
+		case MethodRemoveSong:
+			id := strings.TrimSpace(p.PlaylistID)
+			if id == "" {
+				id = strings.TrimSpace(p.ID)
+			}
+			if id == "" {
+				return nil, errParams
+			}
+			var song store.Song
+			var err error
+			if p.Song.ID != "" || p.Song.RemoteID != "" || p.Song.Source != "" {
+				song, err = songFromWire(p.Song)
+				if err != nil {
+					return nil, errParams
+				}
+			} else if songID := strings.TrimSpace(p.SongID); songID != "" {
+				song = store.Song{ID: songID}
+			} else {
+				return nil, errParams
+			}
+			if err := f.RemoveSongFromPlaylist(ctx, id, song, p.SyncCloud); err != nil {
+				return nil, err
+			}
+			return map[string]any{"playlist_id": id, "song_id": song.ID, "removed": true}, nil
 		case "library.refs":
 			v, err := f.MixinRefs(ctx, p.ID)
 			return map[string]any{"playlists": projectList(v, wire.FromPlaylist)}, err
@@ -265,6 +313,18 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 		case "player.fm":
 			_, err := f.StartFM(ctx, p.Source)
 			return empty(err)
+		case MethodPlayerSpeed:
+			if p.Speed == nil || math.IsNaN(*p.Speed) || math.IsInf(*p.Speed, 0) {
+				return nil, errParams
+			}
+			if err := f.PlaybackSetting(ctx, "speed", *p.Speed); err != nil {
+				return nil, err
+			}
+			sp := c.srv.sess.Snapshot().Player.Speed
+			if sp <= 0 {
+				sp = 1.0
+			}
+			return map[string]any{"speed": sp}, nil
 		case "library.folder":
 			v, err := f.Folder(ctx, p.Action, p.ID, p.Path)
 			return wire.FromLibraryScan(v), err
@@ -280,7 +340,7 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 				}
 				songs = append(songs, song)
 			}
-			v, err := f.Batch(ctx, p.Action, p.Target, session.Selection{PlaylistID: p.PlaylistID, Songs: songs})
+			v, err := f.Batch(ctx, p.Action, p.Target, session.Selection{PlaylistID: p.PlaylistID, Songs: songs, SyncCloud: p.SyncCloud})
 			return wire.FromBatch(v), err
 		case "lyrics.get", "lyrics.candidates", "lyrics.preview", "lyrics.bind":
 			song, err := songFromWire(p.Song)

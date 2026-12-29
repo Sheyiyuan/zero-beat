@@ -132,6 +132,10 @@ func (e *testDaemonEngine) SetAutoGain(_ context.Context, _ string, on bool) err
 	return nil
 }
 
+func (e *testDaemonEngine) SetSpeed(_ context.Context, _ string, _ float64) error {
+	return nil
+}
+
 func (e *testDaemonEngine) AutoGainSupported() bool            { return e.autoGainSup }
 func (e *testDaemonEngine) Events() <-chan session.EngineEvent { return e.events }
 func (e *testDaemonEngine) Position() time.Duration            { e.mu.Lock(); defer e.mu.Unlock(); return e.pos }

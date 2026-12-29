@@ -441,6 +441,9 @@ class FakeHost implements EngineHost {
   Future<void> autoGain(String playbackId, bool enabled) async {}
 
   @override
+  Future<void> speed(String playbackId, double speed) async {}
+
+  @override
   EngineReport reportState() => EngineReport(
     playbackId: null,
     seq: 0,

@@ -587,24 +587,28 @@ func TestOpenLinkSearchAndAndroidDir(t *testing.T) {
 type loadCall struct {
 	id    string
 	url   string
+	at    time.Duration
 	ready bool
 }
 
 type fakeEngine struct {
-	mu       sync.Mutex
-	state    media.State
-	stream   media.Stream
-	position time.Duration
-	autoOK   bool
-	loadErr  error
-	loads    []loadCall
-	events   chan EngineEvent
+	mu         sync.Mutex
+	state      media.State
+	stream     media.Stream
+	position   time.Duration
+	autoOK     bool
+	speed      float64
+	speedCalls []float64
+	loadErr    error
+	loads      []loadCall
+	events     chan EngineEvent
 }
 
 func newFakeEngine() *fakeEngine {
 	return &fakeEngine{
 		state:  media.StateIdle,
 		autoOK: true,
+		speed:  1.0,
 		events: make(chan EngineEvent, 32),
 	}
 }
@@ -612,7 +616,7 @@ func newFakeEngine() *fakeEngine {
 func (f *fakeEngine) Load(_ context.Context, id string, stream media.Stream, at time.Duration, intent PlayIntent) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.loads = append(f.loads, loadCall{id: id, url: stream.URL, ready: intent.PlayWhenReady})
+	f.loads = append(f.loads, loadCall{id: id, url: stream.URL, at: at, ready: intent.PlayWhenReady})
 	f.stream = stream
 	f.position = at
 	f.state = media.StateBuffering
@@ -648,6 +652,13 @@ func (f *fakeEngine) SetVolume(context.Context, string, float64) error         {
 func (f *fakeEngine) SetCompensationDB(context.Context, string, float64) error { return nil }
 func (f *fakeEngine) SetAutoGain(context.Context, string, bool) error          { return nil }
 func (f *fakeEngine) AutoGainSupported() bool                                  { return f.autoOK }
+func (f *fakeEngine) SetSpeed(_ context.Context, _ string, speed float64) error {
+	f.mu.Lock()
+	f.speed = speed
+	f.speedCalls = append(f.speedCalls, speed)
+	f.mu.Unlock()
+	return nil
+}
 func (f *fakeEngine) Position() time.Duration {
 	f.mu.Lock()
 	defer f.mu.Unlock()

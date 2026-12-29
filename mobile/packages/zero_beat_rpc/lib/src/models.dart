@@ -40,6 +40,7 @@ class PlayerView {
     required this.noticeLevel,
     required this.snapshot,
     this.fmSource = '',
+    this.speed = 1.0,
   });
 
   final String? playbackId;
@@ -48,6 +49,7 @@ class PlayerView {
   final String noticeLevel;
   final PlaybackSnapshot snapshot;
   final String fmSource;
+  final double speed;
 
   bool get hasTrack => snapshot.current != null || snapshot.queue.isNotEmpty;
 
@@ -62,6 +64,7 @@ class PlayerView {
         objectOf(json['snapshot'], 'player.snapshot'),
       ),
       fmSource: json['fm_source'] as String? ?? '',
+      speed: (json['speed'] as num?)?.toDouble() ?? 1.0,
     );
   }
 }

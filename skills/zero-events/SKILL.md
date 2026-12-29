@@ -28,12 +28,12 @@ node "$skill_dir/scripts/ws.mjs" events.subscribe '{"after":"<cursor>"}'
 
 ## MCP 工具清单
 
-`zero mcp` 覆盖核心生命周期、账号热重载、播放控制、队列管理、设置、搜索、曲库、批量歌单操作、远端导入、歌名别名、歌词/语义标签与发现浏览（共 64 个工具）：
+`zero mcp` 覆盖核心生命周期、账号热重载、播放控制、队列管理、设置、搜索、曲库、批量歌单操作、远端导入、歌名别名、歌词/语义标签与发现浏览（共 65 个工具）：
 
 - **Core 与账号**：`zero_core_info`（只读）、`zero_core_shutdown`、`zero_auth_reload`
 - **播放状态与事件（只读）**：`zero_player_state`、`zero_player_queue`、`zero_events_read`
-- **播放控制与队列**：`zero_player_play`、`zero_player_fm`、`zero_player_like`、`zero_player_fm_trash`、`zero_player_enqueue`、`zero_player_insert_next`、`zero_player_pause`、`zero_player_resume`、`zero_player_toggle`、`zero_player_stop`、`zero_player_next`、`zero_player_prev`、`zero_player_seek`（支持绝对 `position_ms` 或相对 `delta_ms`）、`zero_player_volume`（支持 `volume` 与 `muted`）、`zero_player_mode`、`zero_player_queue_remove`、`zero_player_queue_move`、`zero_player_queue_clear`
-- **设置**：`zero_settings_get`（只读）、`zero_settings_set`（支持 `muted`、`auto_gain`、`local_first`、`desktop_notifications`、`quality`、`comp_db`、`song_comp_db`、`sleep_minutes`）
+- **播放控制与队列**：`zero_player_play`、`zero_player_fm`、`zero_player_like`、`zero_player_fm_trash`、`zero_player_enqueue`、`zero_player_insert_next`、`zero_player_pause`、`zero_player_resume`、`zero_player_toggle`、`zero_player_stop`、`zero_player_next`、`zero_player_prev`、`zero_player_seek`（支持绝对 `position_ms` 或相对 `delta_ms`）、`zero_player_volume`（支持 `volume` 与 `muted`）、`zero_player_speed`（设置 `0.5–2.0` 倍速）、`zero_player_mode`、`zero_player_queue_remove`、`zero_player_queue_move`、`zero_player_queue_clear`
+- **设置**：`zero_settings_get`（只读）、`zero_settings_set`（支持 `speed`、`muted`、`auto_gain`、`local_first`、`desktop_notifications`、`quality`、`comp_db`、`song_comp_db`、`sleep_minutes`）
 - **搜索、链接与曲库**：`zero_search_local`（只读）、`zero_search_query`（只读）、`zero_search_semantic`（只读）、`zero_source_open_link`（只读，单曲返回 `track_ref`，合集/收藏夹/稍后再看/主页/电台返回 `browse_ref`）、`zero_library_playlists`（只读）、`zero_library_songs`（只读）、`zero_library_alias_get`（只读）、`zero_library_alias_set`、`zero_library_lyrics_get`（只读）、`zero_library_tags_get`（只读）、`zero_library_tags_set`、`zero_library_tags_untagged`（只读）、`zero_library_tags_list`（只读）、`zero_library_batch`、`zero_library_batch_start`、`zero_library_remote`（只读）、`zero_library_import_remote`、`zero_library_import_browse`、`zero_library_refs`（只读）、`zero_library_refs_set`、`zero_library_create`、`zero_library_rename`、`zero_library_delete`、`zero_library_refresh`、`zero_library_unlock`
 - **电台、评论与浏览（只读）**：`zero_content_comments`、`zero_content_related`、`zero_browse_roots`、`zero_browse_page`、`zero_browse_parse`、`zero_browse_profiles`
 
@@ -60,6 +60,7 @@ zero rpc player.next
 zero rpc player.prev
 zero rpc player.seek '{"position_ms":30000}'
 zero rpc player.volume '{"volume":0.8}'
+zero rpc player.speed '{"speed":1.25}'
 zero rpc player.mode '{"mode":"shuffle"}'
 zero rpc player.fm '{"source":"netease"}'
 zero rpc player.like '{"like":true}'
@@ -71,7 +72,7 @@ zero stop
 
 - 外部进程（如 `zero login`、`zero sync`）更新或清除本地数据库中的账号登录态后，会自动尽力调用 `auth.reload` 通知运行中的 `zero daemon` 热重载会话；如需手动刷新也可直接调用 `zero rpc auth.reload` 或 MCP 工具 `zero_auth_reload`，返回 `{reloaded, accounts}`，无需重启守护进程。
 - 需要整理冗长的 B 站视频标题时，可用 `zero_library_alias_get` 查看曲目原标题与当前别名，用 `zero_library_alias_set` 设置简洁歌名别名（传 `custom_title: ""` 清除并恢复原标题）；别名会同步反映到 `library.songs`、`search.local`、`search.semantic`、`player.state`、MPRIS 与托盘标题。
-- 播放整张歌单或一组曲目可用 `zero_library_batch`（`action: "play" | "enqueue" | "next"`）；批量向本地/混合/云端歌单增删曲目可用 `zero_library_batch_start`（`action: "add" | "remove"`）；导入云端歌单/收藏夹/合集/稍后再看可先用 `zero_library_remote` 列出再用 `zero_library_import_remote` 导入；管理混合歌单引用用 `zero_library_refs` / `zero_library_refs_set`，将同步歌单解锁为本地歌单用 `zero_library_unlock`。
+- 播放整张歌单或一组曲目可用 `zero_library_batch`（`action: "play" | "enqueue" | "next"`）；批量向本地/混合/云端歌单增删曲目可用 `zero_library_batch_start`（`action: "add" | "remove"`，`target` 支持 `cloud:<source>:<remote_id>`，对本地远端歌单 ID 执行 `remove` 需显式传 `sync_cloud: true` 才回写平台）；创建/改名/删除云端歌单可用 `zero_library_create`（`kind: "cloud"`、`source`、可选 `private`）、`zero_library_rename`（`sync_cloud: true`）、`zero_library_delete`（默认仅删本地镜像，传 `sync_cloud: true` 删除平台自建歌单，传 `unsubscribe: true` 取消平台收藏/订阅）；导入云端歌单/收藏夹/合集/稍后再看可先用 `zero_library_remote` 列出再用 `zero_library_import_remote` 导入；管理混合歌单引用用 `zero_library_refs` / `zero_library_refs_set`，将同步歌单解锁为本地歌单用 `zero_library_unlock`。
 - 用户指定歌名时，先通过 `search.local` / `search.query` / `source.open_link` 查询并取返回的 `song_id`（曲目的 `id` 字段）或 `track_ref`，再调用 `player.play`；当 `source.open_link` 解析的是合集、收藏夹、稍后再看、UP 主主页或电台等浏览链接时，会返回 `kind: "browse"` 与 `browse_ref`，可直接交给 `browse.page` 或 `library.import_browse`。浏览歌单挑歌或冷启动即兴荐歌时，优先使用 `library.songs` 搭配 `compact: true`（仅回 `id/title/artist/duration_ms` 防大输出落盘）与 `sample: true`（支持省略 `playlist_id` 从全库随机抽样 30 首）。按队列索引播放、移动或移除时，从最新的 `player.queue` 取索引和 `queue_revision`。遇到冲突，重读队列并按原目标曲目重新定位。
 - 只发送用户要求的 Command。`player.play` 受理后返回 `request_id`、`started`、`state` 与目标 `track` 摘要；`player.insert_next` / `player.enqueue` 支持单曲或 `items` 数组批量按正序排歌，返回 `index`、`changed`、`track`/`tracks`、`play_mode`、`effective_next`、`consecutive_next` 与可选 `current_remaining_ms`，通常无需再额外调用一次 `player.state`。核对接下来要播的歌可直接用 `player.queue` 传 `from_current: true`。
 - **随机模式（`shuffle`）注意事项**：Zero 的 `shuffle` 是切入时一次性预洗牌队列，之后严格按队列索引线性推进；因此排在当前曲目后的多首歌本来就会按顺序连播，**切勿为保序而把 `shuffle` 切回其他模式**（退出 `shuffle` 会恢复洗牌前的原队列顺序，反而打散刚排好的歌）。播放状态变化对应 `playback.state` / `playback.failed`，进度跳转对应 `playback.seeked`。

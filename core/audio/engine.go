@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -35,6 +36,10 @@ const (
 	// loudnormFilter 是自动响度均衡的单遍滤镜：目标 -16 LUFS、真峰值 -1.5 dBTP。
 	// 单遍模式不需要预分析整首歌，代价是增益会随节目动态缓慢调整。
 	loudnormFilter = "loudnorm=I=-16:TP=-1.5:LRA=11"
+
+	minSpeed     = 0.5
+	maxSpeed     = 2.0
+	defaultSpeed = 1.0
 )
 
 type State = media.State
@@ -65,6 +70,9 @@ type Engine struct {
 	volume   float64
 	compDB   float64
 	autoGain bool
+	// speed 是用户期望的播放倍速（0.5–2.0），activeSpeed 是当前 ffmpeg 实例实际使用的倍速快照。
+	speed       float64
+	activeSpeed float64
 	// autoGainSupported 表示本机 ffmpeg 提供 loudnorm 滤镜；没有时开关会明确拒绝。
 	autoGainSupported bool
 	stream            Stream
@@ -104,6 +112,8 @@ func New() (*Engine, error) {
 		events:            make(chan Event, eventBuffer),
 		ffmpeg:            ffmpeg,
 		volume:            0.8,
+		speed:             defaultSpeed,
+		activeSpeed:       defaultSpeed,
 		state:             StateIdle,
 		autoGainSupported: detectLoudnorm(ffmpeg),
 	}, nil
@@ -138,6 +148,67 @@ func (e *Engine) SetAutoGain(enabled bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.autoGain = enabled && e.autoGainSupported
+}
+
+func clampSpeed(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return defaultSpeed
+	}
+	if v < minSpeed {
+		return minSpeed
+	}
+	if v > maxSpeed {
+		return maxSpeed
+	}
+	return v
+}
+
+// setSpeedOnly 只更新缓存倍速而不重启当前 ffmpeg，供 SessionEngine.Load 在切换曲目前应用。
+func (e *Engine) setSpeedOnly(speed float64) {
+	speed = clampSpeed(speed)
+	e.mu.Lock()
+	e.speed = speed
+	e.mu.Unlock()
+}
+
+// SetSpeed 设置播放倍速（0.5–2.0）；播放/暂停/缓冲中会自动从当前位置重启 ffmpeg 应用新倍速。
+func (e *Engine) SetSpeed(speed float64) {
+	_ = e.setSpeed(context.Background(), speed)
+}
+
+func (e *Engine) setSpeed(ctx context.Context, speed float64) error {
+	speed = clampSpeed(speed)
+	e.mu.Lock()
+	cur := e.speed
+	if cur <= 0 {
+		cur = defaultSpeed
+	}
+	if math.Abs(cur-speed) <= 1e-4 {
+		e.speed = speed
+		e.mu.Unlock()
+		return nil
+	}
+	state := e.state
+	s := e.stream
+	tag := e.tag
+	active := (state == StatePlaying || state == StatePaused || state == StateBuffering) && s.URL != ""
+	if !active {
+		e.speed = speed
+		e.mu.Unlock()
+		return nil
+	}
+	pos := e.positionLocked()
+	wasPaused := state == StatePaused
+	e.speed = speed
+	e.mu.Unlock()
+
+	duration := time.Duration(s.DurationMS) * time.Millisecond
+	if duration > 0 && pos > duration {
+		pos = duration
+	}
+	pos = s.ClampPosition(pos, true)
+	e.stopLocked()
+	return e.startLocked(ctx, s, pos, !wasPaused, tag)
 }
 
 // Events 返回事件通道。
@@ -238,8 +309,13 @@ func (e *Engine) startLocked(ctx context.Context, s Stream, seek time.Duration, 
 
 	e.mu.Lock()
 	autoGain := e.autoGain
+	speed := e.speed
+	if speed <= 0 {
+		speed = defaultSpeed
+	}
+	speed = clampSpeed(speed)
 	e.mu.Unlock()
-	args := ffmpegArgs(streamURL, seek, s.ClipEnd(), autoGain)
+	args := ffmpegArgs(streamURL, seek, s.ClipEnd(), autoGain, speed)
 
 	cmd := exec.CommandContext(ctx, e.ffmpeg, args...)
 	stdout, err := cmd.StdoutPipe()
@@ -281,6 +357,7 @@ func (e *Engine) startLocked(ctx context.Context, s Stream, seek time.Duration, 
 	e.player = player
 	e.gain = gain
 	e.seekBase = seek
+	e.activeSpeed = speed
 	e.state = state
 	e.tag = tag
 	volume := e.volume
@@ -485,16 +562,22 @@ func (e *Engine) Seek(ctx context.Context, pos time.Duration) error {
 	return e.startLocked(ctx, s, pos, !wasPaused, tag)
 }
 
-// Position 返回当前播放位置。
+// Position 返回当前播放位置（按当前 ffmpeg 实例的倍速折算回源文件时间轴）。
 func (e *Engine) Position() time.Duration {
 	e.mu.Lock()
-	gain := e.gain
-	base := e.seekBase
-	e.mu.Unlock()
-	if gain == nil {
-		return base
+	defer e.mu.Unlock()
+	return e.positionLocked()
+}
+
+func (e *Engine) positionLocked() time.Duration {
+	if e.gain == nil {
+		return e.seekBase
 	}
-	return base + time.Duration(gain.BytesRead()*int64(time.Second)/bytesPerSecond)
+	speed := e.activeSpeed
+	if speed <= 0 {
+		speed = defaultSpeed
+	}
+	return e.seekBase + time.Duration(float64(e.gain.BytesRead())*speed*float64(time.Second)/float64(bytesPerSecond))
 }
 
 // Duration 返回当前曲目总时长。
@@ -546,8 +629,13 @@ func (e *Engine) emit(tag string, ev Event) {
 }
 
 // ffmpegArgs 拼装解码参数；clipEnd > 0 时用 -t 把输出限制到区间末尾。
-// autoGain 打开时在解码后接 loudnorm，把曲目响度拉向统一目标。
-func ffmpegArgs(streamURL string, seek, clipEnd time.Duration, autoGain bool) []string {
+// speed 非 1.0 时在滤镜链前端串接 atempo 并按输出时长折算 -t；
+// autoGain 打开时接 loudnorm，把曲目响度拉向统一目标。
+func ffmpegArgs(streamURL string, seek, clipEnd time.Duration, autoGain bool, speed float64) []string {
+	if speed <= 0 {
+		speed = defaultSpeed
+	}
+	speed = clampSpeed(speed)
 	args := []string{
 		"-hide_banner", "-loglevel", "error", "-nostdin",
 	}
@@ -555,11 +643,22 @@ func ffmpegArgs(streamURL string, seek, clipEnd time.Duration, autoGain bool) []
 		args = append(args, "-ss", formatSeconds(seek))
 	}
 	args = append(args, "-i", streamURL)
+	var filters []string
+	if math.Abs(speed-defaultSpeed) > 1e-4 {
+		filters = append(filters, fmt.Sprintf("atempo=%.2f", speed))
+	}
 	if autoGain {
-		args = append(args, "-af", loudnormFilter)
+		filters = append(filters, loudnormFilter)
+	}
+	if len(filters) > 0 {
+		args = append(args, "-af", strings.Join(filters, ","))
 	}
 	if clipEnd > seek {
-		args = append(args, "-t", formatSeconds(clipEnd-seek))
+		dur := clipEnd - seek
+		if math.Abs(speed-defaultSpeed) > 1e-4 {
+			dur = time.Duration(float64(dur) / speed)
+		}
+		args = append(args, "-t", formatSeconds(dur))
 	}
 	args = append(args,
 		"-vn", "-f", "s16le", "-ac", strconv.Itoa(channelCount), "-ar", strconv.Itoa(sampleRate),

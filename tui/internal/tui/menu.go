@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sheyiyuan/zero-beat/core/app"
+	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
 	"github.com/sheyiyuan/zero-beat/tui/internal/keymap"
 )
@@ -77,6 +78,13 @@ const (
 	actRetryDownload
 	actRetryAllDownloads
 	actDismissFailedDownload
+	actSpeedCycle
+	actSpeedReset
+	actCreateCloudPlaylist
+	actPlaylistCloudRename
+	actPlaylistCloudDelete
+	actPlaylistCloudUnsubscribe
+	actCloudRemoveSong
 	actOpenBilibili = actOpenSource
 )
 
@@ -85,6 +93,7 @@ type menuItem struct {
 	hint     string
 	act      menuAct
 	index    int
+	sourceID source.ID
 	current  bool
 	disabled bool
 }
@@ -252,6 +261,9 @@ func (m *Model) applyMenu() (tea.Model, tea.Cmd) {
 
 func (m *Model) runMenuAction(menu menuState, item menuItem) (tea.Model, tea.Cmd) {
 	if cmd, handled := m.runHistoryMenuAction(menu, item); handled {
+		return m, cmd
+	}
+	if cmd, handled := m.runSpeedCloudMenuAction(menu, item); handled {
 		return m, cmd
 	}
 	switch item.act {

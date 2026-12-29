@@ -302,6 +302,25 @@ func (d *Daemon) handlePlayerRPC(req control.Invocation) {
 		}
 		d.syncSnapshot(d.session.Snapshot())
 		req.Respond(struct{}{}, nil)
+	case control.MethodPlayerSpeed:
+		var params struct {
+			Speed *float64 `json:"speed"`
+		}
+		if err := control.DecodeParams(req.Params, &params); err != nil {
+			req.Respond(nil, err)
+			return
+		}
+		if params.Speed == nil || math.IsNaN(*params.Speed) || math.IsInf(*params.Speed, 0) || *params.Speed < 0.5 || *params.Speed > 2.0 {
+			req.Respond(nil, control.InvalidParams("speed 必须在 0.5 到 2.0 之间"))
+			return
+		}
+		if err := d.session.SetSpeed(ctx, *params.Speed); err != nil {
+			req.Respond(nil, control.Failed(err))
+			return
+		}
+		after := d.session.Snapshot()
+		d.syncSnapshot(after)
+		req.Respond(map[string]any{"speed": normalizedSpeed(after.Player.Speed)}, nil)
 	case "player.mode":
 		var params struct {
 			Mode string `json:"mode"`
@@ -379,6 +398,13 @@ func (d *Daemon) handlePlayerRPC(req control.Invocation) {
 	}
 }
 
+func normalizedSpeed(v float64) float64 {
+	if v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 1.0
+	}
+	return v
+}
+
 func (d *Daemon) playerRPCSnapshot() map[string]any {
 	snap := d.session.Snapshot()
 	st := snap.Player
@@ -390,6 +416,7 @@ func (d *Daemon) playerRPCSnapshot() map[string]any {
 		"duration_ms": st.Duration.Milliseconds(),
 		"mode":        eventPlayMode(st.Mode),
 		"volume":      st.Volume,
+		"speed":       normalizedSpeed(st.Speed),
 		"muted":       st.Muted,
 		"playlist_id": d.playingPlaylist(),
 		"fm_source":   string(snap.FMSource),
@@ -442,8 +469,9 @@ func (d *Daemon) playbackSettingsFields() map[string]any {
 		sleepUntil = st.SleepUntil.UTC().Format(time.RFC3339Nano)
 	}
 	return map[string]any{
-		"volume":              st.Volume,
-		"muted":               st.Muted,
+		"volume":                st.Volume,
+		"speed":                 normalizedSpeed(st.Speed),
+		"muted":                 st.Muted,
 		"quality":             qualityName(st.Quality),
 		"auto_gain":           st.AutoGain,
 		"auto_gain_supported":   d.autoGainSupported(),
@@ -464,6 +492,7 @@ func (d *Daemon) handleSettingsSet(ctx context.Context, raw json.RawMessage) (an
 		Key                  string          `json:"key"`
 		Value                json.RawMessage `json:"value"`
 		DesktopNotifications json.RawMessage `json:"desktop_notifications"`
+		Speed                json.RawMessage `json:"speed"`
 	}
 	if err := control.DecodeParams(raw, &params); err != nil {
 		return nil, err
@@ -471,6 +500,10 @@ func (d *Daemon) handleSettingsSet(ctx context.Context, raw json.RawMessage) (an
 	if params.Key == "" && len(params.DesktopNotifications) > 0 {
 		params.Key = "desktop_notifications"
 		params.Value = params.DesktopNotifications
+	}
+	if params.Key == "" && len(params.Speed) > 0 {
+		params.Key = "speed"
+		params.Value = params.Speed
 	}
 	if len(params.Value) == 0 || bytes.Equal(bytes.TrimSpace(params.Value), []byte("null")) {
 		return nil, control.InvalidParams("缺少设置值")
@@ -516,12 +549,19 @@ func (d *Daemon) handleSettingsSet(ctx context.Context, raw json.RawMessage) (an
 		if err := features.PlaybackSetting(ctx, "quality", float64(q)); err != nil {
 			return nil, control.Failed(err)
 		}
-	case "comp_db", "song_comp_db", "sleep_minutes", "sleep":
+	case "comp_db", "song_comp_db", "sleep_minutes", "sleep", "speed":
 		var value float64
-		if json.Unmarshal(params.Value, &value) != nil {
+		if json.Unmarshal(params.Value, &value) != nil || math.IsNaN(value) || math.IsInf(value, 0) {
 			return nil, control.InvalidParams("设置值必须是数字")
 		}
 		switch params.Key {
+		case "speed":
+			if value < 0.5 || value > 2.0 {
+				return nil, control.InvalidParams("speed 必须在 0.5 到 2.0 之间")
+			}
+			if err := features.PlaybackSetting(ctx, "speed", value); err != nil {
+				return nil, control.Failed(err)
+			}
 		case "comp_db":
 			if value < -20 || value > 12 {
 				return nil, control.InvalidParams("全局音量补偿必须在 -20 到 12 dB 之间")

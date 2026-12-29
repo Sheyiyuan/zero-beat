@@ -45,6 +45,7 @@ type Engine interface {
 	SetCompensationDB(ctx context.Context, playbackID string, db float64) error
 	SetAutoGain(ctx context.Context, playbackID string, on bool) error
 	AutoGainSupported() bool
+	SetSpeed(ctx context.Context, playbackID string, speed float64) error
 	Position() time.Duration
 	Duration() time.Duration
 	State() media.State

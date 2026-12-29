@@ -42,9 +42,11 @@ func (s *Session) Play(ctx context.Context, in PlayInput) (Accepted, error) {
 		if plID == "" {
 			plID = s.currentPlaylistID()
 		}
+		s.saveCurrentProgress()
 		s.onActivitySkip("switch", "explicit_play")
-		s.onActivityStartPlay(song, plID, origin, in.StartAt, false)
-		req := s.startPlay(song, in.StartAt, 0, PlayIntent{PlayWhenReady: true})
+		startAt := s.resolveAutoResume(song, in.StartAt)
+		s.onActivityStartPlay(song, plID, origin, startAt, false)
+		req := s.startPlay(song, startAt, 0, PlayIntent{PlayWhenReady: true})
 		out = Accepted{RequestID: req, Started: true}
 		return nil
 	})
@@ -58,8 +60,9 @@ func (s *Session) Toggle(ctx context.Context) (Accepted, error) {
 		if _, ok := s.ctrl.Current(); !ok {
 			if song, ok := s.resumeTarget(); ok {
 				s.autoHold.Store(false)
-				s.onActivityStartPlay(song, s.currentPlaylistID(), "resume", 0, false)
-				out.RequestID = s.startPlay(song, 0, 0, PlayIntent{PlayWhenReady: true})
+				startAt := s.resolveAutoResume(song, 0)
+				s.onActivityStartPlay(song, s.currentPlaylistID(), "resume", startAt, false)
+				out.RequestID = s.startPlay(song, startAt, 0, PlayIntent{PlayWhenReady: true})
 				out.Started = true
 			}
 			return nil
@@ -68,6 +71,7 @@ func (s *Session) Toggle(ctx context.Context) (Accepted, error) {
 			if s.intent.PlayWhenReady {
 				s.adapt.Pause()
 				s.setPlaybackState(media.StatePaused)
+				s.saveCurrentProgress()
 				s.onActivityPause("user_pause")
 			} else {
 				s.adapt.Resume()
@@ -81,6 +85,7 @@ func (s *Session) Toggle(ctx context.Context) (Accepted, error) {
 		out.RequestID = s.ctrl.Export().Request
 		switch res.Action {
 		case player.TogglePaused:
+			s.saveCurrentProgress()
 			s.onActivityPause("user_pause")
 			s.publish()
 		case player.ToggleResumed:
@@ -92,12 +97,13 @@ func (s *Session) Toggle(ctx context.Context) (Accepted, error) {
 				return nil
 			}
 			s.autoHold.Store(false)
+			startAt := s.resolveAutoResume(res.Song, res.StartAt)
 			if s.activity != nil && s.activity.HasActivePlay() && s.activity.ActiveSongID() == store.NormalizeSong(res.Song).ID {
 				s.onActivityResume()
 			} else {
-				s.onActivityStartPlay(res.Song, s.currentPlaylistID(), "resume", res.StartAt, false)
+				s.onActivityStartPlay(res.Song, s.currentPlaylistID(), "resume", startAt, false)
 			}
-			out.RequestID = s.startPlay(res.Song, res.StartAt, 0, PlayIntent{PlayWhenReady: true})
+			out.RequestID = s.startPlay(res.Song, startAt, 0, PlayIntent{PlayWhenReady: true})
 			out.Started = true
 		case player.ToggleBusy:
 			s.setNotice("正在缓冲，请稍候", "info")
@@ -126,6 +132,7 @@ func (s *Session) Pause(ctx context.Context) error {
 			s.clearNotice()
 		}
 		s.onActivityPause("user_pause")
+		s.saveCurrentProgress()
 		s.ctrl.Persist()
 		s.publish()
 		return nil
@@ -164,6 +171,9 @@ func (s *Session) Resume(ctx context.Context) error {
 		at := s.ctrl.Position()
 		if at <= 0 {
 			at = s.ctrl.Export().ResumeAt
+		}
+		if at <= 0 {
+			at = s.resolveAutoResume(song, 0)
 		}
 		if s.activity != nil && s.activity.HasActivePlay() && s.activity.ActiveSongID() == store.NormalizeSong(song).ID {
 			s.onActivityResume()
@@ -223,11 +233,13 @@ func (s *Session) skip(ctx context.Context, next bool) (Accepted, error) {
 			dir = "prev"
 		}
 		if next && s.fmSource != "" && s.ctrl.Mode() != player.ModeLoopOne && s.ctrl.Index() >= len(s.ctrl.Queue())-1 {
+			s.saveCurrentProgress()
 			s.onActivitySkip(dir, "user_skip")
 			s.maybeRefillFM(true)
 			out = Accepted{RequestID: s.ctrl.Export().Request}
 			return nil
 		}
+		s.saveCurrentProgress()
 		var (
 			song store.Song
 			ok   bool
@@ -253,9 +265,10 @@ func (s *Session) skip(ctx context.Context, next bool) (Accepted, error) {
 		if s.fmSource != "" {
 			origin = "fm"
 		}
-		s.onActivityStartPlay(song, s.currentPlaylistID(), origin, 0, false)
+		startAt := s.resolveAutoResume(song, 0)
+		s.onActivityStartPlay(song, s.currentPlaylistID(), origin, startAt, false)
 		out = Accepted{
-			RequestID: s.startPlay(song, 0, 0, PlayIntent{PlayWhenReady: true}),
+			RequestID: s.startPlay(song, startAt, 0, PlayIntent{PlayWhenReady: true}),
 			Started:   true,
 		}
 		return nil
@@ -334,6 +347,8 @@ func (s *Session) SetMode(ctx context.Context, mode player.Mode) error {
 // Stop cancels pending resolution and preserves the queue for an explicit resume.
 func (s *Session) Stop(ctx context.Context) error {
 	return s.call(ctx, func() error {
+		s.saveCurrentProgress()
+		s.pendingResumeNotice = ""
 		s.onActivityStop("user_stop")
 		s.intent.PlayWhenReady = false
 		s.playWhenReady = false
@@ -389,6 +404,7 @@ func (s *Session) RemoveAt(ctx context.Context, index int) error {
 			return ErrNotFound
 		}
 		if res.RemovingCurrent {
+			s.saveCurrentProgress()
 			s.onActivityStop("removed_from_queue")
 			s.invalidatePlayback(true)
 			if res.Empty {
@@ -497,9 +513,11 @@ func (s *Session) playReplacingQueue(in PlayInput) (int, error) {
 	if plID == "" {
 		plID = s.currentPlaylistID()
 	}
+	s.saveCurrentProgress()
 	s.onActivitySkip("switch", "explicit_play")
-	s.onActivityStartPlay(current, plID, origin, in.StartAt, false)
-	req := s.startPlay(current, in.StartAt, 0, PlayIntent{PlayWhenReady: true})
+	startAt := s.resolveAutoResume(current, in.StartAt)
+	s.onActivityStartPlay(current, plID, origin, startAt, false)
+	req := s.startPlay(current, startAt, 0, PlayIntent{PlayWhenReady: true})
 	s.ctrl.Persist()
 	return req, nil
 }

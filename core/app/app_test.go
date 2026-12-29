@@ -247,6 +247,21 @@ func TestPreferencesAutoGainAndSongComp(t *testing.T) {
 	if got := New(nil, st, nil).SongCompDB("song-1"); got != -1.5 {
 		t.Fatalf("单曲补偿未持久化，实际 %v", got)
 	}
+	if got := svc.PlaybackSpeed(); got != 1.0 {
+		t.Fatalf("默认倍速应为 1.0，实际 %v", got)
+	}
+	svc.SaveSpeed(1.25)
+	if got := New(nil, st, nil).PlaybackSpeed(); got != 1.25 {
+		t.Fatalf("倍速未持久化，实际 %v", got)
+	}
+	svc.SaveSpeed(3.0)
+	if got := New(nil, st, nil).Preferences().Speed; got != 2.0 {
+		t.Fatalf("高越界倍速应夹断为 2.0，实际 %v", got)
+	}
+	svc.SaveSpeed(0.1)
+	if got := New(nil, st, nil).Preferences().Speed; got != 0.5 {
+		t.Fatalf("低越界倍速应夹断为 0.5，实际 %v", got)
+	}
 }
 
 func TestPlaylistOpsAndQueueSave(t *testing.T) {

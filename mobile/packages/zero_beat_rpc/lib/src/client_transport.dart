@@ -166,6 +166,12 @@ extension _RpcClientTransport on RpcClient {
           params['enabled'] == true,
         );
         return <String, Object?>{};
+      case RpcMethod.engineSpeed:
+        await host.speed(
+          params['playback_id']?.toString() ?? '',
+          (params['speed'] as num?)?.toDouble() ?? 1.0,
+        );
+        return <String, Object?>{};
       case RpcMethod.engineState:
         return host.reportState().toJson();
       default:

@@ -158,16 +158,32 @@ class PlaylistRow extends ConsumerStatefulWidget {
 
 class _PlaylistRowState extends ConsumerState<PlaylistRow> {
   bool _dismissed = false;
+  RemotePlaylistDeleteMode _pendingDeleteMode =
+      RemotePlaylistDeleteMode.localOnly;
+
+  Future<bool> _confirmDismiss() async {
+    if (widget.playlist.kind == PlaylistKind.valueRemote) {
+      final mode = await confirmDeleteRemotePlaylist(context, widget.playlist);
+      if (mode == null) return false;
+      _pendingDeleteMode = mode;
+      return true;
+    }
+    return confirmDeletePlaylist(context, widget.playlist);
+  }
 
   Future<void> _delete() async {
     setState(() => _dismissed = true);
     var deleted = false;
     await perform(context, () async {
       final api = ref.read(coreApiProvider);
-      await api.editPlaylist('delete', widget.playlist.id);
-      if (Platform.isAndroid &&
-          widget.playlist.rootPath.startsWith('content://')) {
-        await AndroidStorage.releaseUnused(api, widget.playlist.rootPath);
+      if (widget.playlist.kind == PlaylistKind.valueRemote) {
+        await deletePlaylistWithMode(api, widget.playlist, _pendingDeleteMode);
+      } else {
+        await api.deletePlaylist(widget.playlist.id);
+        if (Platform.isAndroid &&
+            widget.playlist.rootPath.startsWith('content://')) {
+          await AndroidStorage.releaseUnused(api, widget.playlist.rootPath);
+        }
       }
       deleted = true;
     });
@@ -185,7 +201,7 @@ class _PlaylistRowState extends ConsumerState<PlaylistRow> {
     return Dismissible(
       key: ValueKey('playlist-dismiss-${widget.playlist.id}'),
       direction: DismissDirection.endToStart,
-      confirmDismiss: (_) => confirmDeletePlaylist(context, widget.playlist),
+      confirmDismiss: (_) => _confirmDismiss(),
       onDismissed: (_) => _delete(),
       background: Container(
         color: context.zero.danger,
@@ -246,64 +262,7 @@ class _PlaylistRowState extends ConsumerState<PlaylistRow> {
 Future<void> showCreatePlaylistDialog(
   BuildContext context,
   WidgetRef ref,
-) async {
-  final controller = TextEditingController();
-  var localOnly = false;
-  final result = await showDialog<({String title, bool localOnly})>(
-    context: context,
-    builder: (dialogContext) => StatefulBuilder(
-      builder: (dialogContext, setDialogState) => AlertDialog(
-        title: const Text('新建歌单'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              controller: controller,
-              autofocus: true,
-              decoration: const InputDecoration(hintText: '输入歌单名称'),
-              onSubmitted: (v) => Navigator.pop(
-                dialogContext,
-                (title: v.trim(), localOnly: localOnly),
-              ),
-            ),
-            const SizedBox(height: 8),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              value: localOnly,
-              onChanged: (v) => setDialogState(() => localOnly = v ?? false),
-              title: const Text('仅保存在本机'),
-              subtitle: const Text('不参与曲库同步，仅当前设备可见'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(
-              dialogContext,
-              (title: controller.text.trim(), localOnly: localOnly),
-            ),
-            child: const Text('创建'),
-          ),
-        ],
-      ),
-    ),
-  );
-  await Future<void>.delayed(const Duration(milliseconds: 250));
-  controller.dispose();
-  if (result == null || result.title.isEmpty || !context.mounted) return;
-  await perform(context, () async {
-    await ref
-        .read(coreApiProvider)
-        .createPlaylist(result.title, localOnly: result.localOnly);
-  });
-  if (context.mounted) ref.read(libraryProvider.notifier).reload();
-}
+) => showCreatePlaylistFlow(context, ref);
 
 Future<void> addLocalFolderAction(BuildContext context, WidgetRef ref) async {
   await perform(context, () async {
@@ -342,7 +301,7 @@ Future<void> showLibraryCreateSheet(BuildContext context, WidgetRef ref) async {
             key: const ValueKey('library-add-create'),
             leading: const Icon(AppIcons.addToPlaylist),
             title: const Text('新建歌单'),
-            subtitle: const Text('创建本地歌单，可选仅保存在本机'),
+            subtitle: const Text('创建本地歌单，或新建网易云 / B 站云端歌单'),
             onTap: () => Navigator.pop(sheetContext, 'create'),
           ),
           ListTile(

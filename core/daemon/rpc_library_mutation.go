@@ -289,6 +289,8 @@ func runLibraryMutation(ctx context.Context, method string, p rpcLibraryParams, 
 	case "library.create":
 		var created store.Playlist
 		switch {
+		case p.Kind == "cloud":
+			created, err = svc.CreateCloudPlaylist(ctx, source.ID(strings.TrimSpace(p.Source)), requestedTitle, p.Private)
 		case p.Kind == "mixin":
 			created, err = svc.CreateMixin(requestedTitle, p.Refs)
 		case p.Local:
@@ -298,16 +300,51 @@ func runLibraryMutation(ctx context.Context, method string, p rpcLibraryParams, 
 		}
 		id = created.ID
 		if err == nil && len(initialSongs) > 0 {
-			_, err = svc.AddSongsToPlaylist(created.ID, initialSongs)
+			if p.Kind == "cloud" {
+				for _, song := range initialSongs {
+					if addErr := svc.AddToCloudPlaylist(ctx, song, created.RemoteID); addErr != nil {
+						err = addErr
+						break
+					}
+					_ = svc.AddSongToPlaylist(created.ID, song)
+				}
+			} else {
+				_, err = svc.AddSongsToPlaylist(created.ID, initialSongs)
+			}
 		}
 	case "library.remove_song":
-		err = svc.RemoveSongFromPlaylist(id, strings.TrimSpace(p.SongID))
+		songID := strings.TrimSpace(p.SongID)
+		if p.SyncCloud && old.playlist.Kind == store.PlaylistKindRemote {
+			song, serr := st.Song(songID)
+			if serr != nil {
+				if errors.Is(serr, store.ErrNotFound) {
+					song = store.Song{ID: songID}
+				} else {
+					err = serr
+				}
+			}
+			if err == nil {
+				err = svc.RemoveSongFromCloudMirror(ctx, id, song)
+			}
+		} else {
+			err = svc.RemoveSongFromPlaylist(id, songID)
+		}
 	case "library.rename":
 		if old.playlist.Title != requestedTitle {
-			err = svc.RenamePlaylist(id, requestedTitle)
+			if p.SyncCloud && old.playlist.Kind == store.PlaylistKindRemote {
+				_, err = svc.RenameCloudPlaylist(ctx, id, requestedTitle)
+			} else {
+				err = svc.RenamePlaylist(id, requestedTitle)
+			}
 		}
 	case "library.delete":
-		err = svc.DeletePlaylistCompletely(id)
+		if (p.SyncCloud || p.Unsubscribe) && old.playlist.Kind == store.PlaylistKindRemote {
+			err = svc.DeleteCloudPlaylist(ctx, id, p.Unsubscribe)
+		} else if p.Unsubscribe && old.playlist.Kind != store.PlaylistKindRemote {
+			err = errors.New("只有远端歌单支持取消收藏")
+		} else {
+			err = svc.DeletePlaylistCompletely(id)
+		}
 	case "library.unlock":
 		_, err = svc.UnlockPlaylist(id)
 	case "library.refs.set":

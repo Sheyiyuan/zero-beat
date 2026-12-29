@@ -520,14 +520,19 @@ func playerJSON(snap session.Snapshot) (any, error) {
 		s := snap.PlaybackID
 		id = &s
 	}
+	speed := snap.Player.Speed
+	if speed <= 0 {
+		speed = 1.0
+	}
 	return struct {
 		PlaybackID    *string         `json:"playback_id"`
 		PlayWhenReady bool            `json:"play_when_ready"`
 		Notice        string          `json:"notice"`
 		NoticeLevel   string          `json:"notice_level"`
 		FMSource      string          `json:"fm_source"`
+		Speed         float64         `json:"speed"`
 		Snapshot      json.RawMessage `json:"snapshot"`
-	}{id, snap.PlayWhenReady, snap.Notice, snap.NoticeLevel, string(snap.FMSource), raw}, nil
+	}{id, snap.PlayWhenReady, snap.Notice, snap.NoticeLevel, string(snap.FMSource), speed, raw}, nil
 }
 
 func mapSessionErr(err error) *errorBody {

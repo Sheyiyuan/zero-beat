@@ -24,12 +24,16 @@ const (
 	promptAddFolder
 	promptNewLocalOnly
 	promptSetFolderRoot
+	promptCreateCloudPlaylist
+	promptRenameCloudPlaylist
+	promptDeleteCloudPlaylist
+	promptUnsubscribeCloudPlaylist
 )
 
 func (m *Model) beginPrompt(kind promptKind) {
 	m.prompt = kind
 	m.promptInput = ""
-	if kind == promptRenamePlaylist {
+	if kind == promptRenamePlaylist || kind == promptRenameCloudPlaylist {
 		if p, ok := m.currentPlaylist(); ok {
 			m.promptInput = p.Title
 		}
@@ -52,6 +56,7 @@ func (m *Model) handlePromptKey(key tea.Key) (tea.Model, tea.Cmd) {
 		m.promptInput = ""
 		m.pendingAddSongs = nil
 		m.pendingDownloadID = ""
+		m.pendingCloudSource = ""
 		return m, nil
 	case tea.KeyEnter:
 		return m, m.commitPrompt()
@@ -78,6 +83,8 @@ func (m *Model) commitPrompt() tea.Cmd {
 	m.promptInput = ""
 	downloadID := m.pendingDownloadID
 	m.pendingDownloadID = ""
+	cloudSrc := m.pendingCloudSource
+	m.pendingCloudSource = ""
 	if !m.isDaemonClient() && m.store == nil {
 		return nil
 	}
@@ -232,6 +239,8 @@ func (m *Model) commitPrompt() tea.Cmd {
 		return m.removeDownloadRecord(downloadID)
 	case promptDeleteDownload:
 		return m.deleteDownloadFile(downloadID)
+	case promptCreateCloudPlaylist, promptRenameCloudPlaylist, promptDeleteCloudPlaylist, promptUnsubscribeCloudPlaylist:
+		return m.commitCloudPrompt(kind, input, cloudSrc)
 	}
 	return nil
 }
@@ -275,5 +284,5 @@ func (m *Model) promptLine() string {
 		}
 		return "删除本地文件？enter 确认 · esc 取消"
 	}
-	return ""
+	return m.cloudPromptLine()
 }

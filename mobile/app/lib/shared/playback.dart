@@ -128,6 +128,7 @@ PlayerView playerView({
   String? playbackId,
   PlaybackMode mode = PlaybackMode.valueListLoop,
   String fmSource = '',
+  double speed = 1.0,
 }) {
   return PlayerView(
     playbackId: playbackId,
@@ -135,6 +136,7 @@ PlayerView playerView({
     notice: notice,
     noticeLevel: noticeLevel ?? (notice.isEmpty ? '' : 'info'),
     fmSource: fmSource,
+    speed: speed,
     snapshot: PlaybackSnapshot(
       queue: queue,
       index: index,
@@ -163,6 +165,7 @@ PlayerView playerViewWithVolume(PlayerView view, double volume) {
     notice: view.notice,
     noticeLevel: view.noticeLevel,
     fmSource: view.fmSource,
+    speed: view.speed,
     snapshot: PlaybackSnapshot(
       queue: snapshot.queue,
       index: snapshot.index,

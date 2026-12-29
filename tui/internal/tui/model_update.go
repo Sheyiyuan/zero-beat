@@ -42,6 +42,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if cmd, handled := m.handleFeedbackMsg(msg); handled {
 		return m, cmd
 	}
+	if cmd, handled := m.handleSpeedCloudMsg(msg); handled {
+		return m, cmd
+	}
 	// 歌词来源浮层的异步结果先归它，其余消息继续走常规分支。
 	if cmd, handled := m.handleLyricBindMsg(msg); handled {
 		return m, cmd

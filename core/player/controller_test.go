@@ -20,12 +20,13 @@ type fakeEngine struct {
 	comp     float64
 	autoGain bool
 	autoOK   bool
+	speed    float64
 	events   chan audio.Event
 	paused   bool
 }
 
 func newFakeEngine() *fakeEngine {
-	return &fakeEngine{state: audio.StateIdle, events: make(chan audio.Event), autoOK: true}
+	return &fakeEngine{state: audio.StateIdle, events: make(chan audio.Event), autoOK: true, speed: 1.0}
 }
 func (f *fakeEngine) Events() <-chan audio.Event  { return f.events }
 func (f *fakeEngine) State() audio.State          { return f.state }
@@ -33,6 +34,7 @@ func (f *fakeEngine) SetVolume(v float64)         { f.volume = v }
 func (f *fakeEngine) SetCompensationDB(v float64) { f.comp = v }
 func (f *fakeEngine) SetAutoGain(v bool)          { f.autoGain = v }
 func (f *fakeEngine) AutoGainSupported() bool     { return f.autoOK }
+func (f *fakeEngine) SetSpeed(v float64)          { f.speed = v }
 func (f *fakeEngine) Pause()                      { f.state = audio.StatePaused }
 func (f *fakeEngine) Resume()                     { f.state = audio.StatePlaying }
 func (f *fakeEngine) Stop()                       { f.state = audio.StateIdle; f.stream = audio.Stream{} }
@@ -364,6 +366,22 @@ func TestControllerCompensationAndAutoGain(t *testing.T) {
 	eng.autoOK = false
 	if c.SetAutoGain(true) {
 		t.Fatal("引擎不支持 loudnorm 时应返回 false")
+	}
+
+	if c.Speed() != 1.0 {
+		t.Fatalf("默认倍速应为 1.0，实际 %v", c.Speed())
+	}
+	c.SetSpeed(1.5)
+	if c.Speed() != 1.5 || eng.speed != 1.5 {
+		t.Fatalf("设置倍速 1.5 失败: state=%v engine=%v", c.Speed(), eng.speed)
+	}
+	c.SetSpeed(0.1)
+	if c.Speed() != 0.5 || eng.speed != 0.5 {
+		t.Fatalf("低越界倍速应夹断为 0.5: state=%v engine=%v", c.Speed(), eng.speed)
+	}
+	c.SetSpeed(5.0)
+	if c.Speed() != 2.0 || eng.speed != 2.0 {
+		t.Fatalf("高越界倍速应夹断为 2.0: state=%v engine=%v", c.Speed(), eng.speed)
 	}
 }
 

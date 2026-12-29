@@ -332,6 +332,7 @@ type daemonPlayerState struct {
 	DurationMS           int64           `json:"duration_ms"`
 	Mode                 string          `json:"mode"`
 	Volume               float64         `json:"volume"`
+	Speed                float64         `json:"speed"`
 	Muted                bool            `json:"muted"`
 	DesktopNotifications *bool           `json:"desktop_notifications,omitempty"`
 	PlaylistID           string          `json:"playlist_id"`
@@ -356,6 +357,7 @@ type daemonQueuePage struct {
 
 type daemonSettings struct {
 	Volume            float64 `json:"volume"`
+	Speed             float64 `json:"speed"`
 	Muted             bool    `json:"muted"`
 	Quality           string  `json:"quality"`
 	AutoGain             bool    `json:"auto_gain"`

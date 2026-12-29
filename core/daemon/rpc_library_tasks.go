@@ -260,11 +260,12 @@ func runLibraryBatchTask(ctx context.Context, p rpcLibraryParams, svc *app.Servi
 		target = snap.playlist
 		before = append(before, snap)
 	}
-	cloudSource, remoteID, cloud := batchCloudTarget(p.Target, target)
-	cloud = cloud && p.Action == "add"
+	cloudSource, remoteID, isCloudTarget := batchCloudTarget(p.Target, target)
+	isCloudAdd := isCloudTarget && p.Action == "add"
+	isCloudRemove := isCloudTarget && p.Action == "remove" && (strings.HasPrefix(p.Target, "cloud:") || p.SyncCloud)
 	if strings.HasPrefix(p.Target, "cloud:") {
-		if !cloud {
-			return batch, nil, errors.New("云端歌单仅支持添加同源歌曲")
+		if !isCloudAdd && !isCloudRemove {
+			return batch, nil, errors.New("云端歌单标识无效或不支持该批量操作")
 		}
 		playlists, listErr := st.ListPlaylists()
 		if listErr != nil {
@@ -290,7 +291,7 @@ func runLibraryBatchTask(ctx context.Context, p rpcLibraryParams, svc *app.Servi
 		}
 		var opErr error
 		switch {
-		case cloud:
+		case isCloudAdd:
 			opErr = batchRemoteWrite(ctx, svc, cloudSource, remoteID, song)
 			if opErr == nil {
 				for _, saved := range before {
@@ -299,6 +300,8 @@ func runLibraryBatchTask(ctx context.Context, p rpcLibraryParams, svc *app.Servi
 					}
 				}
 			}
+		case isCloudRemove:
+			opErr = svc.RemoveFromCloudPlaylist(ctx, cloudSource, remoteID, song)
 		case p.Action == "add":
 			opErr = svc.AddSongToPlaylist(target.ID, song)
 		default:
@@ -314,12 +317,16 @@ func runLibraryBatchTask(ctx context.Context, p rpcLibraryParams, svc *app.Servi
 		}
 	}
 	var changes []rpcLibraryChange
-	if cloud && len(batch.Succeeded) > 0 {
+	if (isCloudAdd || isCloudRemove) && len(batch.Succeeded) > 0 {
 		if target.ID == "" {
 			target.ID = p.Target
 		}
 		target.Count = len(batch.Succeeded)
-		changes = append(changes, rpcLibraryChange{"cloud_tracks_added", target})
+		actionName := "cloud_tracks_added"
+		if isCloudRemove {
+			actionName = "cloud_tracks_removed"
+		}
+		changes = append(changes, rpcLibraryChange{actionName, target})
 	}
 	for _, snapshot := range before {
 		current, snapErr := readRPCLibrarySnapshot(st, snapshot.playlist.ID, true)

@@ -4,6 +4,7 @@ abstract final class RpcMethod {
   static const cancel = 'core.cancel';
   static const playlists = 'library.playlists';
   static const songs = 'library.songs';
+  static const removeSong = 'library.remove_song';
   static const tagsList = 'library.tags.list';
   static const tagsGet = 'library.tags.get';
   static const playlistManage = 'library.playlist.manage';
@@ -35,6 +36,7 @@ abstract final class RpcMethod {
   static const playerLike = 'player.like';
   static const playerLikeStatus = 'player.like_status';
   static const playerFmTrash = 'player.fm_trash';
+  static const playerSpeed = 'player.speed';
   static const historyRecent = 'history.recent';
   static const historyEvents = 'history.events';
   static const historyStats = 'history.stats';
@@ -47,6 +49,7 @@ abstract final class RpcMethod {
   static const engineVolume = 'engine.volume';
   static const engineComp = 'engine.comp';
   static const engineAutoGain = 'engine.auto_gain';
+  static const engineSpeed = 'engine.speed';
   static const engineState = 'engine.state';
   static const enginePosition = 'engine.position';
   static const engineEnded = 'engine.ended';

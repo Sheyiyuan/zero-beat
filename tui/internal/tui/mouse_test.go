@@ -32,6 +32,7 @@ func (f *mouseFakeEngine) SetVolume(float64)          {}
 func (f *mouseFakeEngine) SetCompensationDB(float64)  {}
 func (f *mouseFakeEngine) SetAutoGain(bool)           {}
 func (f *mouseFakeEngine) AutoGainSupported() bool    { return true }
+func (f *mouseFakeEngine) SetSpeed(float64)           {}
 func (f *mouseFakeEngine) Pause()                     { f.state = media.StatePaused }
 func (f *mouseFakeEngine) Resume()                    { f.state = media.StatePlaying }
 func (f *mouseFakeEngine) Stop()                      { f.state = media.StateIdle }

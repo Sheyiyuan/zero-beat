@@ -18,7 +18,7 @@ func argValue(args []string, flag string) string {
 }
 
 func TestFFmpegArgsWithClip(t *testing.T) {
-	args := ffmpegArgs("http://stream", 30*time.Second, 90*time.Second, false)
+	args := ffmpegArgs("http://stream", 30*time.Second, 90*time.Second, false, 1.0)
 	if got := argValue(args, "-ss"); got != "30.000" {
 		t.Fatalf("-ss = %q，期望 30.000: %v", got, args)
 	}
@@ -28,7 +28,7 @@ func TestFFmpegArgsWithClip(t *testing.T) {
 }
 
 func TestFFmpegArgsWithoutEnd(t *testing.T) {
-	args := ffmpegArgs("http://stream", 30*time.Second, 0, false)
+	args := ffmpegArgs("http://stream", 30*time.Second, 0, false, 1.0)
 	if got := argValue(args, "-t"); got != "" {
 		t.Fatalf("没有区间终点时不应有 -t: %v", args)
 	}
@@ -38,7 +38,7 @@ func TestFFmpegArgsWithoutEnd(t *testing.T) {
 }
 
 func TestFFmpegArgsWithAutoGain(t *testing.T) {
-	args := ffmpegArgs("http://stream", 0, 0, true)
+	args := ffmpegArgs("http://stream", 0, 0, true, 1.0)
 	if got := argValue(args, "-af"); got != loudnormFilter {
 		t.Fatalf("-af = %q，期望 %q: %v", got, loudnormFilter, args)
 	}
@@ -75,7 +75,7 @@ func TestFFmpegClipProducesExactDuration(t *testing.T) {
 	if err := os.WriteFile(input, testWAV(5), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	args := ffmpegArgs(input, 1*time.Second, 3*time.Second, false)
+	args := ffmpegArgs(input, 1*time.Second, 3*time.Second, false, 1.0)
 	out, err := exec.Command(ffmpeg, args...).Output()
 	if err != nil {
 		t.Fatalf("ffmpeg 失败: %v", err)
@@ -99,7 +99,7 @@ func TestFFmpegAutoGainProducesAudio(t *testing.T) {
 	if err := os.WriteFile(input, testWAV(3), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.Command(ffmpeg, ffmpegArgs(input, 0, 0, true)...).Output()
+	out, err := exec.Command(ffmpeg, ffmpegArgs(input, 0, 0, true, 1.0)...).Output()
 	if err != nil {
 		t.Fatalf("带 loudnorm 的 ffmpeg 失败: %v", err)
 	}

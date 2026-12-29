@@ -13,6 +13,7 @@ import '../app/theme.dart';
 import '../platform/storage.dart';
 import '../shared/song_tile.dart';
 import 'accounts_page.dart';
+import 'cloud_playlist_actions.dart';
 import 'folder_scan.dart';
 import 'navigation.dart';
 import 'session.dart';
@@ -189,6 +190,12 @@ List<PlaylistAction> playlistActionsFor(
   ),
   if (playlist.kind.value != 'remote')
     const PlaylistAction(id: 'rename', label: '重命名', icon: AppIcons.edit),
+  if (isWritableRemotePlaylist(playlist))
+    const PlaylistAction(
+      id: 'cloud_rename',
+      label: '重命名云端歌单（同步平台）',
+      icon: AppIcons.edit,
+    ),
   if (playlist.kind.value == 'mixin')
     const PlaylistAction(id: 'refs', label: '选择来源歌单', icon: AppIcons.sources),
   if (playlist.kind.value == 'remote')
@@ -335,6 +342,9 @@ Future<void> runPlaylistAction(
       final title = await askText(context, '重命名歌单', initial: playlist.title);
       if (title == null || title.isEmpty) return;
       await api.editPlaylist('rename', playlist.id, title: title);
+    case 'cloud_rename':
+      await renameCloudPlaylistFlow(context, ref, playlist);
+      return;
     case 'unlock':
       if (!await confirmAction(
         context,
@@ -347,10 +357,16 @@ Future<void> runPlaylistAction(
     case 'refs':
       await openFeature(context, '选择来源歌单', MixinEditor(playlist: playlist));
     case 'delete':
-      if (!await confirmDeletePlaylist(context, playlist)) return;
-      await api.editPlaylist('delete', playlist.id);
-      if (Platform.isAndroid && playlist.rootPath.startsWith('content://')) {
-        await AndroidStorage.releaseUnused(api, playlist.rootPath);
+      if (playlist.kind == PlaylistKind.valueRemote) {
+        final mode = await confirmDeleteRemotePlaylist(context, playlist);
+        if (mode == null) return;
+        await deletePlaylistWithMode(api, playlist, mode);
+      } else {
+        if (!await confirmDeletePlaylist(context, playlist)) return;
+        await api.deletePlaylist(playlist.id);
+        if (Platform.isAndroid && playlist.rootPath.startsWith('content://')) {
+          await AndroidStorage.releaseUnused(api, playlist.rootPath);
+        }
       }
   }
   if (context.mounted) ref.read(libraryProvider.notifier).reload();

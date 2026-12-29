@@ -302,6 +302,9 @@ func (m *Model) nowPlayingMeta() (text string, mode, quality metaSegment) {
 	add(qualityText, false)
 	add(m.mode.String(), true)
 	add(volume, false)
+	if badge := m.speedBadge(); badge != "" {
+		add(badge, false)
+	}
 	if tag := m.clipTag(); tag != "" {
 		add(tag, false)
 	}

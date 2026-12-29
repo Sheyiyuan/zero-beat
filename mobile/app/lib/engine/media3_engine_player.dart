@@ -40,6 +40,8 @@ class Media3EnginePlayer implements EnginePlayer {
   bool _volumeSet = false;
   double _compDb = 0.0;
   bool _compDbSet = false;
+  double _speed = 1.0;
+  bool _speedSet = false;
   EnginePlayerListener? _listener;
   StreamSubscription<dynamic>? _eventSubscription;
 
@@ -94,6 +96,15 @@ class Media3EnginePlayer implements EnginePlayer {
       await _methodChannel.invokeMethod<void>('setCompensation', {
         'playerId': id,
         'compDb': _compDb,
+      });
+      if (_disposed) {
+        throw StateError('播放器已释放');
+      }
+    }
+    if (_speedSet) {
+      await _methodChannel.invokeMethod<void>('setSpeed', {
+        'playerId': id,
+        'speed': _speed,
       });
       if (_disposed) {
         throw StateError('播放器已释放');
@@ -211,6 +222,19 @@ class Media3EnginePlayer implements EnginePlayer {
     await _methodChannel.invokeMethod<void>('setVolume', {
       'playerId': id,
       'volume': linear,
+    });
+  }
+
+  @override
+  Future<void> setSpeed(double speed) async {
+    final clamped = speed.isNaN ? 1.0 : speed.clamp(0.5, 2.0).toDouble();
+    _speed = clamped;
+    _speedSet = true;
+    final id = _playerId;
+    if (_disposed || id == null) return;
+    await _methodChannel.invokeMethod<void>('setSpeed', {
+      'playerId': id,
+      'speed': clamped,
     });
   }
 

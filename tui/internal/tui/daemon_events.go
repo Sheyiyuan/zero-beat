@@ -214,6 +214,9 @@ func (m *Model) applyDaemonSnapshot(msg daemonSnapshotMsg) tea.Cmd {
 	}
 	m.mode = parseDaemonPlayMode(msg.state.Mode)
 	m.volume = msg.state.Volume
+	if msg.state.Speed > 0 {
+		m.speed = normalizePlaybackSpeed(msg.state.Speed)
+	}
 	m.muted = msg.state.Muted
 	m.playingPlaylistID = msg.state.PlaylistID
 	m.fmSource = strings.TrimSpace(msg.state.FMSource)
@@ -476,6 +479,10 @@ func (m *Model) applyDaemonEvent(msg daemonEventMsg) tea.Cmd {
 }
 
 func (m *Model) applyDaemonSettings(settings daemonSettings) {
+	if settings.Speed > 0 {
+		m.reanchorDaemonPosition()
+		m.speed = normalizePlaybackSpeed(settings.Speed)
+	}
 	m.quality = parseDaemonQuality(settings.Quality)
 	m.autoGain = settings.AutoGain
 	if settings.AutoGainSupported != nil {
@@ -527,6 +534,12 @@ func (m *Model) applyDaemonSettingsChanges(changes map[string]json.RawMessage) {
 			var v float64
 			if json.Unmarshal(raw, &v) == nil {
 				m.volume = clamp01(v)
+			}
+		case "speed":
+			var v float64
+			if json.Unmarshal(raw, &v) == nil && v > 0 {
+				m.reanchorDaemonPosition()
+				m.speed = normalizePlaybackSpeed(v)
 			}
 		case "muted":
 			var v bool
@@ -581,7 +594,8 @@ func (m *Model) daemonLivePosition() time.Duration {
 	if m.daemonDisconnected || m.state != media.StatePlaying || m.daemonPosAt.IsZero() {
 		return m.position
 	}
-	pos := m.daemonPosBase + time.Since(m.daemonPosAt)
+	elapsed := time.Duration(float64(time.Since(m.daemonPosAt)) * m.playbackSpeed())
+	pos := m.daemonPosBase + elapsed
 	if pos < 0 {
 		pos = 0
 	}
@@ -589,6 +603,15 @@ func (m *Model) daemonLivePosition() time.Duration {
 		pos = m.duration
 	}
 	return pos
+}
+
+func (m *Model) reanchorDaemonPosition() {
+	if !m.isDaemonClient() || m.daemonDisconnected || m.state != media.StatePlaying || m.daemonPosAt.IsZero() {
+		return
+	}
+	m.position = m.daemonLivePosition()
+	m.daemonPosBase = m.position
+	m.daemonPosAt = time.Now()
 }
 
 func (m *Model) tickDaemonPosition() {

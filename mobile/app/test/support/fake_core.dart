@@ -204,6 +204,7 @@ class FakeCoreApi implements CoreApi {
       notice: view.notice,
       noticeLevel: view.noticeLevel,
       fmSource: view.fmSource,
+      speed: view.speed,
       snapshot: PlaybackSnapshot(
         queue: snapshot.queue,
         index: snapshot.index,

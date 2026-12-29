@@ -1,5 +1,6 @@
 import 'package:zero_beat_core/zero_beat_core.dart';
 import 'api.dart';
+import 'methods.dart';
 
 /// Typed feature facade. Raw transport is confined to this package.
 abstract interface class CoreFeatureTransport {
@@ -99,12 +100,16 @@ extension CoreFeatures on CoreApi {
     String kind = 'local',
     bool localOnly = false,
     List<String> refs = const [],
+    String? source,
+    bool private = false,
   }) async => Playlist.fromJson(
     await _request('library.create', {
       'title': title,
       'kind': kind,
       'local_only': localOnly,
       'refs': refs,
+      if (source != null && source.isNotEmpty) 'source': source,
+      if (private) 'private': true,
     }),
   );
   Future<void> editPlaylist(
@@ -112,8 +117,47 @@ extension CoreFeatures on CoreApi {
     String id, {
     String title = '',
     List<String> refs = const [],
+    bool syncCloud = false,
+    bool unsubscribe = false,
   }) async {
-    await _request('library.$action', {'id': id, 'title': title, 'refs': refs});
+    await _request('library.$action', {
+      'id': id,
+      'title': title,
+      'refs': refs,
+      if (syncCloud) 'sync_cloud': true,
+      if (unsubscribe) 'unsubscribe': true,
+    });
+  }
+
+  Future<void> renamePlaylist(
+    String id,
+    String title, {
+    bool syncCloud = false,
+  }) => editPlaylist('rename', id, title: title, syncCloud: syncCloud);
+
+  Future<void> deletePlaylist(
+    String id, {
+    bool syncCloud = false,
+    bool unsubscribe = false,
+  }) => editPlaylist(
+    'delete',
+    id,
+    syncCloud: syncCloud,
+    unsubscribe: unsubscribe,
+  );
+
+  Future<void> removeSongFromPlaylist(
+    String playlistId, {
+    Song? song,
+    String songId = '',
+    bool syncCloud = false,
+  }) async {
+    await _request(RpcMethod.removeSong, {
+      'playlist_id': playlistId,
+      if (song != null) 'song': song.toJson(),
+      if (song == null && songId.isNotEmpty) 'song_id': songId,
+      if (syncCloud) 'sync_cloud': true,
+    });
   }
 
   Future<List<Playlist>> mixinRefs(String id) async => _list(
@@ -164,6 +208,11 @@ extension CoreFeatures on CoreApi {
   Future<void> startFm({String source = ''}) async {
     await _request('player.fm', {'source': source});
   }
+
+  Future<double> setPlaybackSpeed(double speed) async {
+    final res = await _request(RpcMethod.playerSpeed, {'speed': speed});
+    return (res['speed'] as num?)?.toDouble() ?? speed;
+  }
   Future<LibraryScan> folder(
     String action, {
     String id = '',
@@ -195,12 +244,14 @@ extension CoreFeatures on CoreApi {
     String target = '',
     String playlistId = '',
     List<Song> songs = const [],
+    bool syncCloud = false,
   }) async {
     final params = <String, Object?>{
       'action': action,
       'target': target,
       'playlist_id': playlistId,
       'songs': [for (final s in songs) s.toJson()],
+      if (syncCloud) 'sync_cloud': true,
     };
     if (action == 'add' || action == 'remove') {
       final work = Work.fromJson(await _request('library.batch.start', params));

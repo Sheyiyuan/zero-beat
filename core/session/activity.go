@@ -31,6 +31,8 @@ func (s *Session) Restart(ctx context.Context) error {
 		}
 		fromMS := s.currentPosMS()
 		s.autoHold.Store(false)
+		s.pendingResumeNotice = ""
+		s.clearSavedProgress(song.ID)
 
 		if s.activity != nil && s.activity.HasActivePlay() && s.activity.ActiveSongID() == song.ID {
 			s.activity.RecordReplay(fromMS)

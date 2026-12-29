@@ -12,18 +12,24 @@ import (
 
 type PlaylistEdit struct {
 	ID, Title, Kind, Path string
+	Source                string
 	LocalOnly             bool
+	Private               bool
+	SyncCloud             bool
+	Unsubscribe           bool
 	Refs                  []string
 }
 
 func (f *Features) CreatePlaylist(ctx context.Context, in PlaylistEdit) (store.Playlist, error) {
-	return feature(f, ctx, func(context.Context) (store.Playlist, error) {
+	return feature(f, ctx, func(ctx context.Context) (store.Playlist, error) {
 		if strings.TrimSpace(in.Title) == "" {
 			return store.Playlist{}, fmt.Errorf("歌单名不能为空")
 		}
 		var p store.Playlist
 		var err error
 		switch in.Kind {
+		case "cloud":
+			p, err = f.s.svc.CreateCloudPlaylist(ctx, source.ID(in.Source), in.Title, in.Private)
 		case "mixin":
 			p, err = f.s.svc.CreateMixin(in.Title, in.Refs)
 		case "local", "":
@@ -51,9 +57,35 @@ func (f *Features) EditPlaylist(ctx context.Context, action string, in PlaylistE
 			if strings.TrimSpace(in.Title) == "" {
 				return p, fmt.Errorf("歌单名不能为空")
 			}
-			err = f.s.svc.RenamePlaylist(in.ID, in.Title)
+			if in.SyncCloud {
+				var cur store.Playlist
+				cur, err = f.s.store.Playlist(in.ID)
+				if err == nil {
+					if cur.Kind == store.PlaylistKindRemote {
+						p, err = f.s.svc.RenameCloudPlaylist(ctx, in.ID, in.Title)
+					} else {
+						err = f.s.svc.RenamePlaylist(in.ID, in.Title)
+					}
+				}
+			} else {
+				err = f.s.svc.RenamePlaylist(in.ID, in.Title)
+			}
 		case "delete":
-			err = f.s.svc.DeletePlaylistCompletely(in.ID)
+			if in.SyncCloud || in.Unsubscribe {
+				var cur store.Playlist
+				cur, err = f.s.store.Playlist(in.ID)
+				if err == nil {
+					if cur.Kind == store.PlaylistKindRemote {
+						err = f.s.svc.DeleteCloudPlaylist(ctx, in.ID, in.Unsubscribe)
+					} else if in.Unsubscribe {
+						err = fmt.Errorf("只有远端歌单支持取消收藏")
+					} else {
+						err = f.s.svc.DeletePlaylistCompletely(in.ID)
+					}
+				}
+			} else {
+				err = f.s.svc.DeletePlaylistCompletely(in.ID)
+			}
 		case "unlock":
 			p, err = f.s.svc.UnlockPlaylist(in.ID)
 		case "refs":
@@ -164,6 +196,32 @@ func (f *Features) LocalSearch(ctx context.Context, query, playlistID string) ([
 type Selection struct {
 	PlaylistID string
 	Songs      []store.Song
+	SyncCloud  bool
+}
+
+// RemoveSongFromPlaylist 从歌单移除单首曲目；默认仅改本地，仅在 syncCloud=true 且目标为远端歌单时回写云端。
+func (f *Features) RemoveSongFromPlaylist(ctx context.Context, playlistID string, song store.Song, syncCloud bool) error {
+	_, err := feature(f, ctx, func(ctx context.Context) (struct{}, error) {
+		var err error
+		if syncCloud {
+			var pl store.Playlist
+			pl, err = f.s.store.Playlist(playlistID)
+			if err == nil {
+				if pl.Kind == store.PlaylistKindRemote {
+					err = f.s.svc.RemoveSongFromCloudMirror(ctx, pl.ID, song)
+				} else {
+					err = f.s.svc.RemoveSongFromPlaylist(playlistID, store.NormalizeSong(song).ID)
+				}
+			}
+		} else {
+			err = f.s.svc.RemoveSongFromPlaylist(playlistID, store.NormalizeSong(song).ID)
+		}
+		if err == nil {
+			f.changed("library.changed")
+		}
+		return struct{}{}, err
+	})
+	return err
 }
 
 type BatchItem struct{ SongID, Error string }
@@ -302,6 +360,26 @@ func (f *Features) Batch(ctx context.Context, action, target string, in Selectio
 					e = f.s.svc.AddSongToPlaylist(target, song)
 				}
 			case "remove":
+				if strings.HasPrefix(target, "cloud:") {
+					parts := strings.SplitN(strings.TrimPrefix(target, "cloud:"), ":", 2)
+					if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+						e = fmt.Errorf("云端歌单标识无效")
+					} else {
+						e = f.s.svc.RemoveFromCloudPlaylist(ctx, source.ID(parts[0]), parts[1], song)
+					}
+					break
+				}
+				if in.SyncCloud {
+					p, pe := f.s.store.Playlist(target)
+					if pe != nil {
+						e = pe
+					} else if p.Kind == store.PlaylistKindRemote {
+						e = f.s.svc.RemoveSongFromCloudMirror(ctx, p.ID, song)
+					} else {
+						e = f.s.svc.RemoveSongFromPlaylist(target, song.ID)
+					}
+					break
+				}
 				e = f.s.svc.RemoveSongFromPlaylist(target, song.ID)
 			case "enqueue":
 				_, e = f.s.Enqueue(ctx, song)

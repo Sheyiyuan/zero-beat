@@ -34,6 +34,7 @@ type RemoteEngine struct {
 	volume     float64
 	compDB     float64
 	autoGain   bool
+	speed      float64
 	loudnorm   bool
 	position   time.Duration
 	duration   time.Duration
@@ -53,6 +54,7 @@ func NewRemoteEngine() *RemoteEngine {
 		in:     newEventQueue(ReliableQueue),
 		done:   make(chan struct{}),
 		volume: 0.8,
+		speed:  1.0,
 		state:  media.StateIdle,
 		gens:   map[string]genState{},
 	}
@@ -109,7 +111,10 @@ func (e *RemoteEngine) Load(ctx context.Context, playbackID string, stream media
 		e.duration = time.Duration(stream.DurationMS) * time.Millisecond
 	}
 	delete(e.gens, playbackID)
-	volume, comp, gain := e.volume, e.compDB, e.autoGain
+	volume, comp, gain, speed := e.volume, e.compDB, e.autoGain, e.speed
+	if speed <= 0 {
+		speed = 1.0
+	}
 	e.cacheMu.Unlock()
 
 	params := map[string]any{
@@ -126,6 +131,7 @@ func (e *RemoteEngine) Load(ctx context.Context, playbackID string, stream media
 		"volume":          volume,
 		"comp_db":         comp,
 		"auto_gain":       gain,
+		"speed":           speed,
 	}
 	raw, err := e.call(ctx, MethodEngineLoad, params, CallTimeout)
 	if err != nil {
@@ -221,6 +227,27 @@ func (e *RemoteEngine) SetAutoGain(ctx context.Context, playbackID string, on bo
 		return session.ErrStalePlayback
 	}
 	_, err := e.call(ctx, MethodEngineAutoGain, map[string]any{"playback_id": current, "enabled": on}, CallTimeout)
+	return err
+}
+
+func (e *RemoteEngine) SetSpeed(ctx context.Context, playbackID string, speed float64) error {
+	if speed < 0.5 {
+		speed = 0.5
+	}
+	if speed > 2.0 {
+		speed = 2.0
+	}
+	e.cacheMu.Lock()
+	e.speed = speed
+	current := e.playbackID
+	e.cacheMu.Unlock()
+	if current == "" {
+		return nil
+	}
+	if playbackID != current {
+		return session.ErrStalePlayback
+	}
+	_, err := e.call(ctx, MethodEngineSpeed, map[string]any{"playback_id": current, "speed": speed}, CallTimeout)
 	return err
 }
 

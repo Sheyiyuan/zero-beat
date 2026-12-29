@@ -38,6 +38,7 @@ abstract final class SemanticsIds {
   static const playerTags = 'zb.player.tags';
   static const playerLike = 'zb.player.like';
   static const playerFmTrash = 'zb.player.fm_trash';
+  static const playerSpeed = 'zb.player.speed';
   static const playerMore = 'zb.player.more';
 
   // Playback queue

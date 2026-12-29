@@ -154,6 +154,7 @@ func (m *Model) openSongMenu(zone hitZone, x, y int) (tea.Model, tea.Cmd) {
 		} else {
 			items = append(items, menuItem{label: "本地隐藏（不回源）", act: actHideSong})
 			items = append(items, menuItem{label: "从歌单移除", hint: m.firstKey(keymap.Remove), act: actRemove})
+			items = append(items, m.cloudSongMenuItems(song)...)
 			items = append(items, menuItem{label: "标记 / 取消标记", hint: m.firstKey(keymap.Select), act: actSelectToggle})
 		}
 	}
@@ -265,6 +266,7 @@ func (m *Model) openPlaylistMenu(zone hitZone, x, y int) (tea.Model, tea.Cmd) {
 				menuItem{label: "解锁为本地歌单", hint: m.firstKey(keymap.Unlock), act: actPlaylistUnlock},
 				menuItem{label: "删除歌单", hint: m.firstKey(keymap.Delete), act: actPlaylistDelete},
 			)
+			items = append(items, m.cloudPlaylistMenuItems(p)...)
 		}
 	}
 	menu := newMenu(menuPlaylist, "歌单 · "+p.Title, items, x, y, m.width)
@@ -301,6 +303,7 @@ func (m *Model) openPlaylistListMenu(x, y int) (tea.Model, tea.Cmd) {
 		menuItem{label: "添加本地文件夹…", act: actAddFolder},
 		menuItem{label: "新建 / 导入歌单…", hint: m.firstKey(keymap.New), act: actOpenPalette},
 	)
+	items = append(items, m.cloudCreateMenuItems()...)
 	menu := newMenu(menuPlaylist, "歌单列表", items, x, y, m.width)
 	if m.inHistoryPlaylist() {
 		items = append(items, menuItem{label: "刷新播放记录", hint: m.firstKey(keymap.Refresh), act: actHistoryRefresh})
@@ -346,6 +349,7 @@ func (m *Model) openLyricsMenu(line int, x, y int) {
 		menuItem{label: "加入歌单", hint: m.firstKey(keymap.AddPlaylist), act: actAddPlaylist},
 		menuItem{label: "编辑播放片段", hint: m.firstKey(keymap.EditClip), act: actClip},
 	)
+	items = append(items, m.speedMenuItems()...)
 	if m.lyricOffsetMS != 0 {
 		items = append(items, menuItem{label: "歌词偏移归零", hint: m.firstKey(keymap.OffsetReset), act: actOffsetReset})
 	}

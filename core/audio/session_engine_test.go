@@ -20,6 +20,7 @@ type fakeBackend struct {
 	compDB            float64
 	autoGain          bool
 	autoGainSupported bool
+	speed             float64
 	tag               string
 	hook              func(tag string, ev Event)
 	playCtx           context.Context
@@ -27,15 +28,17 @@ type fakeBackend struct {
 	seekErr           error
 	closed            bool
 
-	volCalls  []float64
-	compCalls []float64
-	autoCalls []bool
+	volCalls   []float64
+	compCalls  []float64
+	autoCalls  []bool
+	speedCalls []float64
 }
 
 func newFakeBackend() *fakeBackend {
 	return &fakeBackend{
 		state:             StateIdle,
 		volume:            0.8,
+		speed:             1.0,
 		autoGainSupported: true,
 	}
 }
@@ -170,6 +173,22 @@ func (f *fakeBackend) AutoGainSupported() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.autoGainSupported
+}
+
+func (f *fakeBackend) setSpeed(ctx context.Context, speed float64) error {
+	f.mu.Lock()
+	f.speed = speed
+	f.playCtx = ctx
+	f.speedCalls = append(f.speedCalls, speed)
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeBackend) setSpeedOnly(speed float64) {
+	f.mu.Lock()
+	f.speed = speed
+	f.speedCalls = append(f.speedCalls, speed)
+	f.mu.Unlock()
 }
 
 func (f *fakeBackend) Position() time.Duration {
@@ -309,6 +328,9 @@ func TestSessionEngineStalePlaybackRejected(t *testing.T) {
 	if err := se.SetAutoGain(ctx, "pb-1", true); !errors.Is(err, session.ErrStalePlayback) {
 		t.Fatalf("过期 SetAutoGain 应返回 ErrStalePlayback，实际 %v", err)
 	}
+	if err := se.SetSpeed(ctx, "pb-1", 1.5); !errors.Is(err, session.ErrStalePlayback) {
+		t.Fatalf("过期 SetSpeed 应返回 ErrStalePlayback，实际 %v", err)
+	}
 
 	// 新曲目不应受过期命令影响。
 	if se.State() != media.StatePlaying || se.Position() != 5*time.Second {
@@ -332,8 +354,11 @@ func TestSessionEngineCachesControlsBeforeLoad(t *testing.T) {
 	if err := se.SetAutoGain(ctx, "", true); err != nil {
 		t.Fatalf("尚无代次时 SetAutoGain 应成功: %v", err)
 	}
-	if len(fb.volCalls) != 0 || len(fb.compCalls) != 0 || len(fb.autoCalls) != 0 {
-		t.Fatalf("尚无代次时不应提前下发到底层: vol=%v comp=%v auto=%v", fb.volCalls, fb.compCalls, fb.autoCalls)
+	if err := se.SetSpeed(ctx, "", 1.5); err != nil {
+		t.Fatalf("尚无代次时 SetSpeed 应成功: %v", err)
+	}
+	if len(fb.volCalls) != 0 || len(fb.compCalls) != 0 || len(fb.autoCalls) != 0 || len(fb.speedCalls) != 0 {
+		t.Fatalf("尚无代次时不应提前下发到底层: vol=%v comp=%v auto=%v speed=%v", fb.volCalls, fb.compCalls, fb.autoCalls, fb.speedCalls)
 	}
 
 	stream := media.Stream{URL: "http://example.com/a.mp3", DurationMS: 60000}
@@ -342,8 +367,8 @@ func TestSessionEngineCachesControlsBeforeLoad(t *testing.T) {
 	}
 	_ = mustRecvEvent(t, se.Events())
 
-	if fb.volume != 0.35 || fb.compDB != 4.5 || !fb.autoGain {
-		t.Fatalf("Load 时未应用缓存参数: vol=%v comp=%v auto=%v", fb.volume, fb.compDB, fb.autoGain)
+	if fb.volume != 0.35 || fb.compDB != 4.5 || !fb.autoGain || fb.speed != 1.5 {
+		t.Fatalf("Load 时未应用缓存参数: vol=%v comp=%v auto=%v speed=%v", fb.volume, fb.compDB, fb.autoGain, fb.speed)
 	}
 
 	// 活跃代次时实时生效，包括静音（0）和边界夹断。
@@ -356,8 +381,11 @@ func TestSessionEngineCachesControlsBeforeLoad(t *testing.T) {
 	if err := se.SetAutoGain(ctx, "pb-1", false); err != nil {
 		t.Fatal(err)
 	}
-	if fb.volume != 0 || fb.compDB != 12 || fb.autoGain {
-		t.Fatalf("活跃代次参数更新不符: vol=%v comp=%v auto=%v", fb.volume, fb.compDB, fb.autoGain)
+	if err := se.SetSpeed(ctx, "pb-1", 3.5); err != nil {
+		t.Fatal(err)
+	}
+	if fb.volume != 0 || fb.compDB != 12 || fb.autoGain || fb.speed != 2.0 {
+		t.Fatalf("活跃代次参数更新不符: vol=%v comp=%v auto=%v speed=%v", fb.volume, fb.compDB, fb.autoGain, fb.speed)
 	}
 }
 

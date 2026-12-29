@@ -12,10 +12,12 @@ import '../app/icons.dart';
 import '../app/providers.dart';
 import '../app/theme.dart';
 import '../shared/playback.dart';
+import 'cloud_playlist_actions.dart';
 import 'content_pages.dart';
 import 'library_actions.dart';
 import 'lyrics_page.dart';
 import 'navigation.dart';
+import 'playback_speed_sheet.dart';
 import 'session.dart';
 import 'track_feedback.dart';
 import 'track_tags_sheet.dart';
@@ -40,7 +42,11 @@ class _SongActionGroup {
   final List<SongAction> items;
 }
 
-List<SongAction> songActionsFor(Song song, {String? playlistId}) => [
+List<SongAction> songActionsFor(
+  Song song, {
+  String? playlistId,
+  bool cloudRemovable = false,
+}) => [
   const SongAction(id: 'play', label: '播放', icon: AppIcons.play),
   if (song.source.value != 'local')
     const SongAction(id: 'download', label: '下载', icon: AppIcons.download),
@@ -70,6 +76,12 @@ List<SongAction> songActionsFor(Song song, {String? playlistId}) => [
       id: 'hide',
       label: '本地隐藏（不回源）',
       icon: AppIcons.hide,
+    ),
+  if (playlistId != null && playlistId.isNotEmpty && cloudRemovable)
+    const SongAction(
+      id: 'cloud_remove',
+      label: '从云端歌单移除（同步平台）',
+      icon: AppIcons.delete,
     ),
 ];
 
@@ -113,6 +125,7 @@ List<_SongActionGroup> _currentPlayingGroups(
     _SongActionGroup(
       title: '播放工具',
       items: [
+        const SongAction(id: 'speed', label: '播放倍速', icon: AppIcons.speed),
         const SongAction(id: 'alias', label: '修改歌名别名', icon: AppIcons.edit),
         const SongAction(id: 'tags', label: 'AI 标签与摘要', icon: AppIcons.tags),
         const SongAction(id: 'clip', label: '片段编辑', icon: AppIcons.clip),
@@ -184,6 +197,10 @@ Future<void> runSongAction(
       await toggleTrackLike(context, ref, song);
     case 'fm_trash':
       await trashFmTrackAction(context, ref, song: song, skip: true);
+    case 'speed':
+      if (context.mounted) {
+        await showPlaybackSpeedSheet(context, ref);
+      }
     case 'alias':
       if (api is! CoreFeatureTransport) {
         throw UnsupportedError('当前核心未提供修改歌名别名功能');
@@ -264,6 +281,14 @@ Future<void> runSongAction(
             const SnackBar(content: Text('已本地隐藏，可在歌单管理视图中恢复')),
           );
       }
+    case 'cloud_remove':
+      if (playlistId == null || playlistId.isEmpty) return;
+      await removeSongFromCloudPlaylistFlow(
+        context,
+        ref,
+        playlistId: playlistId,
+        song: song,
+      );
   }
 }
 
@@ -288,10 +313,23 @@ Future<void> showSongMenu(
   final groups = currentPlaying
       ? _currentPlayingGroups(song, extra, liked: liked, fmMode: fmMode)
       : null;
+  final playlist = playlistId == null || playlistId.isEmpty
+      ? null
+      : ref
+            .read(libraryProvider)
+            .playlists
+            .where((item) => item.id == playlistId)
+            .firstOrNull;
+  final cloudRemovable =
+      playlist != null && canRemoveSongFromCloudPlaylist(playlist, song);
   final actions = currentPlaying
       ? const <SongAction>[]
       : <SongAction>[
-          ...songActionsFor(song, playlistId: playlistId),
+          ...songActionsFor(
+            song,
+            playlistId: playlistId,
+            cloudRemovable: cloudRemovable,
+          ),
           ...extra,
         ];
   final action = await showModalBottomSheet<String>(

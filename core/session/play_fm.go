@@ -41,9 +41,11 @@ func (s *Session) StartFM(ctx context.Context, sourceID source.ID) (Accepted, er
 			return errors.New("没有获取到私人漫游曲目")
 		}
 		current := queue[s.ctrl.Index()]
+		s.saveCurrentProgress()
 		s.onActivitySkip("switch", "start_fm")
-		s.onActivityStartPlay(current, "", "fm", 0, false)
-		req := s.startPlay(current, 0, 0, PlayIntent{PlayWhenReady: true})
+		startAt := s.resolveAutoResume(current, 0)
+		s.onActivityStartPlay(current, "", "fm", startAt, false)
+		req := s.startPlay(current, startAt, 0, PlayIntent{PlayWhenReady: true})
 		s.ctrl.Persist()
 		out = Accepted{RequestID: req, Started: true}
 		return nil
@@ -139,8 +141,9 @@ func (s *Session) maybeRefillFM(playNextOnArrival bool) {
 			s.ctrl.Persist()
 			if playNext && !s.autoHold.Load() && firstNewIdx >= 0 {
 				s.ctrl.SetIndex(firstNewIdx)
-				s.onActivityStartPlay(toAppend[0], "", "fm", 0, false)
-				s.startPlay(toAppend[0], 0, 0, PlayIntent{PlayWhenReady: true})
+				startAt := s.resolveAutoResume(toAppend[0], 0)
+				s.onActivityStartPlay(toAppend[0], "", "fm", startAt, false)
+				s.startPlay(toAppend[0], startAt, 0, PlayIntent{PlayWhenReady: true})
 				return nil
 			}
 			s.publish()

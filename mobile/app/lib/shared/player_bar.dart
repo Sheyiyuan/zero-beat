@@ -17,6 +17,7 @@ import '../features/library_actions.dart';
 import '../features/lyrics_page.dart';
 import '../features/navigation.dart';
 import '../features/playback_clip.dart';
+import '../features/playback_speed_sheet.dart';
 import '../features/session.dart';
 import '../features/song_actions.dart';
 import '../features/track_feedback.dart';

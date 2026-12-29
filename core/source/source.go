@@ -259,6 +259,20 @@ type PlaylistWriter interface {
 	AddToPlaylist(ctx context.Context, remoteID string, ref Ref) error
 }
 
+// PlaylistRemover 是可选能力：从该音源的云端歌单移除一首歌。
+// 目标歌单必须属于同一音源；歌曲平台由 ref.Source 约束。
+type PlaylistRemover interface {
+	RemoveFromPlaylist(ctx context.Context, remoteID string, ref Ref) error
+}
+
+// CloudPlaylistManager 是可选能力：管理该音源的云端歌单（新建、重命名、删除、取消收藏）。
+type CloudPlaylistManager interface {
+	CreatePlaylist(ctx context.Context, title string, private bool) (Playlist, error)
+	RenamePlaylist(ctx context.Context, remoteID, title string) error
+	DeletePlaylist(ctx context.Context, remoteID string) error
+	UnsubscribePlaylist(ctx context.Context, remoteID string) error
+}
+
 // PlaylistOrder 描述远端歌单分页的排序方向，供增量同步决定提前终止策略。
 type PlaylistOrder string
 
@@ -330,7 +344,7 @@ type Playlist struct {
 	RemoteID string
 	Title    string
 	Count    int
-	ReadOnly bool // 只读远端列表（如订阅收藏夹、合集、稍后再看），可导入同步但不可写入歌曲
+	ReadOnly bool // 只读远端列表（如订阅歌单/收藏夹、合集、稍后再看），可导入同步但不可写入歌曲
 }
 
 // User 是音源账号。

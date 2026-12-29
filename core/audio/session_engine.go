@@ -3,6 +3,7 @@ package audio
 import (
 	"context"
 	"errors"
+	"math"
 	"sync"
 	"time"
 
@@ -30,6 +31,8 @@ type sessionBackend interface {
 	SetCompensationDB(db float64)
 	SetAutoGain(enabled bool)
 	AutoGainSupported() bool
+	setSpeed(ctx context.Context, speed float64) error
+	setSpeedOnly(speed float64)
 	Position() time.Duration
 	Duration() time.Duration
 	State() State
@@ -58,6 +61,8 @@ type SessionEngine struct {
 	compDB      float64
 	hasAutoGain bool
 	autoGain    bool
+	hasSpeed    bool
+	speed       float64
 }
 
 // NewSessionEngine 创建包装 *Engine 的 session.Engine 适配器。
@@ -75,6 +80,7 @@ func newSessionEngine(backend sessionBackend) *SessionEngine {
 	se := &SessionEngine{
 		backend: backend,
 		events:  make(chan session.EngineEvent, sessionEventBuffer),
+		speed:   defaultSpeed,
 	}
 	if backend != nil {
 		backend.setEventHook(se.onBackendEvent)
@@ -121,6 +127,7 @@ func (s *SessionEngine) Load(ctx context.Context, playbackID string, stream medi
 	hasVol, vol := s.hasVolume, s.volume
 	hasComp, comp := s.hasCompDB, s.compDB
 	hasAuto, auto := s.hasAutoGain, s.autoGain
+	hasSpeed, speed := s.hasSpeed, s.speed
 	backend := s.backend
 	s.mu.Unlock()
 
@@ -135,6 +142,9 @@ func (s *SessionEngine) Load(ctx context.Context, playbackID string, stream medi
 	}
 	if hasAuto {
 		backend.SetAutoGain(auto)
+	}
+	if hasSpeed {
+		backend.setSpeedOnly(speed)
 	}
 
 	if err := backend.playAtTagged(playCtx, playbackID, stream, at, intent.PlayWhenReady); err != nil {
@@ -358,6 +368,49 @@ func (s *SessionEngine) AutoGainSupported() bool {
 		return false
 	}
 	return s.backend.AutoGainSupported()
+}
+
+// SetSpeed 调整播放倍速（0.5–2.0）；尚无播放代次时仅更新缓存，待下次 Load 应用。
+func (s *SessionEngine) SetSpeed(ctx context.Context, playbackID string, speed float64) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	speed = clampSpeed(speed)
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return errEngineClosed
+	}
+	if playbackID != s.playbackID {
+		s.mu.Unlock()
+		return session.ErrStalePlayback
+	}
+	unchanged := s.hasSpeed && math.Abs(s.speed-speed) <= 1e-4
+	s.speed = speed
+	s.hasSpeed = true
+	active := s.playbackID != "" && s.backend != nil
+	if !active || unchanged {
+		s.mu.Unlock()
+		return nil
+	}
+	playCtx, playCancel := context.WithCancel(context.Background())
+	prevCancel := s.playCancel
+	s.playCancel = playCancel
+	s.terminal = false
+	backend := s.backend
+	s.mu.Unlock()
+
+	err := backend.setSpeed(playCtx, speed)
+	if prevCancel != nil {
+		prevCancel()
+	}
+	if err != nil {
+		playCancel()
+		return err
+	}
+	return nil
 }
 
 // Position 返回当前播放位置。

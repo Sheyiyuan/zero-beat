@@ -108,6 +108,8 @@ func (f *Features) PlaybackSetting(ctx context.Context, key string, value float6
 					return fmt.Errorf("当前引擎不支持自动响度均衡")
 				}
 				s.svc.SaveAutoGain(value != 0)
+			case "speed":
+				return s.applySpeed(ctx, value)
 			case "local_first":
 				s.svc.SaveLocalFirst(value != 0)
 			case "desktop_notifications":
@@ -182,11 +184,13 @@ func (f *Features) EditClip(ctx context.Context, id, action string, clip store.C
 				}
 				s.clipPreviewSong = ""
 				s.clipPreviewClip = store.Clip{}
+				s.pendingResumeNotice = ""
 				s.startPlay(song, time.Duration(clip.StartMS)*time.Millisecond, 0, s.intent)
 				f.changed("lyrics.changed")
 			case "preview":
 				s.clipPreviewSong = id
 				s.clipPreviewClip = clip
+				s.pendingResumeNotice = ""
 				s.startPlay(song, time.Duration(max(0, at))*time.Millisecond, 0, s.intent)
 			case "cancel":
 				if s.clipPreviewSong == id {
@@ -200,6 +204,7 @@ func (f *Features) EditClip(ctx context.Context, id, action string, clip store.C
 					if at < clip.StartMS || (clip.EndMS > 0 && at >= clip.EndMS) {
 						at = clip.StartMS
 					}
+					s.pendingResumeNotice = ""
 					s.startPlay(song, time.Duration(at)*time.Millisecond, 0, s.intent)
 				}
 			default:

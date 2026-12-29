@@ -155,6 +155,9 @@ type Folder struct {
 	Count   int
 }
 
+// FavFolder 是 Folder 的别名，供收藏夹写接口使用。
+type FavFolder = Folder
+
 // FavItem 是收藏夹里的一条内容。
 type FavItem struct {
 	BVID      string

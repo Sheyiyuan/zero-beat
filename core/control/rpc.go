@@ -22,6 +22,8 @@ const (
 	MethodCoreShutdown = "core.shutdown"
 	// MethodAuthReload 从本地持久化存储热重载各音源账号会话。
 	MethodAuthReload = "auth.reload"
+	// MethodPlayerSpeed 设置播放倍速（0.5–2.0）。
+	MethodPlayerSpeed = "player.speed"
 )
 
 // CoreInfo 描述运行中的 Core Daemon 实例信息，由 core.info 返回。
@@ -64,7 +66,7 @@ var commandMethods = []string{
 	MethodAuthReload,
 	"auth.login.start", "auth.login.poll", "auth.login.cancel", "auth.logout",
 	"player.play", "player.pause", "player.resume", "player.toggle", "player.stop",
-	"player.next", "player.prev", "player.seek", "player.volume", "player.mode", "player.fm", "player.like", "player.fm_trash", "settings.set",
+	"player.next", "player.prev", "player.seek", "player.volume", MethodPlayerSpeed, "player.mode", "player.fm", "player.like", "player.fm_trash", "settings.set",
 	"player.enqueue", "player.insert_next", "player.queue_move", "player.queue_remove", "player.queue_clear",
 	"library.batch", "library.create", "library.rename", "library.delete", "library.refresh", "library.remove_song",
 	"library.batch.start", "library.refs.set", "library.import_remote", "library.import_browse", "library.unlock", "library.folder.start",

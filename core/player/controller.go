@@ -2,6 +2,7 @@ package player
 
 import (
 	"context"
+	"math"
 	"time"
 
 	audio "github.com/sheyiyuan/zero-beat/core/media"
@@ -63,6 +64,7 @@ type Engine interface {
 	SetCompensationDB(float64)
 	SetAutoGain(bool)
 	AutoGainSupported() bool
+	SetSpeed(float64)
 	PlayAt(ctx context.Context, s audio.Stream, at time.Duration) error
 	Pause()
 	Resume()
@@ -86,6 +88,7 @@ type State struct {
 	CompDB         float64
 	SongCompDB     float64
 	AutoGain       bool
+	Speed          float64
 	Muted          bool
 	ResumeAt       time.Duration
 	Retry          int
@@ -112,7 +115,7 @@ type Controller struct {
 
 // New 构造播放器控制器。
 func New(engine Engine, saver QueueSaver) *Controller {
-	return &Controller{engine: engine, saver: saver, now: time.Now}
+	return &Controller{engine: engine, saver: saver, now: time.Now, state: State{Speed: 1.0}}
 }
 
 // SetClock 测试注入时钟。
@@ -122,10 +125,21 @@ func (c *Controller) SetClock(now func() time.Time) { c.now = now }
 func (c *Controller) SetShuffleFunc(fn func([]store.Song)) { c.shuffleFn = fn }
 
 // Load 用 TUI 当前镜像覆盖控制器状态。
-func (c *Controller) Load(s State) { c.state = s }
+func (c *Controller) Load(s State) {
+	if s.Speed <= 0 {
+		s.Speed = 1.0
+	}
+	c.state = s
+}
 
 // Export 导出状态给 TUI 镜像。
-func (c *Controller) Export() State { return c.state }
+func (c *Controller) Export() State {
+	st := c.state
+	if st.Speed <= 0 {
+		st.Speed = 1.0
+	}
+	return st
+}
 
 // Queue 返回队列。
 func (c *Controller) Queue() []store.Song { return c.state.Queue }
@@ -158,6 +172,14 @@ func (c *Controller) SongCompDB() float64 { return c.state.SongCompDB }
 
 // AutoGain 返回自动响度均衡开关。
 func (c *Controller) AutoGain() bool { return c.state.AutoGain }
+
+// Speed 返回播放倍速（默认 1.0）。
+func (c *Controller) Speed() float64 {
+	if c.state.Speed <= 0 {
+		return 1.0
+	}
+	return c.state.Speed
+}
 
 // Muted 返回是否静音。
 func (c *Controller) Muted() bool { return c.state.Muted }
@@ -489,6 +511,23 @@ func (c *Controller) SetAutoGain(enabled bool) bool {
 		c.engine.SetAutoGain(enabled)
 	}
 	return true
+}
+
+// SetSpeed 设置播放倍速（0.5–2.0）并应用到引擎。
+func (c *Controller) SetSpeed(v float64) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		v = 1.0
+	}
+	if v < 0.5 {
+		v = 0.5
+	}
+	if v > 2.0 {
+		v = 2.0
+	}
+	c.state.Speed = v
+	if c.engine != nil {
+		c.engine.SetSpeed(v)
+	}
 }
 
 func (c *Controller) applyComp() {

@@ -29,6 +29,7 @@ type workItem struct {
 	selection []store.Song
 	target    string
 	force     bool
+	syncCloud bool
 }
 
 func (f *Features) startJobs() {
@@ -410,13 +411,13 @@ func (f *Features) StartBatch(ctx context.Context, action, target string, in Sel
 		f.workMu.Lock()
 		w := f.work[id]
 		w.selection = songs
-		w.target, w.force = target, force
+		w.target, w.force, w.syncCloud = target, force, in.SyncCloud
 		f.workMu.Unlock()
 		var result BatchResult
 		if action == "download" {
 			result, err = f.DownloadSelection(ctx, Selection{Songs: songs}, force)
 		} else {
-			result, err = f.Batch(ctx, action, target, Selection{Songs: songs})
+			result, err = f.Batch(ctx, action, target, Selection{Songs: songs, SyncCloud: in.SyncCloud})
 		}
 		// Cancelled/unprocessed items remain retryable without repeating successes.
 		completed := map[string]bool{}
@@ -483,12 +484,12 @@ func (f *Features) RetryBatch(ctx context.Context, id string) (Work, error) {
 			songs = append(songs, song)
 		}
 	}
-	action, target, force := strings.TrimPrefix(w.Action, "batch."), w.target, w.force
+	action, target, force, syncCloud := strings.TrimPrefix(w.Action, "batch."), w.target, w.force, w.syncCloud
 	f.workMu.Unlock()
 	if len(songs) == 0 {
 		return Work{}, ErrNotFound
 	}
-	return f.StartBatch(ctx, action, target, Selection{Songs: songs}, force)
+	return f.StartBatch(ctx, action, target, Selection{Songs: songs, SyncCloud: syncCloud}, force)
 }
 func (f *Features) ConflictChoices(ctx context.Context, txid string) (map[string]coresync.Choice, error) {
 	return feature(f, ctx, func(context.Context) (map[string]coresync.Choice, error) {

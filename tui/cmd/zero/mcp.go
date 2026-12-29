@@ -110,14 +110,15 @@ func newMCPServer(call mcpRPC) *mcp.Server {
 	addMCPTool[empty](server, call, "player.prev", "按当前播放模式切换上一首。", false)
 	addMCPSeekTool(server, call)
 	addMCPVolumeTool(server, call)
+	addMCPTool[mcpSpeedInput](server, call, control.MethodPlayerSpeed, "设置播放倍速（speed，范围 0.5 到 2.0，默认 1.0）。", false)
 	addMCPTool[mcpModeInput](server, call, "player.mode", "切换播放模式：list_loop、loop_one、shuffle 或 ordered。注意：退出 shuffle 模式会恢复洗牌前的原队列顺序，切勿为保序而把 shuffle 切走。", false)
 	addMCPTool[mcpQueueRemoveInput](server, call, "player.queue_remove", "按索引与队列版本从播放队列中移除指定曲目。", false)
 	addMCPTool[mcpQueueMoveInput](server, call, "player.queue_move", "按索引、偏移量与队列版本移动队列中的曲目位置。", false)
 	addMCPTool[empty](server, call, "player.queue_clear", "清空当前曲目之后的待播队列。", false)
 
 	// 播放设置
-	addMCPTool[empty](server, call, "settings.get", "查看当前播放设置，包括音量、静音、音质、响度均衡、本地优先、桌面通知、补偿与定时关闭。", true)
-	addMCPTool[mcpSettingsSetInput](server, call, "settings.set", "修改播放设置（muted/auto_gain/local_first/desktop_notifications/quality/comp_db/song_comp_db/sleep_minutes）。", false)
+	addMCPTool[empty](server, call, "settings.get", "查看当前播放设置，包括音量、倍速、静音、音质、响度均衡、本地优先、桌面通知、补偿与定时关闭。", true)
+	addMCPTool[mcpSettingsSetInput](server, call, "settings.set", "修改播放设置（speed/muted/auto_gain/local_first/desktop_notifications/quality/comp_db/song_comp_db/sleep_minutes）。", false)
 
 	// 搜索、链接解析与曲库管理
 	addMCPTool[mcpSearchLocalInput](server, call, "search.local", "在本地曲库或指定歌单内按关键词分页搜索曲目；浏览挑歌时推荐传 compact=true 精简输出。", true)
@@ -134,14 +135,14 @@ func newMCPServer(call mcpRPC) *mcp.Server {
 	addMCPTool[mcpLibraryTagsUntaggedInput](server, call, "library.tags.untagged", "分页列出曲库或指定歌单中尚未打标的曲目列表。", true)
 	addMCPTool[mcpLibraryTagsListInput](server, call, "library.tags.list", "聚合曲库或指定歌单内的语义标签词频、能量等级分布、纯音乐/人声数量及已打标覆盖率。", true)
 	addMCPTool[mcpLibraryBatchInput](server, call, "library.batch", "对整张歌单或一组曲目（song_ids/track_refs）执行批量播放动作：play（替换队列并起播）、enqueue（追加队尾）或 next（排在当前曲目之后）。", false)
-	addMCPTool[mcpLibraryBatchStartInput](server, call, "library.batch.start", "启动后台批量歌单编辑任务，将指定歌单或一组曲目批量加入（add）或移除（remove）目标歌单（本地/混合/同源云端歌单），返回 task_id。", false)
+	addMCPTool[mcpLibraryBatchStartInput](server, call, "library.batch.start", "启动后台批量歌单编辑任务，将指定歌单或一组曲目批量加入（add）或移除（remove）目标歌单（本地/混合/同源云端歌单），返回 task_id。移除远端歌单曲目默认仅改本地，需传 sync_cloud=true 或使用 cloud:<source>:<remote_id> 目标才回写平台。", false)
 	addMCPTool[mcpLibraryRemoteInput](server, call, "library.remote", "列出指定音源的远端歌单/收藏夹/合集/稍后再看；传 write=true 仅返回可写入歌曲的云端歌单。", true)
 	addMCPTool[mcpLibraryImportRemoteInput](server, call, "library.import_remote", "将 zero_library_remote 返回的远端歌单/收藏夹/合集/稍后再看导入本地曲库并刷新曲目。", false)
 	addMCPTool[mcpLibraryPlaylistIDInput](server, call, "library.refs", "查看混合歌单（mixin）引用的源歌单列表。", true)
 	addMCPTool[mcpLibraryRefsSetInput](server, call, "library.refs.set", "更新混合歌单（mixin）引用的源歌单 ID 列表。", false)
-	addMCPTool[mcpLibraryCreateInput](server, call, "library.create", "创建本地歌单或混合歌单（mixin）。", false)
-	addMCPTool[mcpLibraryRenameInput](server, call, "library.rename", "重命名指定歌单。", false)
-	addMCPTool[mcpLibraryPlaylistIDInput](server, call, "library.delete", "删除指定歌单。", false)
+	addMCPTool[mcpLibraryCreateInput](server, call, "library.create", "创建本地歌单、混合歌单（mixin）或云端歌单（kind=cloud，需传 source，可选 private）。", false)
+	addMCPTool[mcpLibraryRenameInput](server, call, "library.rename", "重命名指定歌单；对远端歌单传 sync_cloud=true 时同步重命名平台上的云端歌单。", false)
+	addMCPTool[mcpLibraryDeleteInput](server, call, "library.delete", "删除指定歌单。对远端歌单默认仅删除本地镜像（平台原歌单保留）；传 sync_cloud=true 删除平台自建歌单，传 unsubscribe=true 取消平台收藏/订阅。", false)
 	addMCPTool[mcpLibraryPlaylistIDInput](server, call, "library.refresh", "刷新指定远端或混合歌单的曲目内容。", false)
 	addMCPTool[mcpLibraryPlaylistIDInput](server, call, "library.unlock", "将已导入的远端同步歌单解锁为普通本地歌单（保留曲目并停止远端同步）。", false)
 	addMCPTool[mcpLibraryImportBrowseInput](server, call, "library.import_browse", "将可导入的浏览页面（如每日推荐、排行榜、电台、作者主页、B 站分 P/合集/系列/收藏夹/稍后再看或分区）作为动态远端歌单加入本地曲库。", false)
@@ -350,6 +351,10 @@ type mcpVolumeInput struct {
 	Muted  *bool    `json:"muted,omitempty" jsonschema:"静音开关，true 为静音，false 为取消静音"`
 }
 
+type mcpSpeedInput struct {
+	Speed float64 `json:"speed" jsonschema:"目标播放倍速，范围 0.5 到 2.0（例如 0.75、1.0、1.25、1.5、2.0）"`
+}
+
 type mcpModeInput struct {
 	Mode string `json:"mode" jsonschema:"播放模式：list_loop、loop_one、shuffle 或 ordered"`
 }
@@ -366,8 +371,8 @@ type mcpQueueMoveInput struct {
 }
 
 type mcpSettingsSetInput struct {
-	Key   string `json:"key" jsonschema:"设置键：muted、auto_gain、local_first、desktop_notifications、quality、comp_db、song_comp_db 或 sleep_minutes"`
-	Value any    `json:"value" jsonschema:"设置值：布尔（muted/auto_gain/local_first/desktop_notifications）、字符串（quality: auto/high/lossless）或数字（comp_db/song_comp_db/sleep_minutes）"`
+	Key   string `json:"key" jsonschema:"设置键：speed、muted、auto_gain、local_first、desktop_notifications、quality、comp_db、song_comp_db 或 sleep_minutes"`
+	Value any    `json:"value" jsonschema:"设置值：布尔（muted/auto_gain/local_first/desktop_notifications）、字符串（quality: auto/high/lossless）或数字（speed/comp_db/song_comp_db/sleep_minutes）"`
 }
 
 type mcpSearchLocalInput struct {
@@ -399,7 +404,9 @@ type mcpLibrarySongsInput struct {
 
 type mcpLibraryCreateInput struct {
 	Title     string   `json:"title" jsonschema:"新歌单标题"`
-	Kind      string   `json:"kind,omitempty" jsonschema:"歌单类型：local（默认）或 mixin"`
+	Kind      string   `json:"kind,omitempty" jsonschema:"歌单类型：local（默认）、mixin 或 cloud（在对应音源平台创建云端歌单并导入本地镜像）"`
+	Source    string   `json:"source,omitempty" jsonschema:"当 kind 为 cloud 时的音源标识，例如 netease 或 bilibili"`
+	Private   bool     `json:"private,omitempty" jsonschema:"当 kind 为 cloud 时是否创建为隐私歌单/私密收藏夹，默认 false"`
 	LocalOnly bool     `json:"local_only,omitempty" jsonschema:"是否仅本地保存（不参与同步）"`
 	Refs      []string `json:"refs,omitempty" jsonschema:"当 kind 为 mixin 时引用的源歌单 ID 列表"`
 }
@@ -407,6 +414,13 @@ type mcpLibraryCreateInput struct {
 type mcpLibraryRenameInput struct {
 	PlaylistID string `json:"playlist_id" jsonschema:"歌单 ID"`
 	Title      string `json:"title" jsonschema:"新的歌单标题"`
+	SyncCloud  bool   `json:"sync_cloud,omitempty" jsonschema:"当目标为远端歌单时是否同步重命名平台云端歌单，默认 false"`
+}
+
+type mcpLibraryDeleteInput struct {
+	PlaylistID  string `json:"playlist_id" jsonschema:"歌单 ID"`
+	SyncCloud   bool   `json:"sync_cloud,omitempty" jsonschema:"当目标为远端歌单时是否同时删除平台上的云端歌单（不可逆），默认 false 仅删除本地镜像"`
+	Unsubscribe bool   `json:"unsubscribe,omitempty" jsonschema:"当目标为他人远端歌单/收藏夹时是否取消平台收藏/订阅并移除本地镜像，默认 false"`
 }
 
 type mcpLibraryPlaylistIDInput struct {
@@ -456,7 +470,8 @@ type mcpLibraryBatchInput struct {
 
 type mcpLibraryBatchStartInput struct {
 	Action     string        `json:"action" jsonschema:"批量歌单编辑动作：add（加入目标歌单）或 remove（从目标歌单移除）"`
-	Target     string        `json:"target" jsonschema:"目标歌单 ID，或 cloud:<source>:<remote_id> 格式的云端歌单标识"`
+	Target     string        `json:"target" jsonschema:"目标歌单 ID，或 cloud:<source>:<remote_id> 格式的云端歌单标识（add 与 remove 均支持）"`
+	SyncCloud  bool          `json:"sync_cloud,omitempty" jsonschema:"当 action 为 remove 且 target 为本地远端歌单 ID 时是否同步从平台云端歌单移除，默认 false 仅本地移除"`
 	PlaylistID string        `json:"playlist_id,omitempty" jsonschema:"作为来源的整张歌单 ID（与 song_ids / track_refs 互斥）"`
 	SongIDs    []string      `json:"song_ids,omitempty" jsonschema:"已保存的曲目 ID 列表（与 playlist_id 互斥）"`
 	TrackRefs  []mcpTrackRef `json:"track_refs,omitempty" jsonschema:"在线曲目引用列表（与 playlist_id 互斥）"`

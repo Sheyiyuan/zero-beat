@@ -315,6 +315,71 @@ void main() {
     expect(player.playCalls, 0);
     expect(host.reportState().state, 'paused');
   });
+
+  test(
+    'playback speed initializes from EngineLoad, updates live without reload, and clamps [0.5, 2.0]',
+    () async {
+      final players = <_FakePlayer>[];
+      final host = PlaybackHost(
+        createPlayer: () {
+          final p = _FakePlayer();
+          players.add(p);
+          return p;
+        },
+        enablePositionClock: false,
+      );
+      addTearDown(host.close);
+
+      await host.load(_load('spd', speed: 1.5));
+      await flush();
+      expect(players, hasLength(1));
+      final player = players.single;
+      expect(player.openCalls, 1);
+      expect(player.lastSpeed, closeTo(1.5, 1e-6));
+
+      await host.speed('spd', 1.75);
+      expect(players, hasLength(1));
+      expect(player.openCalls, 1);
+      expect(player.disposed, isFalse);
+      expect(player.lastSpeed, closeTo(1.75, 1e-6));
+
+      await host.speed('spd', 0.25);
+      expect(player.lastSpeed, closeTo(0.5, 1e-6));
+
+      await host.speed('spd', 3.5);
+      expect(player.lastSpeed, closeTo(2.0, 1e-6));
+
+      await host.speed('spd', double.nan);
+      expect(player.lastSpeed, closeTo(1.0, 1e-6));
+
+      // Stale playbackId must be ignored.
+      await host.speed('stale', 0.75);
+      expect(player.lastSpeed, closeTo(1.0, 1e-6));
+    },
+  );
+
+  test(
+    'speed updated while open is in flight applies without reloading once open completes',
+    () async {
+      final gate = Completer<void>();
+      final player = _FakePlayer(openGate: gate);
+      final host = PlaybackHost(
+        createPlayer: () => player,
+        enablePositionClock: false,
+      );
+      addTearDown(host.close);
+
+      await host.load(_load('inflight', speed: 1.0));
+      await flush();
+      expect(player.lastSpeed, closeTo(1.0, 1e-6));
+
+      await host.speed('inflight', 1.25);
+      gate.complete();
+      await flush();
+      expect(player.openCalls, 1);
+      expect(player.lastSpeed, closeTo(1.25, 1e-6));
+    },
+  );
 }
 
 EngineLoad _load(
@@ -324,6 +389,7 @@ EngineLoad _load(
   int clipEndMs = 0,
   double volume = 0.8,
   double compDb = 0,
+  double speed = 1.0,
 }) {
   return EngineLoad(
     playbackId: id,
@@ -341,6 +407,7 @@ EngineLoad _load(
     volume: volume,
     compDb: compDb,
     autoGain: false,
+    speed: speed,
   );
 }
 
@@ -364,8 +431,11 @@ class _FakePlayer implements EnginePlayer {
   Duration? end;
   Map<String, String> headers = const {};
   int pauseCalls = 0;
+  int openCalls = 0;
   double? lastVolume;
+  double? lastSpeed;
   double? lastCompDb;
+  final List<double> speedCalls = <double>[];
   final List<double> compDbCalls = <double>[];
   final List<String> filterCalls = <String>[];
 
@@ -379,6 +449,7 @@ class _FakePlayer implements EnginePlayer {
     Duration? end,
     required bool play,
   }) async {
+    openCalls += 1;
     this.headers = headers;
     this.start = start;
     this.end = end;
@@ -405,6 +476,12 @@ class _FakePlayer implements EnginePlayer {
   @override
   Future<void> setVolume(double percent) async {
     lastVolume = percent;
+  }
+
+  @override
+  Future<void> setSpeed(double speed) async {
+    lastSpeed = speed;
+    speedCalls.add(speed);
   }
 
   @override

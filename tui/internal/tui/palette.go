@@ -160,6 +160,7 @@ func (m *Model) paletteItems() []paletteItem {
 		})
 	}
 
+	items = append(items, m.speedCloudPaletteItems()...)
 	notifyLabel := "桌面通知：已关闭（点击开启）"
 	if m.desktopNotifications {
 		notifyLabel = "桌面通知：已开启（点击关闭）"
@@ -323,6 +324,9 @@ func (m *Model) commitPaletteSelection() tea.Cmd {
 func (m *Model) runPaletteAction(action paletteAction) tea.Cmd {
 	m.palette = nil
 	if cmd, ok := m.browsePaletteAction(action); ok {
+		return cmd
+	}
+	if cmd, ok := m.runSpeedCloudPaletteAction(action); ok {
 		return cmd
 	}
 	if strings.HasPrefix(string(action), string(palImport)+":") {

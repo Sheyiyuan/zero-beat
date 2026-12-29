@@ -76,6 +76,12 @@ func (a *engineAdapter) SetAutoGain(on bool) {
 	})
 }
 
+func (a *engineAdapter) SetSpeed(speed float64) {
+	a.forward(func(ctx context.Context, id string) error {
+		return a.s.engine.SetSpeed(ctx, id, speed)
+	})
+}
+
 func (a *engineAdapter) Pause() {
 	a.s.intent.PlayWhenReady = false
 	a.s.playWhenReady = false

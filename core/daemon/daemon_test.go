@@ -32,6 +32,7 @@ type fakeEngine struct {
 	compDB      float64
 	autoGain    bool
 	autoGainSup bool
+	speed       float64
 	events      chan session.EngineEvent
 }
 
@@ -40,6 +41,7 @@ func newFakeEngine() *fakeEngine {
 		state:       media.StateIdle,
 		dur:         3 * time.Minute,
 		volume:      0.8,
+		speed:       1.0,
 		autoGainSup: true,
 		events:      make(chan session.EngineEvent, 32),
 	}
@@ -129,6 +131,13 @@ func (e *fakeEngine) SetAutoGain(_ context.Context, _ string, on bool) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.autoGain = on
+	return nil
+}
+
+func (e *fakeEngine) SetSpeed(_ context.Context, _ string, speed float64) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.speed = speed
 	return nil
 }
 

@@ -206,6 +206,13 @@ CREATE TABLE IF NOT EXISTS session_checkpoint (
 	song_artist    TEXT NOT NULL DEFAULT '',
 	song_source    TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS playback_progress (
+	song_id     TEXT PRIMARY KEY,
+	position_ms INTEGER NOT NULL DEFAULT 0,
+	duration_ms INTEGER NOT NULL DEFAULT 0,
+	updated_at  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_playback_progress_updated ON playback_progress(updated_at DESC);
 `
 
 // Open 打开（或创建）数据库并建表。

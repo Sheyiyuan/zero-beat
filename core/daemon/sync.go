@@ -605,6 +605,11 @@ func diffPlaybackSettings(prev, next player.State) map[string]any {
 	if prev.Volume != next.Volume {
 		changes["volume"] = next.Volume
 	}
+	prevSpeed := normalizedSpeed(prev.Speed)
+	nextSpeed := normalizedSpeed(next.Speed)
+	if prevSpeed != nextSpeed {
+		changes["speed"] = nextSpeed
+	}
 	if prev.Muted != next.Muted {
 		changes["muted"] = next.Muted
 	}

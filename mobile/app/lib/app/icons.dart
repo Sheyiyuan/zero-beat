@@ -95,4 +95,6 @@ abstract final class AppIcons {
   static const tags = LucideIcons.tags;
   static const heart = LucideIcons.heart;
   static const dislike = LucideIcons.thumbsDown;
+  static const speed = LucideIcons.gauge;
+  static const cloud = LucideIcons.cloud;
 }

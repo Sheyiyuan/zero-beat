@@ -95,9 +95,11 @@ type Session struct {
 
 	resolveCancel context.CancelFunc
 
-	notice      string
-	noticeLevel string
-	lastEnded   TrackEndRecord
+	notice              string
+	noticeLevel         string
+	pendingResumeNotice string
+	lastProgressSave    time.Time
+	lastEnded           TrackEndRecord
 
 	// 私人 FM 状态仅在串行循环内访问。
 	fmSource        source.ID
@@ -290,6 +292,7 @@ func (s *Session) applyPreferences() {
 	prefs := s.svc.Preferences()
 	s.ctrl.SetVolume(prefs.Volume)
 	s.ctrl.SetCompDB(prefs.CompDB)
+	s.ctrl.SetSpeed(prefs.Speed)
 	s.ctrl.SetQuality(prefs.Quality)
 	s.ctrl.SetMode(player.Mode(prefs.Mode))
 	if prefs.AutoGain && !s.ctrl.SetAutoGain(true) {
@@ -450,6 +453,8 @@ func (s *Session) applyDisconnect() {
 			s.ctrl.SetPosition(pos)
 		}
 	}
+	s.saveCurrentProgress()
+	s.pendingResumeNotice = ""
 	s.ctrl.Persist()
 	id := s.playbackID
 	s.playbackID = ""
@@ -526,6 +531,7 @@ func (s *Session) shutdownPlayback() {
 			s.ctrl.SetPosition(pos)
 		}
 	}
+	s.saveCurrentProgress()
 	s.ctrl.Persist()
 	s.stopActivity()
 	if s.engine != nil && s.playbackID != "" {
@@ -545,7 +551,11 @@ func (s *Session) onTick() {
 	if expired {
 		s.adapt.Pause()
 		s.setPlaybackState(media.StatePaused)
+		s.saveCurrentProgress()
 		s.onActivityPause("sleep_timer")
+	} else if s.ctrl.Export().PlaybackState == media.StatePlaying &&
+		(s.lastProgressSave.IsZero() || s.now().Sub(s.lastProgressSave) >= progressTickSaveEvery) {
+		s.saveCurrentProgress()
 	}
 	s.onActivityTick()
 	s.prefetchNext()

@@ -198,6 +198,7 @@ class _NowPlayingBodyState extends ConsumerState<NowPlayingBody> {
                 ],
               ),
             ),
+            const PlaybackSpeedPill(),
             if (song != null)
               MergeSemantics(
                 child: Semantics(
@@ -275,6 +276,7 @@ class _NowPlayingBodyState extends ConsumerState<NowPlayingBody> {
                 ),
               ),
             ),
+            const PlaybackSpeedPill(),
             if (song != null)
               MergeSemantics(
                 child: Semantics(

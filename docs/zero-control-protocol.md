@@ -37,19 +37,19 @@ Query 可以重新读取。Command 超时或断线后，客户端先用状态、
 }
 ```
 
-工具名以 `zero_` 开头，方法名中的点换成下划线，例如 `content.comments` 对应 `zero_content_comments`、`library.alias.set` 对应 `zero_library_alias_set`、`history.recent` 对应 `zero_history_recent`。`zero mcp` 已暴露核心生命周期/账号热重载、播放控制与队列、播放历史与听歌统计、设置、搜索/链接解析、歌单/批量编辑/远端导入/混合引用/别名/本地隐藏与多 P 分集管理/歌词缓存/语义标签以及发现与浏览等 64 个常用工具；客户端可从工具列表读取实际可用的方法和输入。MCP 的 `zero_events_read` 支持按游标补读；实时订阅使用下面的 Unix socket 或 WebSocket 接口。 [MCP 入口](../tui/cmd/zero/mcp.go)
+工具名以 `zero_` 开头，方法名中的点换成下划线，例如 `content.comments` 对应 `zero_content_comments`、`library.alias.set` 对应 `zero_library_alias_set`、`history.recent` 对应 `zero_history_recent`。`zero mcp` 已暴露核心生命周期/账号热重载、播放控制与队列、播放历史与听歌统计、设置、搜索/链接解析、歌单/批量编辑/远端导入/混合引用/别名/本地隐藏与多 P 分集管理/歌词缓存/语义标签以及发现与浏览等 65 个常用工具；客户端可从工具列表读取实际可用的方法和输入。MCP 的 `zero_events_read` 支持按游标补读；实时订阅使用下面的 Unix socket 或 WebSocket 接口。 [MCP 入口](../tui/cmd/zero/mcp.go)
 
 ## Query 清单
 
 | 方法 | 输入与结果 |
 | --- | --- |
 | `core.info` | 返回运行中 Core Daemon 的 `version`、`pid`、`data_dir`、`socket_path`、可选 `ws_addr` 与 `capabilities`。 |
-| `player.state` | 返回当前曲目、播放状态、`position_ms`、`duration_ms`、模式、音量、静音、当前歌单、`fm_source`（处于私人 FM 时为音源 ID，否则为空）、队列摘要和 `cursor`。快照与游标取自同一会话状态点。 |
+| `player.state` | 返回当前曲目、播放状态、`position_ms`、`duration_ms`、模式、音量、倍速（`speed`，默认 `1.0`）、静音、当前歌单、`fm_source`（处于私人 FM 时为音源 ID，否则为空）、队列摘要和 `cursor`。快照与游标取自同一会话状态点。 |
 | `player.queue` | 按 `offset`、`limit` 分页返回队列项和当前索引，并返回 `queue_revision`。 |
 | `player.like_status` | 查询指定（`song_id` 或 `track_ref`）或当前曲目的红心喜欢状态，返回 `{song_id, liked, supported}`。 |
 | `events.read` | 按可选的 `after` 游标补读一批事件。 |
 | `events.subscribe` | 按可选的 `after` 游标先补读，再推送后续事件。连接关闭时结束订阅。 |
-| `settings.get` | 读取音量、静音、音质、响度均衡、本地优先、桌面通知（`desktop_notifications`）和睡眠定时等播放设置。 |
+| `settings.get` | 读取音量、倍速（`speed`）、静音、音质、响度均衡、本地优先、桌面通知（`desktop_notifications`）和睡眠定时等播放设置。 |
 | `library.playlists` | 读取本机已保存的歌单及导入副本。 |
 | `library.songs` | 按 `playlist_id`、`offset`、`limit` 读取歌单曲目，支持 `compact: true` 精简字段与 `sample: true` 随机抽样。混合歌单返回已保存引用展开后的曲目；设置了歌名别名时 `title` 返回展示名并附带 `custom_title`、`original_title`。 |
 | `library.alias.get` | 读取指定或当前播放曲目的自定义歌名别名，返回 `{song_id, custom_title, original_title?, display_title?}`。 |
@@ -104,17 +104,18 @@ Query 可以重新读取。Command 超时或断线后，客户端先用状态、
 | `player.next`、`player.prev` | 按 TUI 的播放模式切换上下首。 |
 | `player.seek` | 按 `position_ms` 跳转到当前曲目的绝对位置。 |
 | `player.volume` | 设置 `volume`，范围为 `0–1`。 |
+| `player.speed` | 设置播放倍速 `speed`，范围为 `0.5–2.0`（默认 `1.0`），返回 `{"speed": ...}` 并持久化。 |
 | `player.mode` | 设置 `mode`，可用值为 `list_loop`、`loop_one`、`shuffle`、`ordered`。 |
 | `player.fm` | 开启指定音源（可选 `source`）或默认音源的个性化私人漫游 FM 播放。 |
 | `player.like` | 将指定（`song_id` 或 `track_ref`）或当前曲目标记为红心喜欢（默认 `like: true`）或取消喜欢（`like: false`），返回 `{song_id, liked, track}`。 |
 | `player.fm_trash` | 在私人 FM 中将指定（`song_id` 或 `track_ref`）或当前曲目移入垃圾桶（不喜欢）；默认 `skip: true` 在远端成功后从队列移除该曲目并自动切下一首或触发 FM 续播，返回 `{song_id, trashed, skipped, started, request_id?, track?}`。 |
-| `settings.set` | 用 `{key,value}` 更新播放偏好（也支持直接传 `{"desktop_notifications":true}`）。支持 `muted`、`auto_gain`、`local_first`、`desktop_notifications`、`comp_db`、`song_comp_db`、`sleep_minutes` 和 `quality`。音质可设为 `auto`、`high` 或 `lossless`。 |
+| `settings.set` | 用 `{key,value}` 更新播放偏好（也支持直接传 `{"desktop_notifications":true}` 或 `{"speed":1.25}`）。支持 `speed`、`muted`、`auto_gain`、`local_first`、`desktop_notifications`、`comp_db`、`song_comp_db`、`sleep_minutes` 和 `quality`。音质可设为 `auto`、`high` 或 `lossless`。 |
 | `player.enqueue`、`player.insert_next` | 将曲目追加到队尾，或插到当前曲目之后。 |
 | `player.queue_move`、`player.queue_remove` | 移动或移除队列项。 |
 | `player.queue_clear` | 清空待播队列，保留正在播放或暂停的当前曲目。 |
 | `library.batch` | 对一张歌单或一组曲目执行 `play`、`enqueue` 或 `next`。`play` 替换队列并起播。 |
-| `library.create`、`library.rename`、`library.delete`、`library.refresh` | 创建、改名、删除本地歌单或导入副本，或刷新歌单内容。 |
-| `library.batch.start` | 对 `target` 歌单批量 `add` 或 `remove`，返回 `task_id`。用 `playlist_id` 或显式曲目列表选择输入。 |
+| `library.create`、`library.rename`、`library.delete`、`library.remove_song`、`library.refresh` | 创建、改名、删除歌单、移出单曲或刷新歌单内容。`library.create` 支持 `kind: "cloud"`（需传 `source`，可选 `private: true`）在平台新建云端歌单并导入本地镜像；`library.rename` / `library.remove_song` 对远端歌单默认仅操作本地，传 `sync_cloud: true` 才回写平台；`library.delete` 对远端歌单默认仅删除本地镜像（平台原歌单保留），传 `sync_cloud: true` 删除平台自建歌单，传 `unsubscribe: true` 取消平台收藏/订阅。 |
+| `library.batch.start` | 对 `target` 歌单批量 `add` 或 `remove`，返回 `task_id`。用 `playlist_id` 或显式曲目列表选择输入。`target` 为 `cloud:<source>:<remote_id>` 时同时支持云端 `add` 与 `remove`；对本地远端歌单 ID 执行 `remove` 默认仅本地移除，需传 `sync_cloud: true` 才同步移除云端曲目。 |
 | `library.refs.set`、`library.import_remote`、`library.import_browse`、`library.unlock` | 更新混合歌单引用、导入远端歌单或可导入浏览页面（如排行榜/电台/分 P/合集/收藏夹/稍后再看），或将同步歌单转为本地歌单。 |
 | `library.alias.set` | 为 `song_id` 设置或清除（空字符串）自定义歌名别名，自动刷新运行中快照与 MPRIS/托盘显示标题。 |
 | `library.tags.set` | 为单首或批量曲目写入结构化语义标签、摘要、纯音乐标记与能量等级。 |
@@ -139,12 +140,12 @@ TUI 等待流解析或编辑播放片段时，暂停、继续、播放切换和�
 | `playback.state` | 播放状态跳变（`idle`、`buffering`、`playing`、`paused`、`ended`、`failed`）。含 `state`、`position_ms`、`duration_ms`、`track`、`playlist_id`。正常匀速播放时的进度推进不会刷出该事件。 |
 | `playback.seeked` | 进度跳转已生效。含 `track`、`previous_position_ms`、`position_ms`、`duration_ms`、`state`。 |
 | `playback.mode` | 播放模式实际变化。含 `previous_mode`、`mode`。 |
-| `playback.settings` | 音量、静音、音质、响度均衡、本地优先、桌面通知、补偿或睡眠定时等设置实际变化。`changes` 包含变化的字段。 |
+| `playback.settings` | 音量、倍速（`speed`）、静音、音质、响度均衡、本地优先、桌面通知、补偿或睡眠定时等设置实际变化。`changes` 包含变化的字段。 |
 | `playback.failed` | 播放器进入失败态（`failed`）时触发（离散去重，停留在失败态不会重复广播）。含 `track`、`notice`、`playlist_id`。 |
 | `track.ended` | 当前曲目自然播完或选定片段播完。含 `track`、`playlist_id`、`reason`（`natural_end` 或 `clip_end`）。 |
 | `queue.updated` | 队列成员或顺序变化。含 `length`、`index`、`queue_revision`。 |
 | `queue.ended` | 曲目播完且无下一首可自动续播（如顺序模式播到队尾），紧跟最后一首曲目的 `track.ended`。含 `track`、`playlist_id`、`length`、`mode`。 |
-| `library.changed` | 歌单或曲库发生变化。含 `action`（`created`、`updated`、`tracks_changed`、`deleted`、`cloud_tracks_added`），按需含 `playlist_id`、`title`、`count`。 |
+| `library.changed` | 歌单或曲库发生变化。含 `action`（`created`、`updated`、`tracks_changed`、`deleted`、`cloud_tracks_added`、`cloud_tracks_removed`），按需含 `playlist_id`、`title`、`count`。 |
 | `active_playlist_changed` | 队列关联的播放歌单变化（保留历史命名）。含 `previous_playlist_id`、`playlist_id`，空字符串表示无关联歌单。 |
 | `task.changed` | 歌单或文件夹后台任务状态变化。含 `task_id`、`kind`、`state`，失败时含 `message`。 |
 | `ui.activate` | 托盘点击等场景触发，用于唤起隐藏的 GUI 客户端。`data` 为 `{}`。 |

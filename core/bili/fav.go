@@ -147,8 +147,11 @@ func (c *Client) postFavoriteDeal(ctx context.Context, form url.Values) error {
 	primary := c.apiBase() + "/medialist/gateway/coll/resource/deal"
 	if err := c.postForm(ctx, primary, "https://www.bilibili.com", form, nil); err == nil {
 		return nil
-	} else if apiErr, ok := err.(*APIError); ok && apiErr.Code == 11201 {
-		return err
+	} else {
+		var apiErr *APIError
+		if asAPIError(err, &apiErr) && (apiErr.Code == 11201 || apiErr.Code == 11202) {
+			return err
+		}
 	}
 	return c.postForm(ctx, c.apiBase()+"/x/v3/fav/resource/deal", "https://www.bilibili.com", form, nil)
 }

@@ -9,6 +9,7 @@ class EngineLoad {
     required this.volume,
     required this.compDb,
     required this.autoGain,
+    this.speed = 1.0,
   });
 
   final String playbackId;
@@ -18,6 +19,7 @@ class EngineLoad {
   final double volume;
   final double compDb;
   final bool autoGain;
+  final double speed;
 
   static EngineLoad fromJson(Map<String, Object?> json) => EngineLoad(
     playbackId: json['playback_id']?.toString() ?? '',
@@ -27,6 +29,7 @@ class EngineLoad {
     volume: (json['volume'] as num?)?.toDouble() ?? 0.8,
     compDb: (json['comp_db'] as num?)?.toDouble() ?? 0,
     autoGain: json['auto_gain'] == true,
+    speed: (json['speed'] as num?)?.toDouble() ?? 1.0,
   );
 }
 
@@ -68,6 +71,7 @@ abstract interface class EngineHost {
   Future<void> volume(String playbackId, double volume);
   Future<void> compensation(String playbackId, double compDb);
   Future<void> autoGain(String playbackId, bool enabled);
+  Future<void> speed(String playbackId, double speed);
   EngineReport reportState();
   List<String> get capabilities;
 }

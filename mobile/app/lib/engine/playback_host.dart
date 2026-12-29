@@ -92,6 +92,7 @@ class PlaybackHost extends ChangeNotifier implements EngineHost {
   double _volume = 0.8;
   double _compDb = 0;
   bool _autoGain = false;
+  double _speed = 1.0;
   bool _loudnorm = false;
   String _loudnormNotice = '';
   String _compNotice = '';
@@ -195,6 +196,9 @@ class PlaybackHost extends ChangeNotifier implements EngineHost {
     _volume = request.volume.clamp(0, 1).toDouble();
     _compDb = request.compDb;
     _autoGain = request.autoGain;
+    _speed = request.speed.isNaN
+        ? 1.0
+        : request.speed.clamp(0.5, 2.0).toDouble();
     _setState(binding, binding.playWhenReady ? 'buffering' : 'paused');
     // Only lifecycle work is serialized. Network open must never occupy it.
     unawaited(
@@ -286,6 +290,14 @@ class PlaybackHost extends ChangeNotifier implements EngineHost {
   Future<void> autoGain(String playbackId, bool enabled) async {
     if (!_accepts(playbackId)) return;
     _autoGain = enabled;
+    final binding = _binding;
+    if (binding != null && binding.ready) await _applyOutput(binding);
+  }
+
+  @override
+  Future<void> speed(String playbackId, double speed) async {
+    if (!_accepts(playbackId)) return;
+    _speed = speed.isNaN ? 1.0 : speed.clamp(0.5, 2.0).toDouble();
     final binding = _binding;
     if (binding != null && binding.ready) await _applyOutput(binding);
   }
@@ -392,6 +404,7 @@ class PlaybackHost extends ChangeNotifier implements EngineHost {
     }
     final percent = _outputPercent(limiterApplied: limiterApplied);
     await binding.player.setVolume(percent);
+    await binding.player.setSpeed(_speed);
     _noteCompensation(limiterApplied);
   }
 

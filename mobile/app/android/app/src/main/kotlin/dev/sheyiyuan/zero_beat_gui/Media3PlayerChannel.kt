@@ -38,6 +38,8 @@ object Media3PlayerChannel {
     private const val EVENT_CHANNEL = "zero_beat/media3_events"
     private const val POSITION_TICK_MS = 200L
     private const val HTTP_TIMEOUT_MS = 15_000
+    private const val MIN_SPEED = 0.5
+    private const val MAX_SPEED = 2.0
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val players = LinkedHashMap<Int, ManagedPlayer>()
@@ -59,6 +61,7 @@ object Media3PlayerChannel {
         var disposed = false
         var volume: Double = 1.0
         var compDb: Double = 0.0
+        var speed: Double = 1.0
         var currentUrl: String = ""
 
         val ticker: Runnable = object : Runnable {
@@ -191,6 +194,17 @@ object Media3PlayerChannel {
                         PcmGainAudioProcessor.MAX_COMP_DB,
                     )
                     applyOutputGain(managed)
+                    result.success(null)
+                }
+                "setSpeed" -> {
+                    val managed = lookupPlayer(call, result) ?: return
+                    val speed = (call.argument<Number>("speed"))?.toDouble()
+                    if (speed == null) {
+                        result.error("bad_args", "缺少播放倍速", null)
+                        return
+                    }
+                    managed.speed = if (speed.isNaN()) 1.0 else speed.coerceIn(MIN_SPEED, MAX_SPEED)
+                    managed.player.setPlaybackSpeed(managed.speed.toFloat())
                     result.success(null)
                 }
                 "dispose" -> {
@@ -379,8 +393,8 @@ object Media3PlayerChannel {
 
     /**
      * Looks up a player for idempotent control calls (`play`, `pause`, `stop`,
-     * `seek`, `setVolume`). If already disposed, completes with `null` so late
-     * in-flight commands do not surface spurious errors.
+     * `seek`, `setVolume`, `setCompensation`, `setSpeed`). If already disposed,
+     * completes with `null` so late in-flight commands do not surface spurious errors.
      */
     private fun lookupPlayer(call: MethodCall, result: MethodChannel.Result): ManagedPlayer? {
         val playerId = (call.argument<Number>("playerId"))?.toInt()

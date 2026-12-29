@@ -156,6 +156,9 @@ type rpcLibraryParams struct {
 	Title       string             `json:"title"`
 	Kind        string             `json:"kind"`
 	Local       bool               `json:"local_only"`
+	Private     bool               `json:"private"`
+	SyncCloud   bool               `json:"sync_cloud"`
+	Unsubscribe bool               `json:"unsubscribe"`
 	Refresh     bool               `json:"refresh"`
 	Force       bool               `json:"force"`
 	Refs        []string           `json:"refs"`
@@ -295,9 +298,16 @@ func validateLibraryRPC(method string, p rpcLibraryParams) *control.RPCError {
 		if strings.TrimSpace(p.Text) == "" {
 			return control.InvalidParams("缺少 text")
 		}
-	case "library.create", "library.rename":
-		if strings.TrimSpace(p.Title) == "" || (p.Kind != "" && p.Kind != "local" && p.Kind != "mixin") {
+	case "library.create":
+		if strings.TrimSpace(p.Title) == "" || (p.Kind != "" && p.Kind != "local" && p.Kind != "mixin" && p.Kind != "cloud") {
 			return control.InvalidParams("需要歌单标题及有效 kind")
+		}
+		if p.Kind == "cloud" && strings.TrimSpace(p.Source) == "" {
+			return control.InvalidParams("创建云端歌单需要指定 source")
+		}
+	case "library.rename":
+		if strings.TrimSpace(p.Title) == "" {
+			return control.InvalidParams("需要歌单标题")
 		}
 	case "library.import_remote":
 		if p.Remote.ID == "" || p.Remote.Source == "" || p.Remote.RemoteID == "" || p.Remote.Title == "" {
