@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestRPCSharesDispatchAndChecksPermissions(t *testing.T) {
@@ -75,6 +76,7 @@ func TestRPCHelloAdvertisesAvailableMethods(t *testing.T) {
 			!slices.Contains(caps.Query, "library.lyrics.get") ||
 			!slices.Contains(caps.Query, "library.tags.get") ||
 			!slices.Contains(caps.Query, "library.tags.untagged") ||
+			!slices.Contains(caps.Query, "library.tags.list") ||
 			!slices.Contains(caps.Query, "library.alias.get") ||
 			!slices.Contains(caps.Query, "library.playlist.manage") ||
 			!slices.Contains(caps.Query, "library.video_parts") ||
@@ -82,7 +84,10 @@ func TestRPCHelloAdvertisesAvailableMethods(t *testing.T) {
 			!slices.Contains(caps.Query, "history.recent") ||
 			!slices.Contains(caps.Query, "history.events") ||
 			!slices.Contains(caps.Query, "history.stats") ||
+			!slices.Contains(caps.Query, "player.like_status") ||
 			slices.Contains(caps.Command, "player.next") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "player.like") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "player.fm_trash") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "library.tags.set") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "library.alias.set") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "library.playlist.hide") != (access == AccessCommand) ||
@@ -137,5 +142,18 @@ func TestRPCCoreInfoAndShutdownPermissions(t *testing.T) {
 	allowed, _ := rpc.Handle(t.Context(), []byte(`{"jsonrpc":"2.0","id":3,"method":"core.shutdown"}`), AccessCommand)
 	if allowed.Error != nil {
 		t.Fatalf("core.shutdown with command access failed: %+v", allowed.Error)
+	}
+}
+
+func TestRPCMethodTimeout(t *testing.T) {
+	for _, m := range []string{"player.fm", "player.like", "player.fm_trash", "player.like_status", "library.songs", "search.query"} {
+		if got := methodTimeout(m); got != 20*time.Second {
+			t.Fatalf("methodTimeout(%q) = %v, want 20s", m, got)
+		}
+	}
+	for _, m := range []string{"player.state", "player.next", "player.pause"} {
+		if got := methodTimeout(m); got != DefaultTimeout {
+			t.Fatalf("methodTimeout(%q) = %v, want %v", m, got, DefaultTimeout)
+		}
 	}
 }

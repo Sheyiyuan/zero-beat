@@ -129,6 +129,10 @@ func (m *Model) handleKey(key tea.Key) (tea.Model, tea.Cmd) {
 		}
 		m.setNotice("当前页面没有可打开的歌曲", true)
 		return m, nil
+	case m.match(keymap.LikeTrack, key):
+		return m, m.handleLikeKey()
+	case m.match(keymap.FMTrash, key):
+		return m, m.handleFMTrashKey()
 	case m.match(keymap.Downloads, key):
 		return m, m.openDownloads()
 	case m.match(keymap.LocalSearch, key):

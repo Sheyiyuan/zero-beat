@@ -110,7 +110,8 @@ class _NowPlayingBodyState extends ConsumerState<NowPlayingBody> {
     );
   }
 
-  String? _contextLabel(Song? song) {
+  String? _contextLabel(PlayerView view, Song? song) {
+    if (view.fmSource.isNotEmpty) return '私人漫游 FM';
     if (song == null) return null;
     final library = ref.watch(
       libraryProvider.select((state) {
@@ -142,8 +143,8 @@ class _NowPlayingBodyState extends ConsumerState<NowPlayingBody> {
     );
   }
 
-  Widget _buildCoverTopBar(BuildContext context, Song? song) {
-    final contextLabel = _contextLabel(song);
+  Widget _buildCoverTopBar(BuildContext context, PlayerView view, Song? song) {
+    final contextLabel = _contextLabel(view, song);
     return SizedBox(
       height: 44,
       child: Padding(
@@ -432,7 +433,7 @@ class _NowPlayingBodyState extends ConsumerState<NowPlayingBody> {
           clip: clip,
           transport: transport,
           grabber: _buildGrabber(context),
-          topBar: _buildCoverTopBar(context, song),
+          topBar: _buildCoverTopBar(context, view, song),
           onOpenLyrics: () => _setStage(PlayerStage.lyrics),
         ),
       ),

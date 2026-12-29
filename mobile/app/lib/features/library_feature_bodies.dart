@@ -226,90 +226,22 @@ class _RemotePlaylistSubtitle extends StatelessWidget {
   }
 }
 
-class LocalSearchBody extends ConsumerStatefulWidget {
-  const LocalSearchBody({this.playlistId = '', super.key});
+class LocalSearchBody extends StatelessWidget {
+  const LocalSearchBody({
+    this.playlistId = '',
+    this.initialTags = const <String>[],
+    this.initialQuery = '',
+    super.key,
+  });
+
   final String playlistId;
-  @override
-  ConsumerState<LocalSearchBody> createState() => _LocalSearchBodyState();
-}
-
-class _LocalSearchBodyState extends ConsumerState<LocalSearchBody> {
-  final TextEditingController _controller = TextEditingController();
-  String query = '';
-  bool all = false;
+  final List<String> initialTags;
+  final String initialQuery;
 
   @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-        child: Semantics(
-          identifier: SemanticsIds.librarySearch,
-          container: true,
-          child: TextField(
-            controller: _controller,
-            textInputAction: TextInputAction.search,
-            decoration: InputDecoration(
-              hintText: widget.playlistId.isEmpty ? '搜索本地曲库' : '搜索本歌单曲目',
-              prefixIcon: const Icon(AppIcons.search, size: 20),
-              suffixIcon: _controller.text.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: '清空',
-                      onPressed: () {
-                        _controller.clear();
-                        setState(() => query = '');
-                      },
-                      icon: const Icon(AppIcons.close, size: 18),
-                    ),
-            ),
-            onChanged: (_) => setState(() {}),
-            onSubmitted: (v) => setState(() => query = v.trim()),
-          ),
-        ),
-      ),
-      if (widget.playlistId.isNotEmpty)
-        SwitchListTile(
-          title: const Text('搜索整个本地曲库'),
-          value: all,
-          onChanged: (v) => setState(() => all = v),
-        ),
-      Expanded(
-        child: SongSelectionScope(
-          target: (query, all, widget.playlistId),
-          child: AsyncFeature<List<Song>>(
-            target: '$query:$all',
-            load: () => ref
-                .read(coreApiProvider)
-                .localSearch(query, playlistId: all ? '' : widget.playlistId),
-            builder: (context, data, reload) => data.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        query.isEmpty ? '暂无歌曲' : '未找到匹配歌曲',
-                        style: TextStyle(color: context.zero.muted),
-                      ),
-                    ),
-                  )
-                : ListView(
-                    padding: EdgeInsets.only(
-                      bottom: 16 + FloatingBottomInset.of(context),
-                    ),
-                    children: [
-                      const SongSelectionBar(),
-                      for (final song in data) FeatureSong(song: song),
-                    ],
-                  ),
-          ),
-        ),
-      ),
-    ],
+  Widget build(BuildContext context) => TagFilterBody(
+    playlistId: playlistId,
+    initialTags: initialTags,
+    initialQuery: initialQuery,
   );
 }

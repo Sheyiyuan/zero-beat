@@ -198,6 +198,7 @@ func (m *Model) logout(srcID source.ID) tea.Cmd {
 	if m.qrCache != nil {
 		delete(m.qrCache, srcID)
 	}
+	m.clearLikedCache()
 	m.qr = nil
 	m.qrSource = ""
 	m.qrASCII = ""
@@ -237,6 +238,7 @@ func (m *Model) handleExpiredSessions(ids []source.ID) tea.Cmd {
 		m.service().Logout(id)
 		delete(m.users, id)
 		delete(m.qrCache, id)
+		m.clearLikedCache()
 		if m.qrSource == id {
 			m.qr = nil
 			m.qrSource = ""

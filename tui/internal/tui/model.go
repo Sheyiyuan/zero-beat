@@ -115,12 +115,14 @@ type Model struct {
 	shuffleBaseIdx int
 	shuffleFn      func([]store.Song) // 测试可注入确定性的洗牌
 
-	current  *store.Song
-	state    audio.State
-	position time.Duration
-	duration time.Duration
-	volume   float64
-	compDB   float64
+	current    *store.Song
+	fmSource   string
+	likedCache map[string]bool
+	state      audio.State
+	position   time.Duration
+	duration   time.Duration
+	volume     float64
+	compDB     float64
 	// songCompDB 是当前曲目的额外补偿（相对全局），autoGain 是自动响度均衡开关。
 	songCompDB float64
 	autoGain   bool
@@ -194,6 +196,9 @@ type Model struct {
 	searchTypedHasMore bool
 	searchKind         source.SearchKind
 	localResults       []store.Song
+	localSearchHits    []semanticSearchHit
+	localSearchGen     int
+	tagFilter          tagSearchFilter
 	searchMode         searchMode
 	searchIdx          int
 	searchBusy         bool
@@ -243,8 +248,12 @@ type Model struct {
 
 	picker *targetPickerState
 
-	palette   *paletteState
-	aliasEdit *aliasEditState
+	palette       *paletteState
+	aliasEdit     *aliasEditState
+	tagsFilter    *tagsFilterState
+	tagsFilterGen int
+	trackTags     *trackTagsState
+	trackTagsGen  int
 
 	marqueeSong   string
 	marqueeOffset int

@@ -334,6 +334,7 @@ type daemonPlayerState struct {
 	Volume     float64         `json:"volume"`
 	Muted      bool            `json:"muted"`
 	PlaylistID string          `json:"playlist_id"`
+	FMSource   string          `json:"fm_source"`
 	Cursor     string          `json:"cursor"`
 	Queue      daemonQueueMeta `json:"queue"`
 }

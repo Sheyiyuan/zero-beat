@@ -65,6 +65,8 @@ func TestMCPAllRegisteredToolsAndAnnotations(t *testing.T) {
 		// 播放控制与队列操作
 		"zero_player_play":         false,
 		"zero_player_fm":           false,
+		"zero_player_like":         false,
+		"zero_player_fm_trash":     false,
 		"zero_player_enqueue":      false,
 		"zero_player_insert_next":  false,
 		"zero_player_pause":        false,
@@ -95,6 +97,7 @@ func TestMCPAllRegisteredToolsAndAnnotations(t *testing.T) {
 		"zero_library_tags_get":            true,
 		"zero_library_tags_set":            false,
 		"zero_library_tags_untagged":       true,
+		"zero_library_tags_list":           true,
 		"zero_library_batch":               false,
 		"zero_library_batch_start":         false,
 		"zero_library_remote":              true,
@@ -173,6 +176,8 @@ func TestMCPContentAndRadioTools(t *testing.T) {
 		{"zero_browse_page", "browse.page", map[string]any{"browse_ref": map[string]any{"source": "bilibili", "kind": "ranking", "id": "3"}, "page": 1}, false},
 		{"zero_player_play", "player.play", map[string]any{"track_ref": radioTrack}, false},
 		{"zero_player_fm", "player.fm", map[string]any{"source": "netease"}, false},
+		{"zero_player_like", "player.like", map[string]any{"song_id": "netease:1001:1", "like": true}, false},
+		{"zero_player_fm_trash", "player.fm_trash", map[string]any{"skip": true}, false},
 		{"zero_library_import_browse", "library.import_browse", map[string]any{"browse_ref": map[string]any{"source": "bilibili", "kind": "ranking", "id": "3"}, "title": "音乐榜"}, false},
 	} {
 		request := &mcp.CallToolParams{Name: tc.tool}
@@ -275,6 +280,7 @@ func TestMCPExpandedToolsParameterForwarding(t *testing.T) {
 		{"zero_library_tags_set", "library.tags.set", map[string]any{"song_id": "netease:1001", "tags": []string{"深夜", "民谣"}, "summary": "温柔民谣", "instrumental": false, "energy": "low"}, map[string]any{"song_id": "netease:1001", "tags": []string{"深夜", "民谣"}, "summary": "温柔民谣", "instrumental": false, "energy": "low"}},
 		{"zero_library_tags_set", "library.tags.set", map[string]any{"items": []map[string]any{{"song_id": "netease:1001", "tags": []string{"深夜"}, "energy": "low"}}}, map[string]any{"items": []map[string]any{{"song_id": "netease:1001", "tags": []string{"深夜"}, "energy": "low"}}}},
 		{"zero_library_tags_untagged", "library.tags.untagged", map[string]any{"playlist_id": "pl1", "limit": 20, "offset": 5}, map[string]any{"playlist_id": "pl1", "limit": 20, "offset": 5}},
+		{"zero_library_tags_list", "library.tags.list", map[string]any{"playlist_id": "pl1", "limit": 30}, map[string]any{"playlist_id": "pl1", "limit": 30}},
 		{"zero_library_alias_get", "library.alias.get", map[string]any{"song_id": "bilibili:BV1xx411c7mD:1"}, map[string]any{"song_id": "bilibili:BV1xx411c7mD:1"}},
 		{"zero_library_alias_set", "library.alias.set", map[string]any{"song_id": "bilibili:BV1xx411c7mD:1", "custom_title": "晴天"}, map[string]any{"song_id": "bilibili:BV1xx411c7mD:1", "custom_title": "晴天"}},
 		{"zero_library_alias_set", "library.alias.set", map[string]any{"song_id": "bilibili:BV1xx411c7mD:1", "custom_title": ""}, map[string]any{"song_id": "bilibili:BV1xx411c7mD:1", "custom_title": ""}},
@@ -611,6 +617,19 @@ func TestMCPSemanticAndLyricsEndToEnd(t *testing.T) {
 	tagsBytes, _ := json.Marshal(tagsReply.StructuredContent)
 	if !strings.Contains(string(tagsBytes), `"found":true`) || !strings.Contains(string(tagsBytes), "晚风") {
 		t.Fatalf("unexpected tags_get result: %s", tagsBytes)
+	}
+
+	// 2.5 zero_library_tags_list 聚合标签词频与属性统计。
+	facetsReply, err := clientSession.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "zero_library_tags_list",
+		Arguments: map[string]any{"limit": 10},
+	})
+	if err != nil || facetsReply.IsError {
+		t.Fatalf("zero_library_tags_list failed: %+v %v", facetsReply, err)
+	}
+	facetsBytes, _ := json.Marshal(facetsReply.StructuredContent)
+	if !strings.Contains(string(facetsBytes), `"tagged_count":1`) || !strings.Contains(string(facetsBytes), `"vocal_count":1`) || !strings.Contains(string(facetsBytes), "晚风") {
+		t.Fatalf("unexpected tags_list result: %s", facetsBytes)
 	}
 
 	// 3. zero_library_lyrics_get 读取已缓存歌词。

@@ -127,12 +127,14 @@ PlayerView playerView({
   bool playWhenReady = false,
   String? playbackId,
   PlaybackMode mode = PlaybackMode.valueListLoop,
+  String fmSource = '',
 }) {
   return PlayerView(
     playbackId: playbackId,
     playWhenReady: playWhenReady,
     notice: notice,
     noticeLevel: noticeLevel ?? (notice.isEmpty ? '' : 'info'),
+    fmSource: fmSource,
     snapshot: PlaybackSnapshot(
       queue: queue,
       index: index,
@@ -160,6 +162,7 @@ PlayerView playerViewWithVolume(PlayerView view, double volume) {
     playWhenReady: view.playWhenReady,
     notice: view.notice,
     noticeLevel: view.noticeLevel,
+    fmSource: view.fmSource,
     snapshot: PlaybackSnapshot(
       queue: snapshot.queue,
       index: snapshot.index,

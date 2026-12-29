@@ -12,3 +12,7 @@ export 'src/manage_models.dart';
 export 'src/client_manage.dart';
 export 'src/history_models.dart';
 export 'src/client_history.dart';
+export 'src/tags_models.dart';
+export 'src/client_tags.dart';
+export 'src/feedback_models.dart';
+export 'src/client_feedback.dart';

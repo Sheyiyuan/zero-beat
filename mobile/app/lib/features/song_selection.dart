@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../app/icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -170,6 +172,8 @@ class SelectableSong extends ConsumerWidget {
     this.onSelect,
     this.selected,
     this.queue,
+    this.extra = const <SongAction>[],
+    this.onExtra,
     super.key,
   });
   final Song song;
@@ -177,6 +181,8 @@ class SelectableSong extends ConsumerWidget {
   final VoidCallback? onSelect;
   final bool? selected;
   final List<Song>? queue;
+  final List<SongAction> extra;
+  final FutureOr<void> Function(String action)? onExtra;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final selection = _SelectionHost.of(context);
@@ -203,10 +209,21 @@ class SelectableSong extends ConsumerWidget {
               context,
               ref,
               song,
-              extra: const [
-                SongAction(id: 'select', label: '多选此曲', icon: AppIcons.select),
+              extra: [
+                const SongAction(
+                  id: 'select',
+                  label: '多选此曲',
+                  icon: AppIcons.select,
+                ),
+                ...extra,
               ],
-              onExtra: (_) => selection.toggle(song),
+              onExtra: (action) async {
+                if (action == 'select') {
+                  selection.toggle(song);
+                  return;
+                }
+                await onExtra?.call(action);
+              },
             ),
             onTap: () {
               if (selection.selecting) {
@@ -215,7 +232,7 @@ class SelectableSong extends ConsumerWidget {
                 play();
               }
             },
-            trailing: SongActions(song: song),
+            trailing: SongActions(song: song, extra: extra, onExtra: onExtra),
           ),
         ),
       ],

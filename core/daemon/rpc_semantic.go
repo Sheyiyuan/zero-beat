@@ -8,6 +8,7 @@ import (
 
 	"github.com/sheyiyuan/zero-beat/core/app"
 	"github.com/sheyiyuan/zero-beat/core/control"
+	"github.com/sheyiyuan/zero-beat/core/session"
 	"github.com/sheyiyuan/zero-beat/core/store"
 )
 
@@ -60,6 +61,11 @@ type rpcTagsUntaggedParams struct {
 	Offset     int    `json:"offset"`
 }
 
+type rpcTagsListParams struct {
+	PlaylistID string `json:"playlist_id"`
+	Limit      int    `json:"limit"`
+}
+
 type rpcSearchSemanticParams struct {
 	Query        string   `json:"query"`
 	Tags         []string `json:"tags"`
@@ -96,7 +102,8 @@ func (d *Daemon) handleSemanticRPC(req control.Invocation) {
 		return
 	}
 	svc := d.session.Service()
-	if svc == nil || svc.Store() == nil {
+	f := d.session.Features()
+	if svc == nil || svc.Store() == nil || f == nil {
 		req.Respond(nil, control.Failed(errors.New("没有可用的曲库存储")))
 		return
 	}
@@ -105,13 +112,15 @@ func (d *Daemon) handleSemanticRPC(req control.Invocation) {
 	case "library.lyrics.get":
 		d.handleLibraryLyricsGet(ctx, req, svc)
 	case "library.tags.get":
-		d.handleLibraryTagsGet(req, svc.Store())
+		d.handleLibraryTagsGet(ctx, req, f)
 	case "library.tags.set":
-		d.handleLibraryTagsSet(req, svc.Store())
+		d.handleLibraryTagsSet(ctx, req, f)
 	case "library.tags.untagged":
-		d.handleLibraryTagsUntagged(req, svc.Store())
+		d.handleLibraryTagsUntagged(ctx, req, f)
+	case "library.tags.list":
+		d.handleLibraryTagsList(ctx, req, f)
 	case "search.semantic":
-		d.handleSearchSemantic(req, svc.Store())
+		d.handleSearchSemantic(ctx, req, f)
 	default:
 		req.Respond(nil, &control.RPCError{Code: -32601, Message: "未知方法"})
 	}
@@ -210,7 +219,7 @@ func (d *Daemon) handleLibraryLyricsGet(ctx context.Context, req control.Invocat
 	}, nil)
 }
 
-func (d *Daemon) handleLibraryTagsGet(req control.Invocation, st *store.Store) {
+func (d *Daemon) handleLibraryTagsGet(ctx context.Context, req control.Invocation, f *session.Features) {
 	var p rpcTagsGetParams
 	if err := control.DecodeParams(req.Params, &p); err != nil {
 		req.Respond(nil, err)
@@ -226,7 +235,7 @@ func (d *Daemon) handleLibraryTagsGet(req control.Invocation, st *store.Store) {
 		songID = store.NormalizeSong(*cur).ID
 	}
 
-	entry, found, err := st.GetTrackTags(songID)
+	entry, found, err := f.GetTrackTags(ctx, songID)
 	if err != nil {
 		req.Respond(nil, libraryRPCError(err))
 		return
@@ -254,7 +263,7 @@ func (d *Daemon) handleLibraryTagsGet(req control.Invocation, st *store.Store) {
 	}, nil)
 }
 
-func (d *Daemon) handleLibraryTagsSet(req control.Invocation, st *store.Store) {
+func (d *Daemon) handleLibraryTagsSet(ctx context.Context, req control.Invocation, f *session.Features) {
 	var p rpcTagsSetParams
 	if err := control.DecodeParams(req.Params, &p); err != nil {
 		req.Respond(nil, err)
@@ -290,14 +299,14 @@ func (d *Daemon) handleLibraryTagsSet(req control.Invocation, st *store.Store) {
 			Energy:       item.Energy,
 		})
 	}
-	if err := st.BatchSetTrackTags(entries); err != nil {
+	if err := f.BatchSetTrackTags(ctx, entries); err != nil {
 		req.Respond(nil, libraryRPCError(err))
 		return
 	}
 	req.Respond(map[string]int{"updated": len(entries)}, nil)
 }
 
-func (d *Daemon) handleLibraryTagsUntagged(req control.Invocation, st *store.Store) {
+func (d *Daemon) handleLibraryTagsUntagged(ctx context.Context, req control.Invocation, f *session.Features) {
 	var p rpcTagsUntaggedParams
 	if err := control.DecodeParams(req.Params, &p); err != nil {
 		req.Respond(nil, err)
@@ -313,7 +322,7 @@ func (d *Daemon) handleLibraryTagsUntagged(req control.Invocation, st *store.Sto
 	}
 	limit = min(limit, 200)
 
-	songs, total, err := st.ListUntaggedSongs(p.PlaylistID, limit, p.Offset)
+	songs, total, err := f.ListUntaggedSongs(ctx, p.PlaylistID, limit, p.Offset)
 	if err != nil {
 		req.Respond(nil, libraryRPCError(err))
 		return
@@ -330,7 +339,31 @@ func (d *Daemon) handleLibraryTagsUntagged(req control.Invocation, st *store.Sto
 	}, nil)
 }
 
-func (d *Daemon) handleSearchSemantic(req control.Invocation, st *store.Store) {
+func (d *Daemon) handleLibraryTagsList(ctx context.Context, req control.Invocation, f *session.Features) {
+	var p rpcTagsListParams
+	if err := control.DecodeParams(req.Params, &p); err != nil {
+		req.Respond(nil, err)
+		return
+	}
+	if p.Limit < 0 {
+		req.Respond(nil, control.InvalidParams("limit 必须为非负数"))
+		return
+	}
+	limit := p.Limit
+	if limit == 0 {
+		limit = 100
+	}
+	limit = min(limit, 500)
+
+	facets, err := f.ListTagFacets(ctx, p.PlaylistID, limit)
+	if err != nil {
+		req.Respond(nil, libraryRPCError(err))
+		return
+	}
+	req.Respond(facets, nil)
+}
+
+func (d *Daemon) handleSearchSemantic(ctx context.Context, req control.Invocation, f *session.Features) {
 	var p rpcSearchSemanticParams
 	if err := control.DecodeParams(req.Params, &p); err != nil {
 		req.Respond(nil, err)
@@ -346,7 +379,7 @@ func (d *Daemon) handleSearchSemantic(req control.Invocation, st *store.Store) {
 	}
 	limit = min(limit, 200)
 
-	hits, total, err := st.SearchTracksSemantic(store.SemanticSearchFilter{
+	hits, total, err := f.SearchTracksSemantic(ctx, store.SemanticSearchFilter{
 		Query:        p.Query,
 		Tags:         p.Tags,
 		MatchAnyTag:  p.MatchAnyTag,

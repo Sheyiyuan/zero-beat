@@ -37,15 +37,16 @@ Query 可以重新读取。Command 超时或断线后，客户端先用状态、
 }
 ```
 
-工具名以 `zero_` 开头，方法名中的点换成下划线，例如 `content.comments` 对应 `zero_content_comments`、`library.alias.set` 对应 `zero_library_alias_set`、`history.recent` 对应 `zero_history_recent`。`zero mcp` 已暴露核心生命周期/账号热重载、播放控制与队列、播放历史与听歌统计、设置、搜索/链接解析、歌单/批量编辑/远端导入/混合引用/别名/本地隐藏与多 P 分集管理/歌词缓存/语义标签以及发现与浏览等 61 个常用工具；客户端可从工具列表读取实际可用的方法和输入。MCP 的 `zero_events_read` 支持按游标补读；实时订阅使用下面的 Unix socket 或 WebSocket 接口。 [MCP 入口](../tui/cmd/zero/mcp.go)
+工具名以 `zero_` 开头，方法名中的点换成下划线，例如 `content.comments` 对应 `zero_content_comments`、`library.alias.set` 对应 `zero_library_alias_set`、`history.recent` 对应 `zero_history_recent`。`zero mcp` 已暴露核心生命周期/账号热重载、播放控制与队列、播放历史与听歌统计、设置、搜索/链接解析、歌单/批量编辑/远端导入/混合引用/别名/本地隐藏与多 P 分集管理/歌词缓存/语义标签以及发现与浏览等 64 个常用工具；客户端可从工具列表读取实际可用的方法和输入。MCP 的 `zero_events_read` 支持按游标补读；实时订阅使用下面的 Unix socket 或 WebSocket 接口。 [MCP 入口](../tui/cmd/zero/mcp.go)
 
 ## Query 清单
 
 | 方法 | 输入与结果 |
 | --- | --- |
 | `core.info` | 返回运行中 Core Daemon 的 `version`、`pid`、`data_dir`、`socket_path`、可选 `ws_addr` 与 `capabilities`。 |
-| `player.state` | 返回当前曲目、播放状态、`position_ms`、`duration_ms`、模式、音量、静音、当前歌单、队列摘要和 `cursor`。快照与游标取自同一会话状态点。 |
+| `player.state` | 返回当前曲目、播放状态、`position_ms`、`duration_ms`、模式、音量、静音、当前歌单、`fm_source`（处于私人 FM 时为音源 ID，否则为空）、队列摘要和 `cursor`。快照与游标取自同一会话状态点。 |
 | `player.queue` | 按 `offset`、`limit` 分页返回队列项和当前索引，并返回 `queue_revision`。 |
+| `player.like_status` | 查询指定（`song_id` 或 `track_ref`）或当前曲目的红心喜欢状态，返回 `{song_id, liked, supported}`。 |
 | `events.read` | 按可选的 `after` 游标补读一批事件。 |
 | `events.subscribe` | 按可选的 `after` 游标先补读，再推送后续事件。连接关闭时结束订阅。 |
 | `settings.get` | 读取音量、静音、音质、响度均衡、本地优先和睡眠定时等播放设置。 |
@@ -53,7 +54,7 @@ Query 可以重新读取。Command 超时或断线后，客户端先用状态、
 | `library.songs` | 按 `playlist_id`、`offset`、`limit` 读取歌单曲目，支持 `compact: true` 精简字段与 `sample: true` 随机抽样。混合歌单返回已保存引用展开后的曲目；设置了歌名别名时 `title` 返回展示名并附带 `custom_title`、`original_title`。 |
 | `library.alias.get` | 读取指定或当前播放曲目的自定义歌名别名，返回 `{song_id, custom_title, original_title?, display_title?}`。 |
 | `library.lyrics.get` | 获取指定或当前播放曲目的本机缓存歌词，支持 `fetch`（默认 `true`）与 `format`（`plain` / `synced` / `both`）。 |
-| `library.tags.get`、`library.tags.untagged` | 读取指定/当前曲目的结构化语义标签，或分页列出曲库/歌单中尚未打标的曲目。 |
+| `library.tags.get`、`library.tags.untagged`、`library.tags.list` | 读取指定/当前曲目的结构化语义标签，分页列出曲库/歌单中尚未打标的曲目，或聚合全库/指定歌单（`playlist_id`、`limit`）的标签词频、能量等级分布、纯音乐/人声数及打标覆盖率。 |
 | `library.refs` | 读取混合歌单的引用列表。 |
 | `library.remote` | 列出指定音源的远端歌单/收藏夹/合集/稍后再看，传 `write: true` 可筛选可写目标。 |
 | `library.playlist.manage` | 读取指定歌单的管理视图（含本地隐藏项与多 P 分集展开状态）。 |
@@ -105,6 +106,8 @@ Query 可以重新读取。Command 超时或断线后，客户端先用状态、
 | `player.volume` | 设置 `volume`，范围为 `0–1`。 |
 | `player.mode` | 设置 `mode`，可用值为 `list_loop`、`loop_one`、`shuffle`、`ordered`。 |
 | `player.fm` | 开启指定音源（可选 `source`）或默认音源的个性化私人漫游 FM 播放。 |
+| `player.like` | 将指定（`song_id` 或 `track_ref`）或当前曲目标记为红心喜欢（默认 `like: true`）或取消喜欢（`like: false`），返回 `{song_id, liked, track}`。 |
+| `player.fm_trash` | 在私人 FM 中将指定（`song_id` 或 `track_ref`）或当前曲目移入垃圾桶（不喜欢）；默认 `skip: true` 在远端成功后从队列移除该曲目并自动切下一首或触发 FM 续播，返回 `{song_id, trashed, skipped, started, request_id?, track?}`。 |
 | `settings.set` | 用 `{key,value}` 更新播放偏好。支持 `muted`、`auto_gain`、`local_first`、`comp_db`、`song_comp_db`、`sleep_minutes` 和 `quality`。音质可设为 `auto`、`high` 或 `lossless`。 |
 | `player.enqueue`、`player.insert_next` | 将曲目追加到队尾，或插到当前曲目之后。 |
 | `player.queue_move`、`player.queue_remove` | 移动或移除队列项。 |

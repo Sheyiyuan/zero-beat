@@ -130,6 +130,10 @@ func TestOverlayStackConsistency(t *testing.T) {
 			m.content = &contentPopup{kind: contentRelated, song: m.songs[0], related: []source.Candidate{{Track: source.Track{Source: source.Bilibili, ExternalID: "BV1x", Title: "推荐1"}}}}
 		case "browse":
 			m.browse = &browseState{result: source.BrowsePage{Title: "浏览", Entries: []source.BrowseEntry{{Title: "栏目", Ref: source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseRanking, ID: "3"}}}}}
+		case "tagsFilter":
+			m.tagsFilter = &tagsFilterState{facets: tagFacetsData{Tags: []tagFacetItem{{Tag: "深夜", Count: 2}}, TaggedCount: 2, TotalCount: 2}, selected: map[string]string{}}
+		case "trackTags":
+			m.trackTags = &trackTagsState{song: m.songs[0], detail: trackTagsDetail{SongID: m.songs[0].ID, Found: true, Tags: []string{"深夜"}, Summary: "测试摘要"}}
 		case "aliasEdit":
 			m.openAliasEditor(m.songs[0])
 		case "clip":

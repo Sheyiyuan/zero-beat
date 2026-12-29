@@ -279,7 +279,13 @@ func (m *Model) handleBrowseMsg(msg tea.Msg) (tea.Cmd, bool) {
 			}
 			return nil, true
 		}
-		return m.playBrowseTracksIn(v.songs, 0, "已开启私人漫游 FM", m.browse != nil), true
+		cmd := m.playBrowseTracksIn(v.songs, 0, "已开启私人漫游 FM", m.browse != nil)
+		fmSrc := string(v.source)
+		if fmSrc == "" && len(v.songs) > 0 {
+			fmSrc = v.songs[0].Source
+		}
+		m.fmSource = fmSrc
+		return cmd, true
 	case browseMsg:
 		var slot **browseState
 		switch {
@@ -612,6 +618,13 @@ func (m *Model) handleBrowseKeyIn(slot **browseState, isOverlay bool, key tea.Ke
 		})
 	case m.match(keymap.OpenSource, key):
 		return m, m.openInSource(song)
+	case m.match(keymap.LikeTrack, key):
+		return m, m.toggleLikeSong(song)
+	case m.match(keymap.FMTrash, key):
+		if b.ref.Kind == source.BrowseFM {
+			return m, m.trashFMSong(&song, m.isCurrentSong(song))
+		}
+		return m, m.handleFMTrashKey()
 	case m.match(keymap.EditAlias, key):
 		m.openAliasEditor(song)
 		return m, nil
@@ -678,7 +691,7 @@ func (m *Model) browseLines() []string {
 	var hintParts []string
 	switch {
 	case b.ref.Kind == source.BrowseFM:
-		hintParts = append(hintParts, "enter/p 开启漫游")
+		hintParts = append(hintParts, "enter/p 开启漫游", m.firstKey(keymap.LikeTrack)+" 红心", m.firstKey(keymap.FMTrash)+" 不喜欢")
 	case b.isRoots:
 		hintParts = append(hintParts, "enter 进入栏目")
 		if cursor < len(b.result.Entries) && b.result.Entries[cursor].Track == nil && b.result.Entries[cursor].Ref.Kind == source.BrowseFM {

@@ -176,8 +176,12 @@ func (c *clientConn) dispatch(ctx context.Context, method string, params json.Ra
 		return empty(c.srv.sess.ClearUpcoming(ctx))
 	case MethodPlayerState:
 		return playerJSON(c.srv.sess.Snapshot())
+	case MethodPlayerLike, MethodPlayerLikeStatus, MethodPlayerFMTrash:
+		return c.handleFeedback(ctx, method, params)
 	case MethodHistoryRecent, MethodHistoryEvents, MethodHistoryStats:
 		return c.handleHistory(ctx, method, params)
+	case MethodTagsList, MethodTagsGet, MethodSearchSemantic:
+		return c.handleTags(ctx, method, params)
 	case "player.restart":
 		return c.restart(ctx)
 	default:
@@ -521,8 +525,9 @@ func playerJSON(snap session.Snapshot) (any, error) {
 		PlayWhenReady bool            `json:"play_when_ready"`
 		Notice        string          `json:"notice"`
 		NoticeLevel   string          `json:"notice_level"`
+		FMSource      string          `json:"fm_source"`
 		Snapshot      json.RawMessage `json:"snapshot"`
-	}{id, snap.PlayWhenReady, snap.Notice, snap.NoticeLevel, raw}, nil
+	}{id, snap.PlayWhenReady, snap.Notice, snap.NoticeLevel, string(snap.FMSource), raw}, nil
 }
 
 func mapSessionErr(err error) *errorBody {

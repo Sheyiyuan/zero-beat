@@ -135,6 +135,8 @@ func (m *Model) handleLibraryKey(key tea.Key) (tea.Model, tea.Cmd) {
 			return m, m.needSongFocus()
 		}
 		return m, m.removeSelected()
+	case isCtrl(key, 't') || isKey(key, "#"):
+		return m, m.openTagsFilter(false)
 	case m.match(keymap.Refresh, key):
 		if p, ok := m.currentPlaylist(); ok {
 			m.songsBusy = true

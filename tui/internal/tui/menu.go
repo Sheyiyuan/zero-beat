@@ -70,6 +70,10 @@ const (
 	actHistoryCycleFilter
 	actHistoryRefresh
 	actHistoryPlaySong
+	actTagsFilter
+	actTrackTags
+	actLikeTrack
+	actFMTrash
 	actOpenBilibili = actOpenSource
 )
 
@@ -341,6 +345,24 @@ func (m *Model) runMenuAction(menu menuState, item menuItem) (tea.Model, tea.Cmd
 		}
 		m.openAliasEditor(menu.song)
 		return m, nil
+	case actTagsFilter:
+		return m, m.openTagsFilter(false)
+	case actTrackTags:
+		if menu.kind == menuLyrics && m.current != nil {
+			return m, m.openTrackTags(*m.current)
+		}
+		return m, m.openTrackTags(menu.song)
+	case actLikeTrack:
+		if menu.kind == menuLyrics && m.current != nil {
+			return m, m.toggleLikeSong(*m.current)
+		}
+		return m, m.toggleLikeSong(menu.song)
+	case actFMTrash:
+		target := menu.song
+		if menu.kind == menuLyrics && m.current != nil {
+			target = *m.current
+		}
+		return m, m.trashFMSong(&target, m.isCurrentSong(target))
 	case actOpenSource:
 		return m, m.openInSource(menu.song)
 	case actHideSong:

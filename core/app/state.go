@@ -102,6 +102,7 @@ func (s *Service) SaveAccount(id source.ID, session map[string]string) error {
 		return fmt.Errorf("没有可用的存储")
 	}
 	defer bumpLibraryRevision()
+	s.InvalidateLikedCache(id)
 	payload, err := json.Marshal(session)
 	if err != nil {
 		return err
@@ -213,6 +214,7 @@ func (s *Service) persistSession(src source.Source) bool {
 // Logout 清除某音源的登录态，并冻结它的远端歌单镜像。
 // 镜像、缓存曲目与混合歌单引用都保留；重新登录后自动解冻并恢复刷新。
 func (s *Service) Logout(id source.ID) {
+	s.InvalidateLikedCache(id)
 	if s.sources != nil {
 		if src := s.sources.Get(id); src != nil {
 			src.Logout()

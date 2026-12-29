@@ -94,6 +94,8 @@ const (
 	Discover       Action = "discover"
 	LibraryView    Action = "library_view"
 	ManagePlaylist Action = "manage_playlist"
+	LikeTrack      Action = "like_track"
+	FMTrash        Action = "fm_trash"
 )
 
 // Defaults 是内置键位；配置文件按动作覆盖，不写出的动作继续使用这里。
@@ -175,6 +177,8 @@ var Defaults = map[Action][]string{
 	Discover:         {},
 	LibraryView:      {},
 	ManagePlaylist:   {"ctrl+e", "Z"},
+	LikeTrack:        {"*"},
+	FMTrash:          {"!"},
 }
 
 var actionSet = func() map[Action]bool {

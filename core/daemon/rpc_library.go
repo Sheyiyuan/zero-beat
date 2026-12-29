@@ -177,7 +177,7 @@ func (p rpcLibraryParams) playlistID() string {
 
 func (d *Daemon) handleLibraryRPC(req control.Invocation) {
 	switch req.Method {
-	case "library.lyrics.get", "library.tags.get", "library.tags.set", "library.tags.untagged", "search.semantic":
+	case "library.lyrics.get", "library.tags.get", "library.tags.set", "library.tags.untagged", "library.tags.list", "search.semantic":
 		d.handleSemanticRPC(req)
 		return
 	case "library.alias.get", "library.alias.set":

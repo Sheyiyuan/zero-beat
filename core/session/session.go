@@ -642,6 +642,7 @@ func (s *Session) publish() {
 		Notice:        s.notice,
 		NoticeLevel:   s.noticeLevel,
 		LastEnded:     cloneTrackEndRecord(s.lastEnded),
+		FMSource:      s.fmSource,
 	}
 	s.mu.Lock()
 	if reflect.DeepEqual(s.snap, next) {

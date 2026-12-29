@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sheyiyuan/zero-beat/core/app"
 	"github.com/sheyiyuan/zero-beat/core/control"
 	"github.com/sheyiyuan/zero-beat/core/lyrics"
 	"github.com/sheyiyuan/zero-beat/core/source"
@@ -137,7 +138,9 @@ func TestDaemonSemanticAndLyricsRPC(t *testing.T) {
 		t.Fatalf("unexpected untagged page: %+v", untaggedResp)
 	}
 
-	// 4. library.tags.set: 批量打标 songA 与 songB。
+	// 4. library.tags.set: 批量打标 songA 与 songB，并验证递增曲库版本与触发 library.changed 事件。
+	revBefore := app.LibraryRevision()
+	initBatch, _ := d.Events().Read("")
 	isVocal := false
 	isInstrumental := true
 	raw = callJSONRPC(t, dir, "library.tags.set", map[string]any{
@@ -163,6 +166,43 @@ func TestDaemonSemanticAndLyricsRPC(t *testing.T) {
 	}
 	if err := json.Unmarshal(raw, &setResp); err != nil || setResp.Updated != 2 {
 		t.Fatalf("unexpected tags.set batch response: %s (%v)", raw, err)
+	}
+	if app.LibraryRevision() <= revBefore {
+		t.Fatalf("expected library.tags.set to bump LibraryRevision (before=%d after=%d)", revBefore, app.LibraryRevision())
+	}
+	sawLibChanged := false
+	evDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(evDeadline) && !sawLibChanged {
+		batch, _ := d.Events().Read(initBatch.Cursor)
+		for _, ev := range batch.Events {
+			if ev.Type == control.EventLibraryChanged {
+				sawLibChanged = true
+				break
+			}
+		}
+		if !sawLibChanged {
+			time.Sleep(15 * time.Millisecond)
+		}
+	}
+	if !sawLibChanged {
+		t.Fatalf("expected library.tags.set to emit library.changed event")
+	}
+
+	// 4.5 library.tags.list: 聚合全库与指定歌单内的标签词频与属性统计。
+	var facets store.TagFacets
+	raw = callJSONRPC(t, dir, "library.tags.list", map[string]any{"limit": 10})
+	if err := json.Unmarshal(raw, &facets); err != nil {
+		t.Fatalf("unmarshal tags.list: %v", err)
+	}
+	if facets.TotalCount != 3 || facets.TaggedCount != 2 || facets.InstrumentalCount != 1 || facets.VocalCount != 1 || len(facets.Tags) != 5 {
+		t.Fatalf("unexpected global tags.list facets: %+v", facets)
+	}
+	raw = callJSONRPC(t, dir, "library.tags.list", map[string]any{"playlist_id": pl.ID, "limit": 2})
+	if err := json.Unmarshal(raw, &facets); err != nil {
+		t.Fatalf("unmarshal tags.list(playlist): %v", err)
+	}
+	if facets.TotalCount != 2 || facets.TaggedCount != 1 || facets.VocalCount != 1 || facets.InstrumentalCount != 0 || len(facets.Tags) != 2 {
+		t.Fatalf("unexpected playlist tags.list facets: %+v", facets)
 	}
 
 	// 5. library.tags.get: 查询已打标与未打标曲目。

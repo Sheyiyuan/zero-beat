@@ -46,7 +46,10 @@ const (
 	MethodCancel         = "core.cancel"
 	MethodPlaylists      = "library.playlists"
 	MethodSongs          = "library.songs"
+	MethodTagsList       = "library.tags.list"
+	MethodTagsGet        = "library.tags.get"
 	MethodSearch         = "search.query"
+	MethodSearchSemantic = "search.semantic"
 	MethodOpenLink       = "source.open_link"
 	MethodPlay           = "player.play"
 	MethodToggle         = "player.toggle"
@@ -62,8 +65,12 @@ const (
 	MethodInsertNext     = "player.insert_next"
 	MethodQueueRemove    = "player.queue_remove"
 	MethodQueueMove      = "player.queue_move"
-	MethodQueueClear     = "player.queue_clear"
-	MethodPlayerState    = "player.state"
+	MethodQueueClear       = "player.queue_clear"
+	MethodPlayerState      = "player.state"
+	MethodPlayerFM         = "player.fm"
+	MethodPlayerLike       = "player.like"
+	MethodPlayerLikeStatus = "player.like_status"
+	MethodPlayerFMTrash    = "player.fm_trash"
 	MethodHistoryRecent  = "history.recent"
 	MethodHistoryEvents  = "history.events"
 	MethodHistoryStats   = "history.stats"
@@ -94,7 +101,8 @@ func SlowMethods(method string) bool {
 		}
 	}
 	switch method {
-	case MethodSearch, MethodOpenLink, MethodSongs, MethodPlaylists:
+	case MethodSearch, MethodOpenLink, MethodSongs, MethodPlaylists,
+		MethodPlayerFM, MethodPlayerLike, MethodPlayerLikeStatus, MethodPlayerFMTrash:
 		return true
 	default:
 		return false

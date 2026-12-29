@@ -358,6 +358,8 @@ func (c *Client) validateTree(ctx context.Context, g *Git, rev string, key *KeyS
 			continue
 		case activityMonthFromPath(p) != "":
 			err = validateActivityJSONL(data)
+		case tagShardFromPath(p) != "":
+			err = validateTrackTagsJSONL(data)
 		}
 		if err != nil {
 			return fmt.Errorf("%w: %s: %w", ErrCorruptRepo, p, err)

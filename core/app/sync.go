@@ -43,6 +43,7 @@ func (s *Service) ApplyStoredSessions() []source.ID {
 			continue
 		}
 		src.SetSession(session)
+		s.InvalidateLikedCache(src.ID())
 		out = append(out, src.ID())
 	}
 	return out
@@ -61,6 +62,7 @@ func (s *Service) ReloadSessions() []source.ID {
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) && src.LoggedIn() {
 				src.Logout()
+				s.InvalidateLikedCache(src.ID())
 				out = append(out, src.ID())
 			}
 			continue
@@ -68,6 +70,7 @@ func (s *Service) ReloadSessions() []source.ID {
 		if len(payload) == 0 {
 			if src.LoggedIn() {
 				src.Logout()
+				s.InvalidateLikedCache(src.ID())
 				out = append(out, src.ID())
 			}
 			continue
@@ -79,6 +82,7 @@ func (s *Service) ReloadSessions() []source.ID {
 		if len(cookies) == 0 {
 			if src.LoggedIn() {
 				src.Logout()
+				s.InvalidateLikedCache(src.ID())
 				out = append(out, src.ID())
 			}
 			continue
@@ -87,6 +91,7 @@ func (s *Service) ReloadSessions() []source.ID {
 			continue
 		}
 		src.SetSession(cookies)
+		s.InvalidateLikedCache(src.ID())
 		out = append(out, src.ID())
 	}
 	return out

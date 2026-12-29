@@ -345,7 +345,7 @@ class _SearchBodyState extends ConsumerState<SearchBody> {
                 ],
               ),
             ),
-          if (!local.loading && local.error.isEmpty && local.results.isEmpty)
+          if (!local.loading && local.error.isEmpty && local.hits.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 28),
               child: Center(
@@ -356,9 +356,19 @@ class _SearchBodyState extends ConsumerState<SearchBody> {
                 ),
               ),
             ),
-          if (local.results.isNotEmpty) const SongSelectionBar(),
-          for (final song in local.results)
-            SelectableSong(song: song, queue: local.results),
+          if (local.hits.isNotEmpty) const SongSelectionBar(),
+          for (final hit in local.hits) ...[
+            SelectableSong(
+              song: hit.song,
+              partCount: hit.song.partCount,
+              queue: local.results,
+            ),
+            SemanticHitMeta(
+              hit: hit,
+              query: local.query,
+              onTapTag: (tag) => openTagFilterPage(context, initialTags: [tag]),
+            ),
+          ],
         ],
       ),
     );

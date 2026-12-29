@@ -11,6 +11,7 @@ import '../features/content_pages.dart';
 import '../features/navigation.dart';
 import '../features/session.dart';
 import '../features/song_selection.dart';
+import '../features/tag_filter_page.dart';
 import 'brand_mark.dart';
 import 'cover_art.dart';
 import 'playback.dart';
@@ -22,7 +23,7 @@ class _LocalSearchState {
   const _LocalSearchState({
     this.active = false,
     this.query = '',
-    this.results = const <Song>[],
+    this.hits = const <SemanticSearchHit>[],
     this.loading = false,
     this.submitted = false,
     this.error = '',
@@ -30,22 +31,24 @@ class _LocalSearchState {
 
   final bool active;
   final String query;
-  final List<Song> results;
+  final List<SemanticSearchHit> hits;
   final bool loading;
   final bool submitted;
   final String error;
 
+  List<Song> get results => [for (final hit in hits) hit.song];
+
   _LocalSearchState copyWith({
     bool? active,
     String? query,
-    List<Song>? results,
+    List<SemanticSearchHit>? hits,
     bool? loading,
     bool? submitted,
     String? error,
   }) => _LocalSearchState(
     active: active ?? this.active,
     query: query ?? this.query,
-    results: results ?? this.results,
+    hits: hits ?? this.hits,
     loading: loading ?? this.loading,
     submitted: submitted ?? this.submitted,
     error: error ?? this.error,
@@ -75,7 +78,7 @@ class _LocalSearchController extends Notifier<_LocalSearchState> {
     _generation++;
     state = state.copyWith(
       query: '',
-      results: const <Song>[],
+      hits: const <SemanticSearchHit>[],
       loading: false,
       submitted: false,
       error: '',
@@ -87,7 +90,7 @@ class _LocalSearchController extends Notifier<_LocalSearchState> {
     if (trimmed.isEmpty) {
       state = state.copyWith(
         query: '',
-        results: const <Song>[],
+        hits: const <SemanticSearchHit>[],
         loading: false,
         submitted: true,
         error: '请输入歌曲名、歌手或关键词',
@@ -102,10 +105,26 @@ class _LocalSearchController extends Notifier<_LocalSearchState> {
       error: '',
     );
     try {
-      final songs = await ref.read(coreApiProvider).localSearch(trimmed);
+      final api = ref.read(coreApiProvider);
+      List<SemanticSearchHit> hits;
+      if (api is CoreFeatureTransport) {
+        try {
+          hits = (await api.searchSemantic(query: trimmed, limit: 50)).items;
+        } on UnsupportedError {
+          hits = _wrapPlainSongs(await api.localSearch(trimmed));
+        } on RpcException catch (error) {
+          if (error.code == RpcCode.methodNotFound) {
+            hits = _wrapPlainSongs(await api.localSearch(trimmed));
+          } else {
+            rethrow;
+          }
+        }
+      } else {
+        hits = _wrapPlainSongs(await api.localSearch(trimmed));
+      }
       if (gen != _generation) return;
       state = state.copyWith(
-        results: songs,
+        hits: hits,
         loading: false,
         submitted: true,
         error: '',
@@ -119,6 +138,20 @@ class _LocalSearchController extends Notifier<_LocalSearchState> {
       );
     }
   }
+
+  static List<SemanticSearchHit> _wrapPlainSongs(List<Song> songs) => [
+    for (final song in songs)
+      SemanticSearchHit(
+        song: song,
+        tags: const <String>[],
+        summary: '',
+        instrumental: null,
+        energy: '',
+        hasLyrics: false,
+        matchedFields: const <String>[],
+        lyricSnippet: '',
+      ),
+  ];
 }
 
 final _localSearchProvider =
@@ -392,6 +425,28 @@ class _SearchBoxState extends ConsumerState<SearchBox> {
                     if (showKindChips) ...[
                       const SizedBox(height: 6),
                       const SearchKindChips(),
+                    ],
+                    if (localActive) ...[
+                      const SizedBox(height: 6),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: ActionChip(
+                          key: const Key('search-local-tag-filter'),
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          avatar: Icon(
+                            AppIcons.tags,
+                            size: 14,
+                            color: context.zero.accent,
+                          ),
+                          label: const Text('按 AI 标签筛选'),
+                          onPressed: () => openTagFilterPage(
+                            context,
+                            initialQuery: _keyword.text.trim(),
+                          ),
+                        ),
+                      ),
                     ],
                     if (_showLink) ...[
                       const SizedBox(height: 12),

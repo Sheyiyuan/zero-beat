@@ -17,6 +17,8 @@ import 'library_actions.dart';
 import 'lyrics_page.dart';
 import 'navigation.dart';
 import 'session.dart';
+import 'track_feedback.dart';
+import 'track_tags_sheet.dart';
 
 part 'song_open_source.dart';
 
@@ -44,8 +46,11 @@ List<SongAction> songActionsFor(Song song, {String? playlistId}) => [
     const SongAction(id: 'download', label: '下载', icon: AppIcons.download),
   const SongAction(id: 'next', label: '下一首播放', icon: AppIcons.playNext),
   const SongAction(id: 'enqueue', label: '加入队列', icon: AppIcons.queue),
+  if (supportsTrackLike(song))
+    const SongAction(id: 'like', label: '红心喜欢', icon: AppIcons.heart),
   const SongAction(id: 'save', label: '加入歌单', icon: AppIcons.addToPlaylist),
   const SongAction(id: 'alias', label: '修改歌名别名', icon: AppIcons.edit),
+  const SongAction(id: 'tags', label: 'AI 标签与摘要', icon: AppIcons.tags),
   const SongAction(id: 'lyrics', label: '歌词与来源', icon: AppIcons.lyrics),
   if (song.source.value != 'local') ...[
     const SongAction(id: 'comments', label: '查看评论', icon: AppIcons.comments),
@@ -70,14 +75,28 @@ List<SongAction> songActionsFor(Song song, {String? playlistId}) => [
 
 List<_SongActionGroup> _currentPlayingGroups(
   Song song,
-  List<SongAction> extra,
-) {
+  List<SongAction> extra, {
+  bool liked = false,
+  bool fmMode = false,
+}) {
   final remote = song.source.value != 'local';
   final hasSourceTarget = canOpenInSource(song);
   return [
     _SongActionGroup(
       title: '曲库',
       items: [
+        if (supportsTrackLike(song))
+          SongAction(
+            id: 'like',
+            label: liked ? '取消红心' : '红心喜欢',
+            icon: AppIcons.heart,
+          ),
+        if (fmMode)
+          const SongAction(
+            id: 'fm_trash',
+            label: '不喜欢并跳过（私人漫游）',
+            icon: AppIcons.dislike,
+          ),
         const SongAction(
           id: 'save',
           label: '加入歌单',
@@ -95,6 +114,7 @@ List<_SongActionGroup> _currentPlayingGroups(
       title: '播放工具',
       items: [
         const SongAction(id: 'alias', label: '修改歌名别名', icon: AppIcons.edit),
+        const SongAction(id: 'tags', label: 'AI 标签与摘要', icon: AppIcons.tags),
         const SongAction(id: 'clip', label: '片段编辑', icon: AppIcons.clip),
         const SongAction(id: 'restart', label: '从头播放', icon: AppIcons.restart),
         if (remote)
@@ -160,6 +180,10 @@ Future<void> runSongAction(
       }
     case 'save':
       await addSongs(context, api, [song]);
+    case 'like':
+      await toggleTrackLike(context, ref, song);
+    case 'fm_trash':
+      await trashFmTrackAction(context, ref, song: song, skip: true);
     case 'alias':
       if (api is! CoreFeatureTransport) {
         throw UnsupportedError('当前核心未提供修改歌名别名功能');
@@ -180,6 +204,10 @@ Future<void> runSongAction(
               content: Text(nextTitle.isEmpty ? '已恢复原歌名' : '已更新歌名别名'),
             ),
           );
+      }
+    case 'tags':
+      if (context.mounted) {
+        await showTrackTagsSheet(context, ref, song);
       }
     case 'clip':
       if (context.mounted) {
@@ -255,7 +283,11 @@ Future<void> showSongMenu(
   FutureOr<void> Function(String action)? onExtra,
   bool currentPlaying = false,
 }) async {
-  final groups = currentPlaying ? _currentPlayingGroups(song, extra) : null;
+  final fmMode = currentPlaying && ref.read(playerProvider).fmSource.isNotEmpty;
+  final liked = currentPlaying && isTrackLikedNow(ref, song);
+  final groups = currentPlaying
+      ? _currentPlayingGroups(song, extra, liked: liked, fmMode: fmMode)
+      : null;
   final actions = currentPlaying
       ? const <SongAction>[]
       : <SongAction>[

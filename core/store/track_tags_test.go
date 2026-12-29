@@ -315,3 +315,159 @@ func TestSearchTracksSemanticFiltersAndRanking(t *testing.T) {
 		t.Fatalf("分页不符: total=%d page=%+v err=%v", total, page, err)
 	}
 }
+
+func TestListSyncTrackTagsAndBatchGet(t *testing.T) {
+	st := openTestStore(t)
+
+	sNetease, err := st.UpsertSong(Song{Source: "netease", RemoteID: "2001", Page: 1, Title: "云村曲"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sBili, err := st.UpsertSong(Song{Source: "bilibili", RemoteID: "BV1tag001", Page: 1, Title: "B站曲"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sLocal, err := st.UpsertSong(Song{Source: "local", RemoteID: "hash:abc", Page: 1, Title: "本机曲"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ts := time.Unix(1700001234, 0)
+	if err := st.BatchSetTrackTags([]TrackTags{
+		{SongID: sNetease.ID, Tags: []string{"深夜", "民谣"}, Summary: "摘要A", Instrumental: boolPtr(false), Energy: "low", UpdatedAt: ts},
+		{SongID: sBili.ID, Tags: []string{"专注", "钢琴"}, Summary: "摘要B", Instrumental: boolPtr(true), Energy: "medium", UpdatedAt: ts},
+		{SongID: sLocal.ID, Tags: []string{"仅本地"}, Summary: "不应同步", Instrumental: boolPtr(true), Energy: "low", UpdatedAt: ts},
+		{SongID: "local:orphan:1", Tags: []string{"孤儿本地"}, Summary: "不应同步", UpdatedAt: ts},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	synced, err := st.ListSyncTrackTags()
+	if err != nil {
+		t.Fatalf("ListSyncTrackTags: %v", err)
+	}
+	if len(synced) != 2 {
+		t.Fatalf("expected 2 synced track tags, got %d: %+v", len(synced), synced)
+	}
+	// Ordered by song_id ASC: bilibili:... < netease:...
+	if synced[0].SongID != sBili.ID || synced[1].SongID != sNetease.ID {
+		t.Fatalf("unexpected order: %+v", synced)
+	}
+
+	batch, err := st.GetTrackTagsBatch([]string{"", sNetease.ID, sNetease.ID, sLocal.ID, "netease:missing:1"})
+	if err != nil {
+		t.Fatalf("GetTrackTagsBatch: %v", err)
+	}
+	if len(batch) != 2 {
+		t.Fatalf("expected 2 batch entries, got %d: %+v", len(batch), batch)
+	}
+	if got := batch[sNetease.ID]; got.Summary != "摘要A" || got.UpdatedAt.Unix() != ts.Unix() {
+		t.Fatalf("unexpected netease batch entry: %+v", got)
+	}
+	if got := batch[sLocal.ID]; got.Summary != "不应同步" {
+		t.Fatalf("unexpected local batch entry: %+v", got)
+	}
+
+	emptyBatch, err := st.GetTrackTagsBatch(nil)
+	if err != nil || len(emptyBatch) != 0 {
+		t.Fatalf("empty batch failed: %+v err=%v", emptyBatch, err)
+	}
+}
+
+func TestListTagFacetsGlobalAndPlaylistScope(t *testing.T) {
+	st := openTestStore(t)
+
+	// Empty library returns initialized slices and zero counts.
+	emptyFacets, err := st.ListTagFacets("", 10)
+	if err != nil {
+		t.Fatalf("ListTagFacets(empty): %v", err)
+	}
+	if emptyFacets.Tags == nil || emptyFacets.Energies == nil || emptyFacets.TotalCount != 0 || emptyFacets.TaggedCount != 0 {
+		t.Fatalf("unexpected empty facets: %+v", emptyFacets)
+	}
+
+	s1, _ := st.UpsertSong(Song{Source: "netease", RemoteID: "1", Page: 1, Title: "曲1"})
+	s2, _ := st.UpsertSong(Song{Source: "netease", RemoteID: "2", Page: 1, Title: "曲2"})
+	s3, _ := st.UpsertSong(Song{Source: "netease", RemoteID: "3", Page: 1, Title: "曲3"})
+	s4, _ := st.UpsertSong(Song{Source: "netease", RemoteID: "4", Page: 1, Title: "曲4-未打标"})
+
+	pl1, err := st.CreatePlaylist("歌单1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pl2, err := st.CreatePlaylist("歌单2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []Song{s1, s2, s4} {
+		if err := st.AddSongToPlaylist(pl1.ID, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.AddSongToPlaylist(pl2.ID, s3); err != nil {
+		t.Fatal(err)
+	}
+	mix, err := st.CreateMixin("混合", []string{pl1.ID, pl2.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Hide s2 in pl1 to verify playlist scope excludes hidden songs just like SearchTracksSemantic.
+	if err := st.HidePlaylistSong(pl1.ID, s2.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.BatchSetTrackTags([]TrackTags{
+		{SongID: s1.ID, Tags: []string{"深夜", "Lo-Fi", "民谣"}, Instrumental: boolPtr(false), Energy: "low"},
+		{SongID: s2.ID, Tags: []string{"深夜", "lo-fi", "钢琴"}, Instrumental: boolPtr(true), Energy: "Low"},
+		{SongID: s3.ID, Tags: []string{"Lo-Fi", "摇滚"}, Instrumental: nil, Energy: "high"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Global scope: all 4 songs in songs table, 3 tagged, 1 instrumental, 1 vocal.
+	global, err := st.ListTagFacets("", 0)
+	if err != nil {
+		t.Fatalf("ListTagFacets(global): %v", err)
+	}
+	if global.TotalCount != 4 || global.TaggedCount != 3 || global.InstrumentalCount != 1 || global.VocalCount != 1 {
+		t.Fatalf("unexpected global counts: %+v", global)
+	}
+	// "Lo-Fi" appears 3 times (2 "Lo-Fi", 1 "lo-fi" -> canonical "Lo-Fi"); "深夜" 2 times; ties sorted by tag ASC.
+	if len(global.Tags) != 5 || global.Tags[0].Tag != "Lo-Fi" || global.Tags[0].Count != 3 ||
+		global.Tags[1].Tag != "深夜" || global.Tags[1].Count != 2 {
+		t.Fatalf("unexpected global tag facets: %+v", global.Tags)
+	}
+	if len(global.Energies) != 2 || global.Energies[0] != (EnergyFacet{Energy: "low", Count: 2}) ||
+		global.Energies[1] != (EnergyFacet{Energy: "high", Count: 1}) {
+		t.Fatalf("unexpected global energies: %+v", global.Energies)
+	}
+
+	// Limit caps Tags slice only.
+	limited, err := st.ListTagFacets("", 2)
+	if err != nil || len(limited.Tags) != 2 || limited.TaggedCount != 3 {
+		t.Fatalf("unexpected limited facets: %+v err=%v", limited, err)
+	}
+
+	// Playlist scope (pl1): s2 is hidden -> only s1 (tagged) and s4 (untagged).
+	plFacets, err := st.ListTagFacets(pl1.ID, 10)
+	if err != nil {
+		t.Fatalf("ListTagFacets(pl1): %v", err)
+	}
+	if plFacets.TotalCount != 2 || plFacets.TaggedCount != 1 || plFacets.VocalCount != 1 || plFacets.InstrumentalCount != 0 {
+		t.Fatalf("unexpected pl1 facets: %+v", plFacets)
+	}
+
+	// Mixin scope: pl1 (s1, s4) + pl2 (s3) -> 3 visible songs, 2 tagged.
+	mixFacets, err := st.ListTagFacets(mix.ID, 10)
+	if err != nil {
+		t.Fatalf("ListTagFacets(mixin): %v", err)
+	}
+	if mixFacets.TotalCount != 3 || mixFacets.TaggedCount != 2 {
+		t.Fatalf("unexpected mixin facets: %+v", mixFacets)
+	}
+
+	// Missing playlist returns ErrNotFound.
+	if _, err := st.ListTagFacets("local-does-not-exist", 10); err == nil {
+		t.Fatal("expected error for missing playlist")
+	}
+}

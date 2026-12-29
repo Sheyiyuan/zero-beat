@@ -99,6 +99,10 @@ func (m *Model) handleSearchKey(key tea.Key) (tea.Model, tea.Cmd) {
 		return m, m.cycleSearchSource()
 	case isCtrl(key, 'g'):
 		return m, m.cycleSearchKind()
+	case (isCtrl(key, 't') || isKey(key, "#")) && m.searchMode != searchSource:
+		return m, m.openTagsFilter(m.searchMode == searchLocalPlaylist)
+	case isCtrl(key, 'x') && m.searchMode != searchSource && m.tagFilter.active():
+		return m, m.clearTagFilter()
 	}
 	return m.handleCommonPlaybackKey(key)
 }
@@ -210,32 +214,47 @@ func (m *Model) toggleSearchScope() tea.Cmd {
 }
 
 func (m *Model) runLocalSearch() tea.Cmd {
-	keyword := strings.ToLower(strings.TrimSpace(m.searchKeyword))
+	query := strings.TrimSpace(m.searchKeyword)
 	m.searchIdx = 0
-	if keyword == "" {
+	m.localSearchGen++
+	gen := m.localSearchGen
+	if query == "" && !m.tagFilter.active() {
+		m.searchBusy = false
 		m.localResults = nil
+		m.localSearchHits = nil
 		return nil
 	}
+	playlistID := ""
 	if m.searchMode == searchLocalPlaylist {
-		out := make([]store.Song, 0)
-		for _, song := range m.songs {
-			if songMatches(song, keyword) {
-				out = append(out, song)
+		playlistID = m.currentPlaylistID()
+	}
+	if m.isDaemonClient() {
+		var restrictIDs map[string]bool
+		if m.searchMode == searchLocalPlaylist && playlistID == "" {
+			restrictIDs = make(map[string]bool, len(m.songs))
+			for _, song := range m.songs {
+				norm := store.NormalizeSong(song)
+				if norm.ID != "" {
+					restrictIDs[norm.ID] = true
+				}
+			}
+			if len(restrictIDs) == 0 {
+				m.searchBusy = false
+				m.localResults = nil
+				m.localSearchHits = nil
+				return nil
 			}
 		}
-		m.localResults = out
-		return nil
+		m.searchBusy = true
+		return m.runDaemonSemanticSearchCmd(gen, m.searchMode, query, m.tagFilter, playlistID, restrictIDs)
 	}
-	if m.store == nil {
-		m.localResults = nil
-		return nil
-	}
-	songs, err := m.service().SearchSongs(keyword, 500)
+	m.searchBusy = false
+	hits, err := m.searchLocalStoreSemantic(m.searchMode, query, m.tagFilter, playlistID)
 	if err != nil {
 		m.setError(err)
 		return nil
 	}
-	m.localResults = songs
+	m.applyLocalSemanticHits(hits)
 	return nil
 }
 
@@ -376,6 +395,10 @@ func (m *Model) handleSearchInput(key tea.Key) (tea.Model, tea.Cmd) {
 	}
 	if isCtrl(key, 'g') && m.searchMode == searchSource {
 		return m, m.cycleSearchKind()
+	}
+	if isCtrl(key, 't') && m.searchMode != searchSource {
+		m.searchEditing = false
+		return m, m.openTagsFilter(m.searchMode == searchLocalPlaylist)
 	}
 	if key.Code == tea.KeyTab {
 		m.searchEditing = false

@@ -230,6 +230,23 @@ type FMProvider interface {
 	PersonalFM(ctx context.Context) ([]Track, error)
 }
 
+// TrackLiker 是可选能力：将曲目标记为红心喜欢或取消喜欢。
+type TrackLiker interface {
+	LikeTrack(ctx context.Context, ref Ref, like bool) error
+}
+
+// LikedTracksReader 是可选能力：返回当前账号已红心喜欢的曲目原始 ID 集合
+// （键为音源原始曲目 ID 字符串，例如 "123456"）。
+type LikedTracksReader interface {
+	LikedTrackIDs(ctx context.Context) (map[string]bool, error)
+}
+
+// FMTrasher 是可选能力：在私人 FM / 私人漫游中将曲目移入垃圾桶（不喜欢），
+// 用于向平台推荐算法反馈负向信号。
+type FMTrasher interface {
+	TrashFMTrack(ctx context.Context, ref Ref, playedSeconds int) error
+}
+
 // DailyRecommender 是可选能力：支持每日推荐的音源实现它。
 // UI 只在 CapDailyRecommendations 置位时调用，不要求所有音源都实现。
 type DailyRecommender interface {

@@ -274,6 +274,12 @@ func (m *Model) nowPlayingMeta() (text string, mode, quality metaSegment) {
 		}
 		parts = append(parts, s)
 	}
+	if m.current != nil && m.isSongLiked(*m.current) {
+		add("♥", false)
+	}
+	if m.fmSource != "" {
+		add("私人漫游", false)
+	}
 	if m.current != nil && m.current.Source != "" {
 		add(m.sourceName(source.ID(m.current.Source)), false)
 	}

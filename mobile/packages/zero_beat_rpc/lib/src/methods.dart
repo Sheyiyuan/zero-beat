@@ -4,11 +4,14 @@ abstract final class RpcMethod {
   static const cancel = 'core.cancel';
   static const playlists = 'library.playlists';
   static const songs = 'library.songs';
+  static const tagsList = 'library.tags.list';
+  static const tagsGet = 'library.tags.get';
   static const playlistManage = 'library.playlist.manage';
   static const playlistHide = 'library.playlist.hide';
   static const videoParts = 'library.video_parts';
   static const playlistPartsMode = 'library.playlist.parts_mode';
   static const search = 'search.query';
+  static const searchSemantic = 'search.semantic';
   static const openLink = 'source.open_link';
   static const play = 'player.play';
   static const toggle = 'player.toggle';
@@ -28,6 +31,10 @@ abstract final class RpcMethod {
   static const playerState = 'player.state';
   static const playerQueue = 'player.queue';
   static const playerPosition = 'player.position';
+  static const playerFm = 'player.fm';
+  static const playerLike = 'player.like';
+  static const playerLikeStatus = 'player.like_status';
+  static const playerFmTrash = 'player.fm_trash';
   static const historyRecent = 'history.recent';
   static const historyEvents = 'history.events';
   static const historyStats = 'history.stats';
@@ -72,7 +79,10 @@ const Set<String> slowMethods = {
   RpcMethod.openLink,
   RpcMethod.songs,
   RpcMethod.playlists,
-  'player.fm',
+  RpcMethod.playerFm,
+  RpcMethod.playerLike,
+  RpcMethod.playerLikeStatus,
+  RpcMethod.playerFmTrash,
 };
 
 Duration timeoutFor(String method) =>

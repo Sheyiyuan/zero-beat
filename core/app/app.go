@@ -26,6 +26,7 @@ type Service struct {
 	lrclib      *lrclib.Client
 	partsSF     netguard.FlightGroup
 	backfill    partsBackfiller
+	likedCache  likedIDsCache
 	activityMu  sync.RWMutex
 	activity    *ActivityRecorder
 }

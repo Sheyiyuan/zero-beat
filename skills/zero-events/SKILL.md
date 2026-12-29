@@ -28,13 +28,13 @@ node "$skill_dir/scripts/ws.mjs" events.subscribe '{"after":"<cursor>"}'
 
 ## MCP 工具清单
 
-`zero mcp` 覆盖核心生命周期、账号热重载、播放控制、队列管理、设置、搜索、曲库、批量歌单操作、远端导入、歌名别名、歌词/语义标签与发现浏览（共 54 个工具）：
+`zero mcp` 覆盖核心生命周期、账号热重载、播放控制、队列管理、设置、搜索、曲库、批量歌单操作、远端导入、歌名别名、歌词/语义标签与发现浏览（共 64 个工具）：
 
 - **Core 与账号**：`zero_core_info`（只读）、`zero_core_shutdown`、`zero_auth_reload`
 - **播放状态与事件（只读）**：`zero_player_state`、`zero_player_queue`、`zero_events_read`
-- **播放控制与队列**：`zero_player_play`、`zero_player_fm`、`zero_player_enqueue`、`zero_player_insert_next`、`zero_player_pause`、`zero_player_resume`、`zero_player_toggle`、`zero_player_stop`、`zero_player_next`、`zero_player_prev`、`zero_player_seek`（支持绝对 `position_ms` 或相对 `delta_ms`）、`zero_player_volume`（支持 `volume` 与 `muted`）、`zero_player_mode`、`zero_player_queue_remove`、`zero_player_queue_move`、`zero_player_queue_clear`
+- **播放控制与队列**：`zero_player_play`、`zero_player_fm`、`zero_player_like`、`zero_player_fm_trash`、`zero_player_enqueue`、`zero_player_insert_next`、`zero_player_pause`、`zero_player_resume`、`zero_player_toggle`、`zero_player_stop`、`zero_player_next`、`zero_player_prev`、`zero_player_seek`（支持绝对 `position_ms` 或相对 `delta_ms`）、`zero_player_volume`（支持 `volume` 与 `muted`）、`zero_player_mode`、`zero_player_queue_remove`、`zero_player_queue_move`、`zero_player_queue_clear`
 - **设置**：`zero_settings_get`（只读）、`zero_settings_set`
-- **搜索、链接与曲库**：`zero_search_local`（只读）、`zero_search_query`（只读）、`zero_search_semantic`（只读）、`zero_source_open_link`（只读，单曲返回 `track_ref`，合集/收藏夹/稍后再看/主页/电台返回 `browse_ref`）、`zero_library_playlists`（只读）、`zero_library_songs`（只读）、`zero_library_alias_get`（只读）、`zero_library_alias_set`、`zero_library_lyrics_get`（只读）、`zero_library_tags_get`（只读）、`zero_library_tags_set`、`zero_library_tags_untagged`（只读）、`zero_library_batch`、`zero_library_batch_start`、`zero_library_remote`（只读）、`zero_library_import_remote`、`zero_library_import_browse`、`zero_library_refs`（只读）、`zero_library_refs_set`、`zero_library_create`、`zero_library_rename`、`zero_library_delete`、`zero_library_refresh`、`zero_library_unlock`
+- **搜索、链接与曲库**：`zero_search_local`（只读）、`zero_search_query`（只读）、`zero_search_semantic`（只读）、`zero_source_open_link`（只读，单曲返回 `track_ref`，合集/收藏夹/稍后再看/主页/电台返回 `browse_ref`）、`zero_library_playlists`（只读）、`zero_library_songs`（只读）、`zero_library_alias_get`（只读）、`zero_library_alias_set`、`zero_library_lyrics_get`（只读）、`zero_library_tags_get`（只读）、`zero_library_tags_set`、`zero_library_tags_untagged`（只读）、`zero_library_tags_list`（只读）、`zero_library_batch`、`zero_library_batch_start`、`zero_library_remote`（只读）、`zero_library_import_remote`、`zero_library_import_browse`、`zero_library_refs`（只读）、`zero_library_refs_set`、`zero_library_create`、`zero_library_rename`、`zero_library_delete`、`zero_library_refresh`、`zero_library_unlock`
 - **电台、评论与浏览（只读）**：`zero_content_comments`、`zero_content_related`、`zero_browse_roots`、`zero_browse_page`、`zero_browse_parse`、`zero_browse_profiles`
 
 ## 查询与命令
@@ -61,6 +61,10 @@ zero rpc player.prev
 zero rpc player.seek '{"position_ms":30000}'
 zero rpc player.volume '{"volume":0.8}'
 zero rpc player.mode '{"mode":"shuffle"}'
+zero rpc player.fm '{"source":"netease"}'
+zero rpc player.like '{"like":true}'
+zero rpc player.like_status
+zero rpc player.fm_trash '{"skip":true}'
 zero rpc auth.reload
 zero stop
 ```
@@ -75,17 +79,19 @@ zero stop
 
 ## 歌词缓存、语义打标与语义检索
 
-Zero Core Daemon 在本地 SQLite 中持久化歌词缓存（Read-Through，不进入 Git 同步）和结构化曲目标签，支持按场景、情绪、纯音乐、能量等级与歌词正文进行本地语义检索：
+Zero Core Daemon 在本地 SQLite 中持久化歌词缓存（Read-Through，不进入 Git 同步）和结构化曲目标签（支持跨端 Git 同步），支持按场景、情绪、纯音乐、能量等级与歌词正文进行本地语义检索：
 
 - **获取歌词缓存**：调用 `library.lyrics.get`（MCP：`zero_library_lyrics_get`）。省略 `song_id` 时默认读取当前正在播放的曲目；支持 `format: "plain" | "synced" | "both"`（默认 `"both"`），**仅做歌词阅读、鉴赏或语义总结时推荐传 `format: "plain"` 以节省约一半上下文 Token**。未命中缓存且 `fetch` 未设为 `false` 时，自动调用核心歌词解析链路并落库。
-- **查询与写入标签**：
+- **查询、聚合与写入标签**：
   - `library.tags.get`（MCP：`zero_library_tags_get`）：按 `song_id`（省略则取当前曲目）读取 `{ song_id, found, tags, summary, instrumental, energy, updated_at }`。
+  - `library.tags.list`（MCP：`zero_library_tags_list`）：按可选 `playlist_id` 与 `limit`（默认 100，最大 500）聚合 `{ tags, energies, instrumental_count, vocal_count, tagged_count, total_count }`，适合了解当前曲库或歌单的标签分布与打标覆盖率。
   - `library.tags.untagged`（MCP：`zero_library_tags_untagged`）：分页列出全库或指定 `playlist_id` 内尚未打标的曲目（`limit` 默认 50，上限 200），适合批量整理曲库。
-  - `library.tags.set`（MCP：`zero_library_tags_set`，写操作）：支持单条 `{ song_id, tags, summary, instrumental, energy }` 或批量 `{ items: [...] }` 事务写入，返回 `{ updated }`。
+  - `library.tags.set`（MCP：`zero_library_tags_set`，写操作）：支持单条 `{ song_id, tags, summary, instrumental, energy }` 或批量 `{ items: [...] }` 事务写入，返回 `{ updated }` 并触发防抖同步与 `library.changed` 事件。
 - **本地语义与歌词检索**：调用 `search.semantic`（MCP：`zero_search_semantic`），支持组合过滤 `query`（空格分隔多词 AND，支持中文歌词片段）、`tags`、`match_any_tag`、`instrumental`、`energy`、`playlist_id`、`source`、`has_lyrics` 与 `limit`/`offset`。每条命中都包含 `matched_fields`、`lyric_snippet` 以及可直接交给 `player.play` / `player.enqueue` 的 `song_id` 与 `track_ref`。
 
 ```bash
 zero rpc library.lyrics.get '{"song_id":"<song-id>"}'
+zero rpc library.tags.list '{"limit":30}'
 zero rpc library.tags.untagged '{"limit":20}'
 zero rpc library.tags.set '{"items":[{"song_id":"<song-id>","tags":["深夜","民谣"],"summary":"雨夜漫步听的温柔民谣","instrumental":false,"energy":"low"}]}'
 zero rpc library.tags.get '{"song_id":"<song-id>"}'

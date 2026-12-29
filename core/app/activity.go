@@ -50,6 +50,8 @@ const (
 	EventSongUnhide  ActivityEventType = "song_unhide"
 	EventAliasSet    ActivityEventType = "alias_set"
 	EventClipEdit    ActivityEventType = "clip_edit"
+	EventTrackLike   ActivityEventType = "track_like"
+	EventFMTrash     ActivityEventType = "fm_trash"
 )
 
 const (

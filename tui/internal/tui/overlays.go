@@ -106,6 +106,42 @@ var overlaySpecs = []overlaySpec{
 		},
 	},
 	{
+		name:      "tagsFilter",
+		active:    func(m *Model) bool { return m.tagsFilter != nil },
+		textInput: func(*Model) bool { return false },
+		render: func(m *Model, frame []string) []string {
+			return overlayBox(frame, m.tagsFilterLines(), m.width, m.height)
+		},
+		handleKey: func(m *Model, key tea.Key) (tea.Model, tea.Cmd) {
+			return m.handleTagsFilterKey(key)
+		},
+		handleClick: func(m *Model, mouse tea.Mouse) (tea.Model, tea.Cmd) {
+			return m.handleTagsFilterClick(mouse)
+		},
+		handleWheel: func(m *Model, _ tea.Mouse, dir int) (tea.Model, tea.Cmd) {
+			m.scrollTagsFilter(dir)
+			return m, nil
+		},
+	},
+	{
+		name:      "trackTags",
+		active:    func(m *Model) bool { return m.trackTags != nil },
+		textInput: func(*Model) bool { return false },
+		render: func(m *Model, frame []string) []string {
+			return overlayBox(frame, m.trackTagsLines(), m.width, m.height)
+		},
+		handleKey: func(m *Model, key tea.Key) (tea.Model, tea.Cmd) {
+			return m.handleTrackTagsKey(key)
+		},
+		handleClick: func(m *Model, mouse tea.Mouse) (tea.Model, tea.Cmd) {
+			return m.handleTrackTagsClick(mouse)
+		},
+		handleWheel: func(m *Model, _ tea.Mouse, dir int) (tea.Model, tea.Cmd) {
+			m.scrollTrackTags(dir)
+			return m, nil
+		},
+	},
+	{
 		name:      "aliasEdit",
 		active:    func(m *Model) bool { return m.aliasEdit != nil },
 		textInput: func(*Model) bool { return true },

@@ -88,6 +88,8 @@ const (
 	Discover         = core.Discover
 	LibraryView      = core.LibraryView
 	ManagePlaylist   = core.ManagePlaylist
+	LikeTrack        = core.LikeTrack
+	FMTrash          = core.FMTrash
 )
 
 func Default() *Keymap                  { return &Keymap{core.Default()} }

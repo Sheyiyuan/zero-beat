@@ -44,10 +44,10 @@ const (
 
 var queryMethods = []string{
 	MethodCoreInfo,
-	"player.state", "player.queue", "events.read", "events.subscribe", "settings.get",
+	"player.state", "player.queue", "player.like_status", "events.read", "events.subscribe", "settings.get",
 	"library.playlists", "library.songs", "library.refs", "library.remote",
 	"library.playlist.manage", "library.video_parts",
-	"library.lyrics.get", "library.tags.get", "library.tags.untagged", "library.alias.get",
+	"library.lyrics.get", "library.tags.get", "library.tags.untagged", "library.tags.list", "library.alias.get",
 	"search.local", "search.query", "search.semantic", "source.open_link",
 	"content.comments", "content.related", "browse.roots", "browse.page", "browse.parse", "browse.profiles",
 	"tasks.list", "tasks.batch_result", "tasks.folder_result",
@@ -58,7 +58,7 @@ var commandMethods = []string{
 	MethodCoreShutdown,
 	MethodAuthReload,
 	"player.play", "player.pause", "player.resume", "player.toggle", "player.stop",
-	"player.next", "player.prev", "player.seek", "player.volume", "player.mode", "player.fm", "settings.set",
+	"player.next", "player.prev", "player.seek", "player.volume", "player.mode", "player.fm", "player.like", "player.fm_trash", "settings.set",
 	"player.enqueue", "player.insert_next", "player.queue_move", "player.queue_remove", "player.queue_clear",
 	"library.batch", "library.create", "library.rename", "library.delete", "library.refresh",
 	"library.batch.start", "library.refs.set", "library.import_remote", "library.import_browse", "library.unlock", "library.folder.start",
@@ -200,12 +200,7 @@ func (r *RPC) Handle(ctx context.Context, data []byte, access Access) (RPCRespon
 	case "events.read", "events.subscribe":
 		return r.eventRequest(request, response)
 	default:
-		timeout := DefaultTimeout
-		namespace, _, _ := strings.Cut(request.Method, ".")
-		switch namespace {
-		case "library", "search", "content", "browse", "history":
-			timeout = 20 * time.Second
-		}
+		timeout := methodTimeout(request.Method)
 		callCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		outcome := r.invoke(callCtx, request)
@@ -217,6 +212,19 @@ func (r *RPC) Handle(ctx context.Context, data []byte, access Access) (RPCRespon
 		}
 		return response, nil
 	}
+}
+
+func methodTimeout(method string) time.Duration {
+	switch method {
+	case "player.fm", "player.like", "player.fm_trash", "player.like_status":
+		return 20 * time.Second
+	}
+	namespace, _, _ := strings.Cut(method, ".")
+	switch namespace {
+	case "library", "search", "content", "browse", "history":
+		return 20 * time.Second
+	}
+	return DefaultTimeout
 }
 
 func validRPCID(id json.RawMessage) bool {

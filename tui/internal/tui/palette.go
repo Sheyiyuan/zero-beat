@@ -8,6 +8,7 @@ import (
 
 	"github.com/sheyiyuan/zero-beat/core/app"
 	"github.com/sheyiyuan/zero-beat/core/source"
+	"github.com/sheyiyuan/zero-beat/tui/internal/keymap"
 )
 
 type paletteMode int
@@ -48,6 +49,11 @@ const (
 	palManagePlaylist   paletteAction = "manage-playlist"
 	palDiscover         paletteAction = "discover"
 	palHistory          paletteAction = "history"
+	palTagsFilter       paletteAction = "tags-filter"
+	palTrackTags        paletteAction = "track-tags"
+	palLikeTrack        paletteAction = "like-track"
+	palFMTrash          paletteAction = "fm-trash"
+	palStartFM          paletteAction = "start-fm"
 )
 
 type paletteItem struct {
@@ -96,6 +102,8 @@ func (m *Model) paletteItems() []paletteItem {
 		{action: palProfiles, label: "当前播放的作者主页", desc: "多位作者先选择，只有一位直接进入"},
 		{action: palSelectedProfiles, label: "选中歌曲的歌手 / 用户主页", desc: "浏览选中歌曲的关联主页、分 P 或合集"},
 		{action: palEditAlias, label: "设置歌名别名", desc: "为选中或当前播放曲目设置/清除自定义歌名"},
+		{action: palTagsFilter, label: "AI 标签筛选", desc: "按 AI 语义标签、能量等级与纯音乐筛选曲库（ctrl+t / #）"},
+		{action: palTrackTags, label: "查看当前曲目 AI 标签与摘要", desc: "查看选中或正在播放曲目的 AI 标签、摘要与属性"},
 		{action: palHistory, label: "打开播放记录与听歌统计", desc: "切到曲库「最近播放」，查看播放流水、操作时间线与听歌统计"},
 		{action: palBrowseLink, label: "打开主页 / 电台 / 合集链接", desc: "粘贴网易云歌手、电台或 B 站空间、合集、收藏夹、稍后再看、视频链接"},
 	}
@@ -170,6 +178,12 @@ func (m *Model) paletteItems() []paletteItem {
 			})
 		}
 	}
+
+	items = append(items,
+		paletteItem{action: palStartFM, label: "开启私人漫游 FM", desc: "按口味持续推荐并自动续播"},
+		paletteItem{action: palLikeTrack, label: "红心喜欢 / 取消红心当前曲目", desc: "切换当前曲目的红心喜欢状态（" + m.firstKey(keymap.LikeTrack) + "）"},
+		paletteItem{action: palFMTrash, label: "私人漫游：不喜欢并跳过", desc: "将当前曲目标记为不喜欢并切到下一首（" + m.firstKey(keymap.FMTrash) + "）"},
+	)
 
 	if m.view == viewLibrary {
 		if p, ok := m.currentPlaylist(); ok {
@@ -362,6 +376,24 @@ func (m *Model) runPaletteAction(action paletteAction) tea.Cmd {
 		return m.togglePlaylistManage()
 	case palHistory:
 		return m.openHistoryView(historyTabRecent)
+	case palTagsFilter:
+		return m.openTagsFilter(m.view == viewSearch && m.searchMode == searchLocalPlaylist)
+	case palTrackTags:
+		return m.openActionTrackTags()
+	case palStartFM:
+		return m.startPersonalFMIn("", false)
+	case palLikeTrack:
+		if m.current == nil {
+			m.setNotice("当前没有正在播放的歌曲", true)
+			return nil
+		}
+		return m.toggleLikeSong(*m.current)
+	case palFMTrash:
+		if m.current == nil {
+			m.setNotice("当前没有正在播放的歌曲", true)
+			return nil
+		}
+		return m.trashFMSong(m.current, true)
 	case palBrowseLink, palBlank, palLocalOnly, palAddFolder, palSetFolderRoot:
 		m.palette = &paletteState{mode: paletteName, action: action}
 		return nil

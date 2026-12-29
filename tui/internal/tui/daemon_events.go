@@ -181,10 +181,14 @@ func (m *Model) onDaemonTrackChanged(next *store.Song) tea.Cmd {
 		}
 		return nil
 	}
-	if m.inHistoryPlaylist() {
-		return tea.Batch(m.lyricsCmd(*next), m.loadHistoryCmd(true))
+	cmds := []tea.Cmd{m.lyricsCmd(*next)}
+	if likeCmd := m.refreshLikeStatusCmd(*next); likeCmd != nil {
+		cmds = append(cmds, likeCmd)
 	}
-	return m.lyricsCmd(*next)
+	if m.inHistoryPlaylist() {
+		cmds = append(cmds, m.loadHistoryCmd(true))
+	}
+	return tea.Batch(cmds...)
 }
 
 func (m *Model) applyDaemonSnapshot(msg daemonSnapshotMsg) tea.Cmd {
@@ -215,6 +219,7 @@ func (m *Model) applyDaemonSnapshot(msg daemonSnapshotMsg) tea.Cmd {
 	m.volume = msg.state.Volume
 	m.muted = msg.state.Muted
 	m.playingPlaylistID = msg.state.PlaylistID
+	m.fmSource = strings.TrimSpace(msg.state.FMSource)
 	m.awaitingStream = m.state == audio.StateBuffering
 
 	m.quality = parseDaemonQuality(msg.settings.Quality)
@@ -277,11 +282,15 @@ func (m *Model) applyDaemonEvent(msg daemonEventMsg) tea.Cmd {
 			Track      *daemonSongInfo `json:"track"`
 			PlaylistID string          `json:"playlist_id"`
 			DurationMS int64           `json:"duration_ms"`
+			FMSource   *string         `json:"fm_source"`
 		}
 		if err := json.Unmarshal(ev.Data, &data); err != nil {
 			return nil
 		}
 		m.playingPlaylistID = data.PlaylistID
+		if data.FMSource != nil {
+			m.fmSource = strings.TrimSpace(*data.FMSource)
+		}
 		if data.DurationMS >= 0 {
 			m.duration = time.Duration(data.DurationMS) * time.Millisecond
 		}
@@ -297,6 +306,7 @@ func (m *Model) applyDaemonEvent(msg daemonEventMsg) tea.Cmd {
 			DurationMS int64           `json:"duration_ms"`
 			Track      *daemonSongInfo `json:"track"`
 			PlaylistID string          `json:"playlist_id"`
+			FMSource   *string         `json:"fm_source"`
 		}
 		if err := json.Unmarshal(ev.Data, &data); err != nil {
 			return nil
@@ -310,6 +320,9 @@ func (m *Model) applyDaemonEvent(msg daemonEventMsg) tea.Cmd {
 		m.daemonPosBase = m.position
 		m.daemonPosAt = now
 		m.playingPlaylistID = data.PlaylistID
+		if data.FMSource != nil {
+			m.fmSource = strings.TrimSpace(*data.FMSource)
+		}
 		cmd := m.onDaemonTrackChanged(m.resolveDaemonSong(data.Track))
 		m.syncLyricIndex()
 		return cmd
@@ -340,12 +353,16 @@ func (m *Model) applyDaemonEvent(msg daemonEventMsg) tea.Cmd {
 
 	case "queue.updated":
 		var data struct {
-			Length        int    `json:"length"`
-			Index         int    `json:"index"`
-			QueueRevision string `json:"queue_revision"`
+			Length        int     `json:"length"`
+			Index         int     `json:"index"`
+			QueueRevision string  `json:"queue_revision"`
+			FMSource      *string `json:"fm_source"`
 		}
 		if err := json.Unmarshal(ev.Data, &data); err != nil {
 			return nil
+		}
+		if data.FMSource != nil {
+			m.fmSource = strings.TrimSpace(*data.FMSource)
 		}
 		if data.QueueRevision != "" {
 			m.daemonQueueRev = data.QueueRevision

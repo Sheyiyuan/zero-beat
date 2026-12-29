@@ -74,6 +74,7 @@ func (m *Model) startShuffleQueue() {
 
 // loadQueue 用新歌单/新搜索结果替换队列；随机模式下保存原始顺序并洗牌。
 func (m *Model) loadQueue(queue []store.Song, idx int) {
+	m.fmSource = ""
 	m.withQueueChange("replace", func(c *player.Controller) {
 		c.LoadQueue(queue, idx)
 	})

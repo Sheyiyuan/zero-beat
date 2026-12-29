@@ -68,6 +68,7 @@ keymap.toml        merge=binary
 meta.json          merge=binary
 accounts/*.age     merge=binary
 activity/*.jsonl   merge=binary
+tags/*.jsonl       merge=binary
 `
 
 // Snapshot 是一次导出的全部仓库文件；Paths 为仓库相对路径。
@@ -77,6 +78,7 @@ type Snapshot struct {
 	Annotations    int
 	Accounts       int
 	ActivityEvents int
+	TrackTags      int
 	Warnings       []string
 }
 
@@ -178,6 +180,9 @@ func BuildSnapshot(in SnapshotInput) (Snapshot, error) {
 	if err := buildActivityFiles(in, &snap); err != nil {
 		return snap, err
 	}
+	if err := buildTrackTagsFiles(in, &snap); err != nil {
+		return snap, err
+	}
 
 	// v1 已弃用登录凭证同步：不再读取、加密或写入 accounts/*.age。
 	if len(in.Key) > 0 {
@@ -250,7 +255,7 @@ func annotationFileFrom(a store.SongAnnotation) AnnotationFile {
 // WriteSnapshot 把快照写入受管克隆。playlists/ 与 annotations/ 先清空再重写，
 // 避免残留文件复活已删除歌单；accounts/ 与 keymap.toml 不清空（删除不传播）。
 func WriteSnapshot(dir string, snap Snapshot) error {
-	for _, sub := range []string{PlaylistsDir, AnnotationsDir, AccountsDir, ActivityDir} {
+	for _, sub := range []string{PlaylistsDir, AnnotationsDir, AccountsDir, ActivityDir, TagsDir} {
 		if err := ensureDir(filepath.Join(dir, sub), 0o700); err != nil {
 			return err
 		}
@@ -295,6 +300,7 @@ type ImportResult struct {
 	Deleted        []string
 	Annotations    int
 	ActivityEvents int
+	TrackTags      int
 	KeymapUpdate   bool
 	Warnings       []string
 }
@@ -355,6 +361,10 @@ func ImportSnapshot(in ImportInput) (ImportResult, error) {
 	activityCount, actWarnings := importActivity(in)
 	res.ActivityEvents = activityCount
 	res.Warnings = append(res.Warnings, actWarnings...)
+
+	tagCount, tagWarnings := importTrackTags(in)
+	res.TrackTags = tagCount
+	res.Warnings = append(res.Warnings, tagWarnings...)
 	return res, nil
 }
 

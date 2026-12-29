@@ -100,6 +100,8 @@ func (m *Model) helpLines(width int) []string {
 	add(m.helpKeys(keymap.New), "命令面板 → 自动响度均衡（-16 LUFS）")
 	add(joinKeys(m.helpKeys(keymap.Mode), m.helpKeys(keymap.Mute)), "播放模式 / 静音")
 	add(joinKeys(m.helpKeys(keymap.Quality), m.helpKeys(keymap.Sleep)), "音质偏好 / 睡眠定时")
+	add(m.helpKeys(keymap.LikeTrack), "红心喜欢 / 取消红心（网易云单曲；优先选中曲目，无选中时作用于当前播放）")
+	add(m.helpKeys(keymap.FMTrash), "私人漫游：不喜欢并跳过（移出私人 FM 并切到下一首）")
 
 	section("歌词")
 	add(m.helpKeys(keymap.LyricsView), "打开歌词，↑/↓ 或滚轮移动焦点，enter 跳到该句")
@@ -167,7 +169,8 @@ func (m *Model) helpLines(width int) []string {
 	add("Tab", "曲目同时支持评论和推荐时，在两个面板之间切换")
 	add(m.helpKeys(keymap.CommentAuthor), "评论区：打开屏幕顶部评论的作者主页")
 	section("其它")
-	add(m.helpKeys(keymap.LocalSearch), "搜索当前歌单；r 切到本地全部")
+	add(m.helpKeys(keymap.LocalSearch), "本地语义搜索当前歌单（支持歌名、标签、摘要与缓存歌词）；r 切到本地全部")
+	add("ctrl+t / #", "打开 AI 标签筛选（曲库/本地搜索）；本地搜索下 ctrl+x 清空筛选")
 	add(m.helpKeys(keymap.Search), "搜索音源")
 	add(m.helpKeys(keymap.Source), "音源搜索换源；登录页切换登录源")
 	add("ctrl+g", "音源搜索切换类型：歌曲 / 播客 / 声音")
@@ -257,6 +260,9 @@ func (m *Model) searchHintLine() string {
 		if m.searchMode == searchSource && m.supportsTypedSearch() {
 			return "enter 搜索 · ctrl+g 切类型 · esc 取消"
 		}
+		if m.searchMode != searchSource {
+			return "enter 搜索 · ctrl+t 标签筛选 · esc 取消"
+		}
 		return "enter 搜索 · esc 取消"
 	}
 	if m.searchMode == searchSource {
@@ -269,7 +275,11 @@ func (m *Model) searchHintLine() string {
 		}
 		return "enter 播放 · " + m.firstKey(keymap.Search) + " 编辑 · " + m.firstKey(keymap.DownloadSelected) + " 下载选中 · " + m.firstKey(keymap.Download) + " 下载当前 · " + m.firstKey(keymap.Source) + " 换源 · " + kindHint + m.firstKey(keymap.HelpPopup) + " 帮助"
 	}
-	return "enter 播放 · " + m.firstKey(keymap.LocalSearch) + " 编辑 · " + m.firstKey(keymap.DownloadSelected) + " 下载选中 · " + m.firstKey(keymap.Download) + " 下载当前 · r 切换歌单/全部 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
+	clearHint := ""
+	if m.tagFilter.active() {
+		clearHint = "ctrl+x 清空筛选 · "
+	}
+	return "enter 播放 · " + m.firstKey(keymap.LocalSearch) + " 编辑 · ctrl+t 标签筛选 · " + clearHint + "r 切换歌单/全部 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
 }
 
 func (m *Model) libraryHintLine() string {

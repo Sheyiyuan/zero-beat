@@ -115,6 +115,8 @@ class _NowPlayingCoverStage extends ConsumerWidget {
                             : '未在播放',
                       ),
                     ),
+                    if (currentSong != null && supportsTrackLike(currentSong))
+                      TrackLikeButton(song: currentSong),
                     if (currentSong != null)
                       IconButton(
                         key: const Key('now-playing-add-playlist'),
@@ -286,6 +288,7 @@ class _NowPlayingCoverStage extends ConsumerWidget {
                       ],
                     ],
                   ),
+                  _NowPlayingTagsStrip(song: currentSong),
                 ],
               ],
             ),
@@ -307,10 +310,13 @@ class _NowPlayingCoverStage extends ConsumerWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    PlaybackModeButton(
-                      mode: view.snapshot.mode.value,
-                      compact: true,
-                    ),
+                    if (view.fmSource.isNotEmpty)
+                      FmTrashButton(song: currentSong)
+                    else
+                      PlaybackModeButton(
+                        mode: view.snapshot.mode.value,
+                        compact: true,
+                      ),
                     MergeSemantics(
                       child: Semantics(
                         identifier: SemanticsIds.playerPrev,
@@ -343,6 +349,65 @@ class _NowPlayingCoverStage extends ConsumerWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _NowPlayingTagsStrip extends ConsumerWidget {
+  const _NowPlayingTagsStrip({required this.song});
+
+  final Song song;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final info = ref.watch(trackTagsProvider(song.id)).valueOrNull;
+    if (info == null) return const SizedBox.shrink();
+    final summary = info.summary.trim();
+    if (info.tags.isEmpty && summary.isEmpty) return const SizedBox.shrink();
+    final preview = info.tags.isNotEmpty
+        ? info.tags.take(3).join(' · ')
+        : summary;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: MergeSemantics(
+        child: Semantics(
+          identifier: SemanticsIds.playerTags,
+          button: true,
+          label: 'AI 标签：$preview，点击查看完整标签与摘要',
+          child: InkWell(
+            key: const Key('now-playing-tags-strip'),
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => showTrackTagsSheet(context, ref, song),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(AppIcons.tags, size: 12, color: context.zero.muted),
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      preview,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: context.zero.muted,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(
+                    AppIcons.chevronRight,
+                    size: 13,
+                    color: context.zero.muted,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

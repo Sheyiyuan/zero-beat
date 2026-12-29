@@ -29,6 +29,8 @@ func TestParseKey(t *testing.T) {
 		{"f2", "", KeyF2, 0},
 		{"F2", "", KeyF2, 0},
 		{"ctrl+o", "", 'o', ModCtrl},
+		{"*", "*", '*', 0},
+		{"!", "!", '!', 0},
 	}
 	for _, c := range cases {
 		got, err := ParseKey(c.raw)
@@ -93,6 +95,12 @@ func TestDefaultBindings(t *testing.T) {
 		km.Match(ManagePlaylist, key("z", 'z')) ||
 		km.Match(ManagePlaylist, key("e", 'e')) {
 		t.Fatal("manage_playlist 默认应为 ctrl+e / Z 且不抢占 z / e")
+	}
+	if !km.Match(LikeTrack, key("*", '*')) || !km.Match(LikeTrack, Key{Code: '8', Text: "*"}) || km.Label(LikeTrack) != "*" {
+		t.Fatalf("like_track 默认应为 *，实际 label=%q", km.Label(LikeTrack))
+	}
+	if !km.Match(FMTrash, key("!", '!')) || !km.Match(FMTrash, Key{Code: '1', Text: "!"}) || km.Label(FMTrash) != "!" {
+		t.Fatalf("fm_trash 默认应为 !，实际 label=%q", km.Label(FMTrash))
 	}
 }
 

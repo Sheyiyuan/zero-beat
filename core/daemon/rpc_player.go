@@ -149,6 +149,15 @@ func (d *Daemon) handlePlayerRPC(req control.Invocation) {
 	case "player.fm":
 		res, err := d.handlePlayerFM(ctx, req.Params)
 		req.Respond(res, err)
+	case "player.like":
+		res, err := d.handlePlayerLike(ctx, req.Params)
+		req.Respond(res, err)
+	case "player.like_status":
+		res, err := d.handlePlayerLikeStatus(ctx, req.Params)
+		req.Respond(res, err)
+	case "player.fm_trash":
+		res, err := d.handlePlayerFMTrash(ctx, req.Params)
+		req.Respond(res, err)
 	case "player.enqueue", "player.insert_next":
 		res, err := d.handlePlayerQueueInsert(ctx, req.Method, req.Params)
 		req.Respond(res, err)
@@ -383,6 +392,7 @@ func (d *Daemon) playerRPCSnapshot() map[string]any {
 		"volume":      st.Volume,
 		"muted":       st.Muted,
 		"playlist_id": d.playingPlaylist(),
+		"fm_source":   string(snap.FMSource),
 		"cursor":      batch.Cursor,
 		"queue": map[string]any{
 			"length":         len(st.Queue),

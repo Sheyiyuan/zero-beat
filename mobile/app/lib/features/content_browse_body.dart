@@ -366,10 +366,51 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
               if (hasTracks) const SongSelectionBar(),
               for (final e in _entries)
                 if (e.track != null)
-                  FeatureSong(
-                    song: songFromTrack(e.track!),
-                    partCount: e.track!.partCount,
-                    queue: allPageSongs,
+                  Builder(
+                    builder: (context) {
+                      final song = songFromTrack(e.track!);
+                      return FeatureSong(
+                        song: song,
+                        partCount: e.track!.partCount,
+                        queue: allPageSongs,
+                        extra: isFm
+                            ? const [
+                                SongAction(
+                                  id: 'fm_trash',
+                                  label: '不喜欢（移出私人漫游）',
+                                  icon: AppIcons.dislike,
+                                ),
+                              ]
+                            : const <SongAction>[],
+                        onExtra: isFm
+                            ? (action) async {
+                                if (action != 'fm_trash') return;
+                                final isCurrent =
+                                    ref
+                                        .read(playerProvider)
+                                        .snapshot
+                                        .current
+                                        ?.id ==
+                                    song.id;
+                                final ok = await trashFmTrackAction(
+                                  context,
+                                  ref,
+                                  song: song,
+                                  skip: isCurrent,
+                                );
+                                if (ok && mounted) {
+                                  setState(() {
+                                    _entries.removeWhere(
+                                      (item) =>
+                                          item.track != null &&
+                                          item.track!.id == song.id,
+                                    );
+                                  });
+                                }
+                              }
+                            : null,
+                      );
+                    },
                   )
                 else if (e.ref != null)
                   ListTile(

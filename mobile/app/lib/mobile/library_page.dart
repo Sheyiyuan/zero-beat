@@ -11,6 +11,8 @@ import '../features/library_actions.dart';
 import '../features/navigation.dart';
 import '../features/playlist_manage_body.dart';
 import '../features/session.dart';
+import '../features/tag_filter_page.dart';
+import '../features/track_tags_sheet.dart';
 import '../shared/library_pane.dart';
 
 /// A real nested route preserves the playlist list and its scroll offset.
@@ -250,7 +252,7 @@ class MobileLibraryPage extends ConsumerWidget {
               itemCount: library.playlists.length + 1,
               itemBuilder: (context, index) {
                 if (index == 0) {
-                  return const _LibraryHistoryEntry();
+                  return const _LibraryQuickEntries();
                 }
                 final playlistIndex = index - 1;
                 final playlist = library.playlists[playlistIndex];
@@ -382,50 +384,120 @@ class _PlaylistDetailBodyState extends ConsumerState<_PlaylistDetailBody> {
   }
 }
 
-class _LibraryHistoryEntry extends StatelessWidget {
-  const _LibraryHistoryEntry();
+class _LibraryQuickEntries extends ConsumerWidget {
+  const _LibraryQuickEntries();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final facets = ref.watch(tagFacetsProvider('')).valueOrNull;
+    final taggedCount = facets?.taggedCount ?? 0;
+    final tagsSubtitle = taggedCount > 0 ? '已标注 $taggedCount 首' : '标签、摘要与歌词';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: _LibraryQuickCard(
+              cardKey: const Key('library-history-entry'),
+              semanticId: SemanticsIds.libraryHistory,
+              icon: AppIcons.history,
+              title: '播放记录',
+              subtitle: '最近播放与统计',
+              onTap: () => openHistoryPage(context),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: _LibraryQuickCard(
+              cardKey: const Key('library-tags-entry'),
+              semanticId: SemanticsIds.libraryTags,
+              icon: AppIcons.tags,
+              title: 'AI 标签筛选',
+              subtitle: tagsSubtitle,
+              onTap: () => openTagFilterPage(context),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LibraryQuickCard extends StatelessWidget {
+  const _LibraryQuickCard({
+    required this.cardKey,
+    required this.semanticId,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final Key cardKey;
+  final String semanticId;
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
-      child: MergeSemantics(
-        child: Semantics(
-          identifier: SemanticsIds.libraryHistory,
-          button: true,
-          child: Material(
-            color: context.zero.surface,
-            borderRadius: BorderRadius.circular(16),
-            clipBehavior: Clip.antiAlias,
-            child: ListTile(
-              key: const Key('library-history-entry'),
-              contentPadding: const EdgeInsets.fromLTRB(14, 2, 12, 2),
-              leading: Container(
-                width: 40,
-                height: 40,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: context.zero.accentSoft,
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: Icon(
-                  AppIcons.history,
-                  size: 20,
-                  color: context.zero.accent,
-                ),
+    return MergeSemantics(
+      child: Semantics(
+        identifier: semanticId,
+        button: true,
+        child: Material(
+          color: context.zero.surface,
+          borderRadius: BorderRadius.circular(16),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            key: cardKey,
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 11, 10, 11),
+              child: Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: context.zero.accentSoft,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(icon, size: 18, color: context.zero.accent),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: context.zero.text,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: context.zero.muted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              title: const Text(
-                '播放记录',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              subtitle: const Text(
-                '最近播放、操作时间线与听歌统计',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              trailing: const Icon(AppIcons.chevronRight, size: 18),
-              onTap: () => openHistoryPage(context),
             ),
           ),
         ),

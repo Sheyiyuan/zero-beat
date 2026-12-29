@@ -91,4 +91,8 @@ abstract final class AppIcons {
   static const alert = LucideIcons.triangleAlert;
   static const check = LucideIcons.circleCheck;
   static const timer = LucideIcons.timer;
+  static const tag = LucideIcons.tag;
+  static const tags = LucideIcons.tags;
+  static const heart = LucideIcons.heart;
+  static const dislike = LucideIcons.thumbsDown;
 }

@@ -166,6 +166,9 @@ func (m *Model) finishStart(song store.Song, stream source.Stream, clip store.Cl
 	}
 	m.setNotice("正在播放 · "+quality, false)
 	cmds := []tea.Cmd{m.lyricsCmd(song), m.prefetchNextCmd(), m.playingTrackDetailsCmd(song)}
+	if likeCmd := m.refreshLikeStatusCmd(song); likeCmd != nil {
+		cmds = append(cmds, likeCmd)
+	}
 	if m.inHistoryPlaylist() {
 		cmds = append(cmds, m.loadHistoryCmd(true))
 	}

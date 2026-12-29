@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +19,7 @@ import 'navigation.dart';
 import 'session.dart';
 import 'song_actions.dart';
 import 'song_selection.dart';
+import 'track_feedback.dart';
 
 part 'content_comments_pane.dart';
 part 'content_comment_widgets.dart';
@@ -425,14 +428,23 @@ class FeatureSong extends StatelessWidget {
     required this.song,
     this.partCount = 0,
     this.queue,
+    this.extra = const <SongAction>[],
+    this.onExtra,
     super.key,
   });
 
   final Song song;
   final int partCount;
   final List<Song>? queue;
+  final List<SongAction> extra;
+  final FutureOr<void> Function(String action)? onExtra;
 
   @override
-  Widget build(BuildContext context) =>
-      SelectableSong(song: song, partCount: partCount, queue: queue);
+  Widget build(BuildContext context) => SelectableSong(
+    song: song,
+    partCount: partCount,
+    queue: queue,
+    extra: extra,
+    onExtra: onExtra,
+  );
 }

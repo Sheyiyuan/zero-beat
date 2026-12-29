@@ -203,10 +203,12 @@ func (m *Model) renderSearch(h int) []string {
 			} else {
 				input = "输入关键词搜索音源（s 切换音源）"
 			}
+		} else if !m.searchEditing && m.tagFilter.active() {
+			input = "（按 AI 标签筛选中，按 / 追加关键词）"
 		} else if m.searchMode == searchLocalAll {
-			input = "输入关键词搜索本地全部（r 切换当前歌单）"
+			input = "输入关键词搜索本地全部（r 切换当前歌单，ctrl+t 标签筛选）"
 		} else {
-			input = "输入关键词搜索当前歌单（r 切换本地全部）"
+			input = "输入关键词搜索当前歌单（r 切换本地全部，ctrl+t 标签筛选）"
 		}
 	}
 	cursor := ""
@@ -248,7 +250,7 @@ func (m *Model) renderSearch(h int) []string {
 	} else {
 		meta = fmt.Sprintf("当前歌单 · %d 条结果 · r 切换本地全部", len(m.localResults))
 	}
-	if m.searchKeyword != "" && meta != "" {
+	if (m.searchKeyword != "" || (m.searchMode != searchSource && m.tagFilter.active())) && meta != "" {
 		gap := m.width - visWidth(line) - visWidth(meta) - 1
 		if gap > 0 {
 			line += strings.Repeat(" ", gap)
@@ -258,7 +260,11 @@ func (m *Model) renderSearch(h int) []string {
 		line += st.muted.Render(meta)
 	}
 	out = append(out, padRight(line, m.width))
-	out = append(out, "")
+	if m.searchMode != searchSource {
+		out = append(out, m.renderSearchFilterBar(m.width))
+	} else {
+		out = append(out, "")
+	}
 
 	if m.searchBusy {
 		out = append(out, st.muted.Render(" 搜索中…"))
@@ -358,11 +364,18 @@ func (m *Model) renderSearch(h int) []string {
 	}
 
 	if len(m.localResults) == 0 {
-		out = append(out, st.dim.Render(" 按 / 输入关键词，enter 搜索本地歌曲"))
+		if m.tagFilter.active() {
+			out = append(out, st.dim.Render(" 当前筛选条件下没有匹配的本地歌曲"))
+			out = append(out, st.dim.Render(" ctrl+t 调整标签筛选 · ctrl+x 清空筛选 · r 切换当前歌单/本地全部"))
+			return out
+		}
+		out = append(out, st.dim.Render(" 按 / 输入关键词，enter 搜索本地歌曲，ctrl+t / # 打开 AI 标签筛选"))
 		out = append(out, st.dim.Render(" r 切换当前歌单/本地全部；enter 播放，a 加入歌单"))
 		return out
 	}
-	start, end := m.windowRangeKeep(scrollSearchLocal, len(m.localResults), m.searchIdx, h-2)
+	footerLines := m.searchSemanticFooterLines(m.width, h)
+	listH := max(1, h-2-len(footerLines))
+	start, end := m.windowRangeKeep(scrollSearchLocal, len(m.localResults), m.searchIdx, listH)
 	for i := start; i < end; i++ {
 		song := m.localResults[i]
 		out = append(out, m.renderSongRow(songRowSpec{
@@ -376,6 +389,12 @@ func (m *Model) renderSearch(h int) []string {
 			MetaW:    rowDurW,
 			Marquee:  i == m.searchIdx,
 		}, m.width))
+	}
+	if len(footerLines) > 0 {
+		for len(out) < h-len(footerLines) {
+			out = append(out, "")
+		}
+		out = append(out, footerLines...)
 	}
 	return out
 }

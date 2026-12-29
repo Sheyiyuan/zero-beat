@@ -145,6 +145,16 @@ type Snapshot struct {
 	Notice        string
 	NoticeLevel   string
 	LastEnded     TrackEndRecord
+	FMSource      source.ID
+}
+
+// FMTrashResult 是私人 FM 标记不喜欢（fm_trash）的执行结果。
+type FMTrashResult struct {
+	Song      store.Song
+	Skipped   bool
+	Started   bool
+	RequestID int
+	FMSource  source.ID
 }
 
 // AuthAccountSummary 描述热重载后的单个音源账号摘要（不含 cookie 或 token）。

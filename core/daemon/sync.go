@@ -135,6 +135,7 @@ func (d *Daemon) syncSnapshot(next session.Snapshot) {
 				"track":       rpcSongInfoPtr(next.Player.Current),
 				"playlist_id": playlistID,
 				"duration_ms": next.Player.Duration.Milliseconds(),
+				"fm_source":   string(next.FMSource),
 			})
 		}
 
@@ -145,6 +146,7 @@ func (d *Daemon) syncSnapshot(next session.Snapshot) {
 				"duration_ms": next.Player.Duration.Milliseconds(),
 				"track":       rpcSongInfoPtr(next.Player.Current),
 				"playlist_id": playlistID,
+				"fm_source":   string(next.FMSource),
 			})
 			if next.Player.PlaybackState == media.StateFailed {
 				d.events.Append(control.EventPlaybackFailed, map[string]any{
@@ -160,6 +162,7 @@ func (d *Daemon) syncSnapshot(next session.Snapshot) {
 				"length":         len(next.Player.Queue),
 				"index":          queueRPCIndex(next.Player),
 				"queue_revision": queueRev,
+				"fm_source":      string(next.FMSource),
 			})
 		}
 

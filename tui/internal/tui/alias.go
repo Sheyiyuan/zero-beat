@@ -125,6 +125,11 @@ func (m *Model) applySongAliasChange(songID, customTitle string) tea.Cmd {
 			m.localResults[i].CustomTitle = customTitle
 		}
 	}
+	for i := range m.localSearchHits {
+		if m.localSearchHits[i].Song.ID == songID {
+			m.localSearchHits[i].Song.CustomTitle = customTitle
+		}
+	}
 	for i := range m.downloadItems {
 		if m.downloadItems[i].entry.Song.ID == songID {
 			m.downloadItems[i].entry.Song.CustomTitle = customTitle
@@ -164,6 +169,11 @@ func (m *Model) refreshStoredAliases() {
 	for i := range m.localResults {
 		if m.localResults[i].ID != "" {
 			m.localResults[i].CustomTitle = m.store.CustomTitle(m.localResults[i].ID)
+		}
+	}
+	for i := range m.localSearchHits {
+		if m.localSearchHits[i].Song.ID != "" {
+			m.localSearchHits[i].Song.CustomTitle = m.store.CustomTitle(m.localSearchHits[i].Song.ID)
 		}
 	}
 }

@@ -35,6 +35,9 @@ abstract final class SemanticsIds {
   static const playerContent = 'zb.player.content';
   static const playerClip = 'zb.player.clip';
   static const playerParts = 'zb.player.parts';
+  static const playerTags = 'zb.player.tags';
+  static const playerLike = 'zb.player.like';
+  static const playerFmTrash = 'zb.player.fm_trash';
   static const playerMore = 'zb.player.more';
 
   // Playback queue
@@ -51,6 +54,7 @@ abstract final class SemanticsIds {
   static const librarySelectMode = 'zb.library.select_mode';
   static const libraryManage = 'zb.library.manage';
   static const libraryHistory = 'zb.library.history';
+  static const libraryTags = 'zb.library.tags';
   static String playlistItem(String playlistId) =>
       'zb.library.playlist.$playlistId';
   static String songItem(String songId) => 'zb.song.$songId';

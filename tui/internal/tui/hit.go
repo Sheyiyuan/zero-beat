@@ -241,11 +241,13 @@ func (m *Model) searchHitZones(top, bodyH int) []hitZone {
 	}
 	n := len(m.localResults)
 	searchKey := scrollSearchLocal
+	listH := m.searchListHeight(bodyH)
 	if m.searchMode == searchSource {
 		n = m.currentSearchLen()
 		searchKey = scrollSearchSource
+		listH = bodyH - 2
 	}
-	start, end := m.windowRangeKeep(searchKey, n, m.searchIdx, bodyH-2)
+	start, end := m.windowRangeKeep(searchKey, n, m.searchIdx, listH)
 	zones := make([]hitZone, 0, end-start)
 	for i := start; i < end; i++ {
 		zones = append(zones, hitZone{

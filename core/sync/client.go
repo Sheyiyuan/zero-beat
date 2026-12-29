@@ -91,6 +91,7 @@ type Result struct {
 	Annotations     int
 	Accounts        int
 	ActivityEvents  int
+	TrackTags       int
 	Deleted         []string
 	KeymapUpdated   bool
 	Warnings        []string

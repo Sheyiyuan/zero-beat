@@ -34,6 +34,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if cmd, handled := m.handleContentMsg(msg); handled {
 		return m, cmd
 	}
+	if cmd, handled := m.handleTagsMsg(msg); handled {
+		return m, cmd
+	}
+	if cmd, handled := m.handleFeedbackMsg(msg); handled {
+		return m, cmd
+	}
 	// 歌词来源浮层的异步结果先归它，其余消息继续走常规分支。
 	if cmd, handled := m.handleLyricBindMsg(msg); handled {
 		return m, cmd
@@ -616,6 +622,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			} else {
 				m.setNotice("已恢复上次队列 · space 开始播放", false)
 			}
+			if likeCmd := m.refreshLikeStatusCmd(song); likeCmd != nil {
+				return m, tea.Batch(m.lyricsCmd(song), likeCmd)
+			}
 			return m, m.lyricsCmd(song)
 		}
 		return m, nil
@@ -685,7 +694,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.qrASCIICompact = ""
 			m.qrPath = ""
 			m.qrStatus = ""
-			return m, tea.Batch(m.loadUsersCmd(), m.loadPlaylistsCmd(), m.daemonReloadAuthCmd())
+			m.clearLikedCache()
+			cmds := []tea.Cmd{m.loadUsersCmd(), m.loadPlaylistsCmd(), m.daemonReloadAuthCmd()}
+			if m.current != nil {
+				if likeCmd := m.refreshLikeStatusCmd(*m.current); likeCmd != nil {
+					cmds = append(cmds, likeCmd)
+				}
+			}
+			return m, tea.Batch(cmds...)
 		}
 		if msg.status.Expired {
 			if entry != nil {

@@ -128,7 +128,7 @@ func (m *Model) discoverHintLine() string {
 	var parts []string
 	switch {
 	case b.ref.Kind == source.BrowseFM:
-		parts = append(parts, "enter/p 开启漫游")
+		parts = append(parts, "enter/p 开启漫游", m.firstKey(keymap.LikeTrack)+" 红心", m.firstKey(keymap.FMTrash)+" 不喜欢")
 	case b.isRoots:
 		parts = append(parts, "enter 进入栏目")
 		if b.cursor >= 0 && b.cursor < len(b.result.Entries) && b.result.Entries[b.cursor].Track == nil && b.result.Entries[b.cursor].Ref.Kind == source.BrowseFM {
