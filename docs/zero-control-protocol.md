@@ -37,7 +37,7 @@ Query 可以重新读取。Command 超时或断线后，客户端先用状态、
 }
 ```
 
-工具名以 `zero_` 开头，方法名中的点换成下划线，例如 `content.comments` 对应 `zero_content_comments`、`library.alias.set` 对应 `zero_library_alias_set`。`zero mcp` 已暴露核心生命周期/账号热重载、播放控制与队列、设置、搜索/链接解析、歌单/批量编辑/远端导入/混合引用/别名/本地隐藏与多 P 分集管理/歌词缓存/语义标签以及发现与浏览等 58 个常用工具；客户端可从工具列表读取实际可用的方法和输入。MCP 的 `zero_events_read` 支持按游标补读；实时订阅使用下面的 Unix socket 或 WebSocket 接口。 [MCP 入口](../tui/cmd/zero/mcp.go)
+工具名以 `zero_` 开头，方法名中的点换成下划线，例如 `content.comments` 对应 `zero_content_comments`、`library.alias.set` 对应 `zero_library_alias_set`、`history.recent` 对应 `zero_history_recent`。`zero mcp` 已暴露核心生命周期/账号热重载、播放控制与队列、播放历史与听歌统计、设置、搜索/链接解析、歌单/批量编辑/远端导入/混合引用/别名/本地隐藏与多 P 分集管理/歌词缓存/语义标签以及发现与浏览等 61 个常用工具；客户端可从工具列表读取实际可用的方法和输入。MCP 的 `zero_events_read` 支持按游标补读；实时订阅使用下面的 Unix socket 或 WebSocket 接口。 [MCP 入口](../tui/cmd/zero/mcp.go)
 
 ## Query 清单
 
@@ -69,6 +69,9 @@ Query 可以重新读取。Command 超时或断线后，客户端先用状态、
 | `browse.parse` | 传 `text` 解析支持的主页或电台链接，返回可传给 `browse.page` 的 `ref`。 |
 | `browse.profiles` | 用可选的 `song_id` 或 `track_ref` 查询曲目关联主页，可传 `authors_only: true` 只看歌手或主播。 |
 | `tasks.list`、`tasks.batch_result`、`tasks.folder_result` | 读取后台任务列表、进度和结果。 |
+| `history.recent` | 分页查看最近播放记录（`limit` 默认 50 最大 200、`offset`、`dedupe` 默认 `true`），返回 `{items, dedupe, total}`，每项含 `play_id`、完整 `song`、播放时长、结束原因、历史总播次与重播/暂停/切单曲循环等行为特征。 |
+| `history.events` | 分页查询原始播放与操作行为流水（`limit` 默认 100 最大 500、`offset`、`song_id`、`play_id`、`event_type`、`since_ms`、`until_ms`），返回 `{items, total}`，其中 `payload` 解析为 JSON 对象。 |
+| `history.stats` | 聚合指定时间窗口（`since_ms`、`until_ms`、`top_limit` 默认 10 最大 50）内的听歌时长、完播/切歌/中断/重播/单曲循环切换次数、`top_songs`、`top_artists`、`by_source` 与 `by_event_type`。 |
 
 公开的 `library.playlists`、`library.songs` 与限歌单的 `search.local` 使用本机已保存的视图。现有 Core 的相关方法可能补建默认或推荐歌单、刷新远端内容或重扫目录。宿主启动时完成歌单初始化，主动刷新和重扫分别通过 `library.refresh` 与 `library.folder.start` 执行。共用 Query 调用只读路径，会话凭据的保存由宿主单独处理。 [歌单初始化](../core/app/library.go) [曲目读取](../core/session/library.go) [限歌单搜索与会话保存](../core/session/features.go)
 

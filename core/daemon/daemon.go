@@ -131,6 +131,7 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 
 	sess, err := session.Open(ctx, session.OpenOptions{
 		DataDir: dir,
+		Client:  "daemon",
 		Engine:  eng,
 		Sources: opts.Sources,
 	})
@@ -468,6 +469,8 @@ func (d *Daemon) handleInvocation(req control.Invocation) {
 		d.handleLibraryRPC(req)
 	case "content", "browse":
 		d.handleContentRPC(req)
+	case "history":
+		d.handleHistoryRPC(req)
 	default:
 		req.Respond(nil, &control.RPCError{Code: -32601, Message: "未知方法"})
 	}

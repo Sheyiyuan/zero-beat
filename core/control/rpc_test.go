@@ -79,6 +79,9 @@ func TestRPCHelloAdvertisesAvailableMethods(t *testing.T) {
 			!slices.Contains(caps.Query, "library.playlist.manage") ||
 			!slices.Contains(caps.Query, "library.video_parts") ||
 			!slices.Contains(caps.Query, "search.semantic") ||
+			!slices.Contains(caps.Query, "history.recent") ||
+			!slices.Contains(caps.Query, "history.events") ||
+			!slices.Contains(caps.Query, "history.stats") ||
 			slices.Contains(caps.Command, "player.next") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "library.tags.set") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "library.alias.set") != (access == AccessCommand) ||

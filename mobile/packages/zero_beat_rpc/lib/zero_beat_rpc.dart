@@ -10,3 +10,5 @@ export 'src/models.dart';
 export 'src/features.dart';
 export 'src/manage_models.dart';
 export 'src/client_manage.dart';
+export 'src/history_models.dart';
+export 'src/client_history.dart';

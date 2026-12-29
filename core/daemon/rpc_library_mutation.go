@@ -124,10 +124,16 @@ func (d *Daemon) playRPCBatch(ctx context.Context, action, playlistID string, so
 		if optRandomStart != nil {
 			randomStart = *optRandomStart
 		}
+		origin := "playlist"
+		if playlistID == "" {
+			origin = "batch"
+		}
 		acc, err := d.session.Play(ctx, session.PlayInput{
 			Queue:       songs,
 			QueueIndex:  0,
 			RandomStart: randomStart,
+			Origin:      origin,
+			PlaylistID:  playlistID,
 		})
 		if err != nil {
 			return nil, control.Failed(err)

@@ -51,6 +51,7 @@ var queryMethods = []string{
 	"search.local", "search.query", "search.semantic", "source.open_link",
 	"content.comments", "content.related", "browse.roots", "browse.page", "browse.parse", "browse.profiles",
 	"tasks.list", "tasks.batch_result", "tasks.folder_result",
+	"history.recent", "history.events", "history.stats",
 }
 
 var commandMethods = []string{
@@ -202,7 +203,7 @@ func (r *RPC) Handle(ctx context.Context, data []byte, access Access) (RPCRespon
 		timeout := DefaultTimeout
 		namespace, _, _ := strings.Cut(request.Method, ".")
 		switch namespace {
-		case "library", "search", "content", "browse":
+		case "library", "search", "content", "browse", "history":
 			timeout = 20 * time.Second
 		}
 		callCtx, cancel := context.WithTimeout(ctx, timeout)

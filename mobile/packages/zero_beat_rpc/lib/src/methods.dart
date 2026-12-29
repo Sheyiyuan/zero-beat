@@ -28,6 +28,9 @@ abstract final class RpcMethod {
   static const playerState = 'player.state';
   static const playerQueue = 'player.queue';
   static const playerPosition = 'player.position';
+  static const historyRecent = 'history.recent';
+  static const historyEvents = 'history.events';
+  static const historyStats = 'history.stats';
   static const quit = 'app.quit';
   static const engineLoad = 'engine.load';
   static const enginePause = 'engine.pause';
@@ -84,6 +87,7 @@ Duration timeoutFor(String method) =>
           'download.',
           'sync.',
           'tasks.',
+          'history.',
         ].any(method.startsWith))
     ? const Duration(seconds: 20)
     : const Duration(seconds: 3);

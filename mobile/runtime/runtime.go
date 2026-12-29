@@ -123,6 +123,7 @@ func Start(configJSON string) string {
 	sess, err := session.Open(context.Background(), session.OpenOptions{
 		DataDir:  cfg.DataDir,
 		Platform: cfg.Platform,
+		Client:   "mobile",
 		Lock:     lock,
 		Engine:   engine,
 	})

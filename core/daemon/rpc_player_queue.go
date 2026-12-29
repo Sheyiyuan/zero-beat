@@ -50,6 +50,8 @@ type playerSongParams struct {
 	QueueIndex    *int                   `json:"queue_index"`
 	QueueRevision string                 `json:"queue_revision"`
 	StartAtMS     int64                  `json:"start_at_ms"`
+	Origin        string                 `json:"origin"`
+	PlaylistID    string                 `json:"playlist_id"`
 }
 
 type playerTrackReader interface {
@@ -202,6 +204,8 @@ func (d *Daemon) handlePlayerPlay(ctx context.Context, raw json.RawMessage) (any
 	input := session.PlayInput{
 		QueueIndex: -1,
 		StartAt:    time.Duration(params.StartAtMS) * time.Millisecond,
+		Origin:     strings.TrimSpace(params.Origin),
+		PlaylistID: strings.TrimSpace(params.PlaylistID),
 	}
 
 	if params.QueueIndex != nil {

@@ -176,6 +176,10 @@ func (c *clientConn) dispatch(ctx context.Context, method string, params json.Ra
 		return empty(c.srv.sess.ClearUpcoming(ctx))
 	case MethodPlayerState:
 		return playerJSON(c.srv.sess.Snapshot())
+	case MethodHistoryRecent, MethodHistoryEvents, MethodHistoryStats:
+		return c.handleHistory(ctx, method, params)
+	case "player.restart":
+		return c.restart(ctx)
 	default:
 		return c.featureDispatch(ctx, method, params)
 	}
@@ -322,6 +326,8 @@ func (c *clientConn) play(ctx context.Context, params json.RawMessage) (any, err
 		Queue      []wire.Song `json:"queue"`
 		QueueIndex *int        `json:"queue_index"`
 		StartAtMS  int64       `json:"start_at_ms"`
+		Origin     string      `json:"origin"`
+		PlaylistID string      `json:"playlist_id"`
 	}
 	if err := decodeParams(params, &p); err != nil {
 		return nil, errParams
@@ -334,6 +340,8 @@ func (c *clientConn) play(ctx context.Context, params json.RawMessage) (any, err
 		SongID:     p.SongID,
 		QueueIndex: index,
 		StartAt:    time.Duration(p.StartAtMS) * time.Millisecond,
+		Origin:     p.Origin,
+		PlaylistID: p.PlaylistID,
 	}
 	if p.Song != nil {
 		song, err := songFromWire(*p.Song)

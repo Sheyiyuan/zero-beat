@@ -374,7 +374,7 @@ func (d *Daemon) handleSysMediaCommand(cmd sysmedia.Command) {
 	case sysmedia.CommandPrevious:
 		_, _ = d.session.Prev(ctx)
 	case sysmedia.CommandRestart:
-		d.seekAndBroadcast(ctx, 0)
+		_ = d.restartAndBroadcast(ctx)
 	case sysmedia.CommandSeekTo:
 		snap := d.session.Snapshot()
 		if cmd.TrackID != "" && songIDOf(snap.Player.Current) != cmd.TrackID {
@@ -425,6 +425,25 @@ func (d *Daemon) seekAndBroadcast(ctx context.Context, posMS int64) error {
 			"track":                rpcSongInfoPtr(after.Player.Current),
 			"previous_position_ms": before.Player.Position.Milliseconds(),
 			"position_ms":          posMS,
+			"duration_ms":          after.Player.Duration.Milliseconds(),
+			"state":                publicPlaybackState(after.Player.PlaybackState),
+		})
+	}
+	d.publishExternal(after, false)
+	return nil
+}
+
+func (d *Daemon) restartAndBroadcast(ctx context.Context) error {
+	before := d.session.Snapshot()
+	if err := d.session.Restart(ctx); err != nil {
+		return err
+	}
+	after := d.session.Snapshot()
+	if d.events != nil {
+		d.events.Append(control.EventPlaybackSeeked, map[string]any{
+			"track":                rpcSongInfoPtr(after.Player.Current),
+			"previous_position_ms": before.Player.Position.Milliseconds(),
+			"position_ms":          int64(0),
 			"duration_ms":          after.Player.Duration.Milliseconds(),
 			"state":                publicPlaybackState(after.Player.PlaybackState),
 		})

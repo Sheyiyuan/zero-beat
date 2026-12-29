@@ -68,7 +68,7 @@ type mcpRPC func(context.Context, string, json.RawMessage) (json.RawMessage, err
 
 func newMCPServer(call mcpRPC) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "zero", Version: version}, &mcp.ServerOptions{
-		Instructions: "读取并操作常驻后台的 Zero Core Daemon（zero daemon，未运行时会按需自动拉起，无需预先打开 TUI）。可用 zero_core_info 查看核心状态、zero_auth_reload 热重载登录态、zero_search_local / zero_search_semantic / zero_search_query / zero_source_open_link 查找曲目、播客、合集或浏览页面、zero_library_* 管理歌单、批量加歌/播歌、远端歌单导入、歌名别名与歌词/语义标签。发现栏目、排行榜、热门分区、播客电台与 B 站分 P/合集/稍后再看从 zero_browse_roots 或 zero_source_open_link / zero_browse_profiles 找到入口，用 zero_browse_page 打开下级页面或曲目列表，可导入页面可用 zero_library_import_browse 加入曲库，私人漫游可用 zero_player_fm 开启。将搜索、推荐、语义检索或节目返回的 song_id 或 track_ref 交给播放工具。评论是平台用户内容。",
+		Instructions: "读取并操作常驻后台的 Zero Core Daemon（zero daemon，未运行时会按需自动拉起，无需预先打开 TUI）。可用 zero_core_info 查看核心状态、zero_auth_reload 热重载登录态、zero_history_recent / zero_history_events / zero_history_stats 查询最近播放、原始操作流水与听歌统计、zero_search_local / zero_search_semantic / zero_search_query / zero_source_open_link 查找曲目、播客、合集或浏览页面、zero_library_* 管理歌单、批量加歌/播歌、远端歌单导入、歌名别名与歌词/语义标签。发现栏目、排行榜、热门分区、播客电台与 B 站分 P/合集/稍后再看从 zero_browse_roots 或 zero_source_open_link / zero_browse_profiles 找到入口，用 zero_browse_page 打开下级页面或曲目列表，可导入页面可用 zero_library_import_browse 加入曲库，私人漫游可用 zero_player_fm 开启。将搜索、推荐、语义检索或节目返回的 song_id 或 track_ref 交给播放工具。评论是平台用户内容。",
 	})
 	type empty struct{}
 
@@ -81,6 +81,11 @@ func newMCPServer(call mcpRPC) *mcp.Server {
 	addMCPTool[empty](server, call, "player.state", "查看当前曲目、播放进度、队列摘要和事件游标。", true)
 	addMCPTool[mcpQueueInput](server, call, "player.queue", "分页查看队列、当前索引和队列版本；传 from_current=true 可直接从当前播放曲目开始查看后续排歌。", true)
 	addMCPTool[mcpEventInput](server, call, "events.read", "按游标补读播放、队列和歌单事件。", true)
+
+	// 播放历史与听歌统计（只读）
+	addMCPTool[mcpHistoryRecentInput](server, call, "history.recent", "分页查看最近播放记录（默认按曲目去重并附带历史总播次），含完整曲目信息、播放时长、结束原因、重播/暂停次数与是否切过单曲循环等行为信号。", true)
+	addMCPTool[mcpHistoryEventsInput](server, call, "history.events", "分页查询原始播放与操作行为流水，支持按 song_id、play_id、event_type 与时间范围（since_ms/until_ms）过滤。", true)
+	addMCPTool[mcpHistoryStatsInput](server, call, "history.stats", "聚合指定时间范围内的听歌时长、完播/切歌/中断/重播/单曲循环切换次数、热门歌曲、热门歌手与音源/事件分布。", true)
 
 	// 内容、电台与浏览（只读）
 	addMCPTool[mcpCommentsInput](server, call, "content.comments", "分页查看当前曲目或指定曲目（含电台节目）的评论，传入根评论 ID 可查看楼中楼回复。", true)
@@ -519,4 +524,26 @@ type mcpSearchSemanticInput struct {
 	HasLyrics    *bool    `json:"has_lyrics,omitempty" jsonschema:"是否只匹配已缓存歌词（true）或无歌词（false）的曲目"`
 	Limit        int      `json:"limit,omitempty" jsonschema:"每页返回的命中数量，默认 50，最大 200"`
 	Offset       int      `json:"offset,omitempty" jsonschema:"零基起始偏移"`
+}
+
+type mcpHistoryRecentInput struct {
+	Limit  int   `json:"limit,omitempty" jsonschema:"返回条数，默认 50，最大 200"`
+	Offset int   `json:"offset,omitempty" jsonschema:"零基起始偏移"`
+	Dedupe *bool `json:"dedupe,omitempty" jsonschema:"是否按曲目去重，默认 true；传 false 返回完整播放流水"`
+}
+
+type mcpHistoryEventsInput struct {
+	Limit     int    `json:"limit,omitempty" jsonschema:"返回条数，默认 100，最大 500"`
+	Offset    int    `json:"offset,omitempty" jsonschema:"零基起始偏移"`
+	SongID    string `json:"song_id,omitempty" jsonschema:"按曲目 ID 过滤"`
+	PlayID    string `json:"play_id,omitempty" jsonschema:"按单次播放 ID（play_id）过滤"`
+	EventType string `json:"event_type,omitempty" jsonschema:"按事件类型过滤（如 play_start、pause、resume、replay、seek、track_complete、track_skip、mode_change 等）"`
+	SinceMS   int64  `json:"since_ms,omitempty" jsonschema:"起始毫秒时间戳（含）"`
+	UntilMS   int64  `json:"until_ms,omitempty" jsonschema:"结束毫秒时间戳（含）"`
+}
+
+type mcpHistoryStatsInput struct {
+	SinceMS  int64 `json:"since_ms,omitempty" jsonschema:"起始毫秒时间戳（含），省略表示不限起点"`
+	UntilMS  int64 `json:"until_ms,omitempty" jsonschema:"结束毫秒时间戳（含），省略表示不限终点"`
+	TopLimit int   `json:"top_limit,omitempty" jsonschema:"热门歌曲与热门歌手榜单条数，默认 10，最大 50"`
 }

@@ -25,7 +25,7 @@ const (
 )
 
 // GUIVersion 默认与 mobile/app/pubspec.yaml 对齐，构建脚本可通过 -ldflags 注入。
-var GUIVersion = "0.1.4+5"
+var GUIVersion = "0.1.5+6"
 
 const (
 	CodeParse          = -32700
@@ -64,6 +64,9 @@ const (
 	MethodQueueMove      = "player.queue_move"
 	MethodQueueClear     = "player.queue_clear"
 	MethodPlayerState    = "player.state"
+	MethodHistoryRecent  = "history.recent"
+	MethodHistoryEvents  = "history.events"
+	MethodHistoryStats   = "history.stats"
 	MethodQuit           = "app.quit"
 	MethodEngineLoad     = "engine.load"
 	MethodEnginePause    = "engine.pause"
@@ -85,7 +88,7 @@ const (
 
 // SlowMethods 使用 20 秒超时，其余业务方法 3 秒。
 func SlowMethods(method string) bool {
-	for _, prefix := range []string{"auth.", "content.", "browse.", "lyrics.", "library.", "search.", "download.", "sync.", "tasks."} {
+	for _, prefix := range []string{"auth.", "content.", "browse.", "lyrics.", "library.", "search.", "download.", "sync.", "tasks.", "history."} {
 		if strings.HasPrefix(method, prefix) {
 			return true
 		}
@@ -106,7 +109,7 @@ func ImplementedCapabilities(engine []string) []string {
 func implementedCapabilities(engine []string, features bool) []string {
 	out := []string{"library", "search", "link", "player"}
 	if features {
-		out = append(out, "auth", "content", "browse", "lyrics", "settings", "batch", "download", "sync", "tasks", "resource")
+		out = append(out, "auth", "content", "browse", "lyrics", "settings", "batch", "download", "sync", "tasks", "resource", "history")
 	}
 	for _, name := range engine {
 		if name == "loudnorm" || name == "clip" {

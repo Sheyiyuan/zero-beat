@@ -51,6 +51,10 @@ func TestMCPAllRegisteredToolsAndAnnotations(t *testing.T) {
 		"zero_player_state": true,
 		"zero_player_queue": true,
 		"zero_events_read":  true,
+		// 播放历史与听歌统计
+		"zero_history_recent": true,
+		"zero_history_events": true,
+		"zero_history_stats":  true,
 		// 内容、电台与浏览
 		"zero_content_comments": true,
 		"zero_content_related":  true,
@@ -282,6 +286,9 @@ func TestMCPExpandedToolsParameterForwarding(t *testing.T) {
 		{"zero_library_refs_set", "library.refs.set", map[string]any{"playlist_id": "mix1", "refs": []string{"pl1", "pl2"}}, map[string]any{"playlist_id": "mix1", "refs": []string{"pl1", "pl2"}}},
 		{"zero_library_unlock", "library.unlock", map[string]any{"playlist_id": "bili-fav-1"}, map[string]any{"playlist_id": "bili-fav-1"}},
 		{"zero_search_semantic", "search.semantic", map[string]any{"query": "雨后的长街", "tags": []string{"深夜"}, "match_any_tag": true, "instrumental": false, "energy": "low", "playlist_id": "pl1", "source": "netease", "has_lyrics": true, "limit": 10, "offset": 2}, map[string]any{"query": "雨后的长街", "tags": []string{"深夜"}, "match_any_tag": true, "instrumental": false, "energy": "low", "playlist_id": "pl1", "source": "netease", "has_lyrics": true, "limit": 10, "offset": 2}},
+		{"zero_history_recent", "history.recent", map[string]any{"limit": 20, "offset": 5, "dedupe": false}, map[string]any{"limit": 20, "offset": 5, "dedupe": false}},
+		{"zero_history_events", "history.events", map[string]any{"limit": 50, "offset": 10, "song_id": "netease:1001:1", "play_id": "play-1", "event_type": "replay", "since_ms": 1700000000000, "until_ms": 1700009000000}, map[string]any{"limit": 50, "offset": 10, "song_id": "netease:1001:1", "play_id": "play-1", "event_type": "replay", "since_ms": 1700000000000, "until_ms": 1700009000000}},
+		{"zero_history_stats", "history.stats", map[string]any{"since_ms": 1700000000000, "until_ms": 1700009000000, "top_limit": 15}, map[string]any{"since_ms": 1700000000000, "until_ms": 1700009000000, "top_limit": 15}},
 	}
 
 	for _, tc := range directCases {
@@ -747,5 +754,69 @@ func TestMCPSemanticAndLyricsEndToEnd(t *testing.T) {
 	})
 	if err != nil || unhideReply.IsError {
 		t.Fatalf("zero_library_playlist_hide unhide failed: %+v %v", unhideReply, err)
+	}
+
+	// 9. zero_history_recent / zero_history_events / zero_history_stats 端到端查询。
+	nowMS := time.Now().UnixMilli()
+	if err := d.Session().Store().UpsertPlayRun(store.PlayRun{
+		PlayID:     "mcp-play-1",
+		SessionID:  "mcp-sess",
+		DeviceID:   "mcp-dev",
+		SongID:     song.ID,
+		Origin:     "playlist",
+		StartedAt:  nowMS - 200000,
+		EndedAt:    nowMS,
+		PlayedMS:   200000,
+		DurationMS: 200000,
+		EndReason:  "completed",
+		SongTitle:  song.Title,
+		SongArtist: song.Artist,
+		SongSource: song.Source,
+	}); err != nil {
+		t.Fatalf("UpsertPlayRun: %v", err)
+	}
+	if _, err := d.Session().Store().AppendActivityEvents([]store.ActivityEvent{{
+		ID: "mcp-ev-1", TS: nowMS - 200000, SessionID: "mcp-sess", PlayID: "mcp-play-1",
+		DeviceID: "mcp-dev", Client: "daemon", EventType: "play_start", SongID: song.ID,
+		SongTitle: song.Title, SongArtist: song.Artist, SongSource: song.Source,
+		Payload: `{"origin":"playlist"}`,
+	}}); err != nil {
+		t.Fatalf("AppendActivityEvents: %v", err)
+	}
+
+	recentReply, err := clientSession.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "zero_history_recent",
+		Arguments: map[string]any{"limit": 10},
+	})
+	if err != nil || recentReply.IsError {
+		t.Fatalf("zero_history_recent failed: %+v %v", recentReply, err)
+	}
+	recentBytes, _ := json.Marshal(recentReply.StructuredContent)
+	if !strings.Contains(string(recentBytes), `"play_id":"mcp-play-1"`) || !strings.Contains(string(recentBytes), `"dedupe":true`) {
+		t.Fatalf("unexpected history_recent result: %s", recentBytes)
+	}
+
+	eventsReply, err := clientSession.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "zero_history_events",
+		Arguments: map[string]any{"play_id": "mcp-play-1"},
+	})
+	if err != nil || eventsReply.IsError {
+		t.Fatalf("zero_history_events failed: %+v %v", eventsReply, err)
+	}
+	eventsBytes, _ := json.Marshal(eventsReply.StructuredContent)
+	if !strings.Contains(string(eventsBytes), `"id":"mcp-ev-1"`) || !strings.Contains(string(eventsBytes), `"origin":"playlist"`) {
+		t.Fatalf("unexpected history_events result: %s", eventsBytes)
+	}
+
+	statsReply, err := clientSession.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "zero_history_stats",
+		Arguments: map[string]any{"top_limit": 5},
+	})
+	if err != nil || statsReply.IsError {
+		t.Fatalf("zero_history_stats failed: %+v %v", statsReply, err)
+	}
+	statsBytes, _ := json.Marshal(statsReply.StructuredContent)
+	if !strings.Contains(string(statsBytes), `"total_plays":1`) || !strings.Contains(string(statsBytes), `"completed_count":1`) {
+		t.Fatalf("unexpected history_stats result: %s", statsBytes)
 	}
 }
