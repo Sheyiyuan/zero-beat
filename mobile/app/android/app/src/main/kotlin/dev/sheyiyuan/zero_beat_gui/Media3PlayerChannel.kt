@@ -13,9 +13,11 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
@@ -49,11 +51,15 @@ object Media3PlayerChannel {
     private class ManagedPlayer(
         val id: Int,
         val player: ExoPlayer,
+        val gainProcessor: PcmGainAudioProcessor,
     ) {
         var listener: Player.Listener? = null
         var lastBuffering: Boolean? = null
         var tickerRunning = false
         var disposed = false
+        var volume: Double = 1.0
+        var compDb: Double = 0.0
+        var currentUrl: String = ""
 
         val ticker: Runnable = object : Runnable {
             override fun run() {
@@ -164,12 +170,27 @@ object Media3PlayerChannel {
                 }
                 "setVolume" -> {
                     val managed = lookupPlayer(call, result) ?: return
-                    val volume = (call.argument<Number>("volume"))?.toFloat()
+                    val volume = (call.argument<Number>("volume"))?.toDouble()
                     if (volume == null) {
                         result.error("bad_args", "缺少音量值", null)
                         return
                     }
-                    managed.player.volume = volume.coerceIn(0f, 1f)
+                    managed.volume = volume.coerceIn(0.0, 1.0)
+                    applyOutputGain(managed)
+                    result.success(null)
+                }
+                "setCompensation" -> {
+                    val managed = lookupPlayer(call, result) ?: return
+                    val compDb = (call.argument<Number>("compDb"))?.toDouble()
+                    if (compDb == null) {
+                        result.error("bad_args", "缺少音量补偿值", null)
+                        return
+                    }
+                    managed.compDb = compDb.coerceIn(
+                        PcmGainAudioProcessor.MIN_COMP_DB,
+                        PcmGainAudioProcessor.MAX_COMP_DB,
+                    )
+                    applyOutputGain(managed)
                     result.success(null)
                 }
                 "dispose" -> {
@@ -196,14 +217,28 @@ object Media3PlayerChannel {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
             .build()
-        val player = ExoPlayer.Builder(context)
+        val gainProcessor = PcmGainAudioProcessor()
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(gainProcessor))
+                    .build()
+            }
+        }
+        val player = ExoPlayer.Builder(context, renderersFactory)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setLoadControl(loadControl)
             .build()
 
         val id = nextPlayerId++
-        val managed = ManagedPlayer(id, player)
+        val managed = ManagedPlayer(id, player, gainProcessor)
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (managed.disposed) return
@@ -261,7 +296,7 @@ object Media3PlayerChannel {
                     mapOf(
                         "playerId" to id,
                         "type" to "error",
-                        "message" to formatPlaybackError(error),
+                        "message" to PlaybackErrorFormatter.format(error, managed.currentUrl),
                     ),
                 )
             }
@@ -311,6 +346,7 @@ object Media3PlayerChannel {
         val mediaSource = mediaSourceFactory.createMediaSource(MediaItem.fromUri(uri))
         val startPositionMs = if (startMs != null && startMs > 0L) startMs else C.TIME_UNSET
 
+        managed.currentUrl = url
         managed.lastBuffering = null
         managed.player.setMediaSource(mediaSource, startPositionMs)
         managed.player.playWhenReady = play
@@ -418,38 +454,9 @@ object Media3PlayerChannel {
         }
     }
 
-    private fun formatPlaybackError(error: PlaybackException): String {
-        val codeName = error.errorCodeName
-        val detail = extractRootCause(error)
-        return if (detail.isNotEmpty()) "$codeName: $detail" else codeName
-    }
-
-    private fun extractRootCause(error: PlaybackException): String {
-        var current: Throwable? = error.cause
-        var lastUseful: Throwable? = null
-        var depth = 0
-        while (current != null && depth < 12) {
-            if (current is HttpDataSource.InvalidResponseCodeException) {
-                val statusMsg = current.responseMessage?.trim().orEmpty()
-                return if (statusMsg.isNotEmpty()) {
-                    "HTTP ${current.responseCode} $statusMsg"
-                } else {
-                    "HTTP ${current.responseCode}"
-                }
-            }
-            lastUseful = current
-            current = current.cause
-            depth++
-        }
-        val cause = lastUseful ?: return error.message?.trim().orEmpty()
-        val name = cause.javaClass.simpleName
-        val message = cause.message?.trim().orEmpty()
-        return when {
-            message.isNotEmpty() && name.isNotEmpty() -> "$name: $message"
-            message.isNotEmpty() -> message
-            name.isNotEmpty() -> name
-            else -> error.message?.trim().orEmpty()
-        }
+    private fun applyOutputGain(managed: ManagedPlayer) {
+        managed.gainProcessor.setOutputGain(managed.volume, managed.compDb)
+        managed.player.volume = if (managed.volume <= 0.0) 0f else 1f
     }
 
     private fun runOnMain(action: () -> Unit) {

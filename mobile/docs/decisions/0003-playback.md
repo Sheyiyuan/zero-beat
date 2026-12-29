@@ -3,6 +3,7 @@
 - 状态：接受
 - 日期：2026-11-16
 - 修订：2026-11-16（解析请求、播放代次、重试预算与 RPC 接受语义）
+- 修订：2026-12-29（Android 切换 Media3 ExoPlayer + `PcmGainAudioProcessor` 原生 PCM 增益与软限幅）
 
 ## 背景
 
@@ -41,3 +42,11 @@ Android 上这套不能照搬：
 - **just_audio（ExoPlayer）**：后台/焦点最稳、体积小，但没有 loudnorm；若最终放弃移动端 loudnorm，可切换。
 - **Go 放音（oto）+ libav**：保留引擎实现，但 Android 上要链 libav 静态库，且媒体通知/焦点仍要写原生层，工作量更大。
 - **WebView `<audio>`**：实现最省，但后台、锁屏、响度都弱，不适合音乐 App。
+
+## 2026-12-29 补充修订（Android Media3 + PCM 软限幅）
+
+Android 端已从 `media_kit (libmpv)` 迁移到系统原生 **Media3 ExoPlayer**（经 `Media3PlayerChannel` 与 `Media3EnginePlayer` 桥接），并在 `DefaultAudioSink` 中接入自定义 `PcmGainAudioProcessor`：
+
+- **TUI 一致的增益与软限幅**：`PcmGainAudioProcessor` 在音频渲染管线中直接对 PCM（16/24/32-bit 与 float）一次性施加 `volume * 10^(compDb/20)`，并通过与 `core/audio/dsp/dsp.go` 同公式的 `tanh` 软限幅（上限 `32767/32768`）防止正增益补偿削波和 `int16` 溢出；正补偿在 `volume < 1.0` 时也不会在衰减前提前软限幅。
+- **实时无锁更新**：音量与单曲/全局 dB 补偿通过 `AtomicLong` 原位生效，归零（`0 dB`）也会显式同步，不再走 mpv `af=` 滤镜回退，也不再产生「音量补偿超过播放器上限」误报。
+- **Android 刻意不做 EBU R128 `loudnorm`**：实时双遍/动态 EBU R128 响度均衡依赖 FFmpeg `loudnorm` 滤镜，若为该功能重新引入完整 FFmpeg/libmpv 静态库会显著增加 APK 体积、耗电与原生稳定性维护成本；因此 Android 端明确省略 `loudnorm`（能力探测不宣告 `loudnorm`），以原生 Media3 稳定性 + 全量 dB 补偿软限幅为正式方案。

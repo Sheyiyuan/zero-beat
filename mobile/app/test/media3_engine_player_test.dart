@@ -61,7 +61,7 @@ void main() {
   });
 
   test(
-    'lazy creation avoids native calls on trySetFilter probe and dispose',
+    'lazy creation avoids native calls on trySetFilter probe, compensation, and dispose',
     () async {
       final player = Media3EnginePlayer(
         methodChannel: methodChannel,
@@ -69,8 +69,10 @@ void main() {
       );
 
       expect(await player.trySetFilter('loudnorm=I=-16'), isFalse);
+      expect(await player.setCompensationDb(6.0), isTrue);
       await player.setVolume(65);
       await player.dispose();
+      expect(await player.setCompensationDb(0.0), isFalse);
 
       expect(methodCalls, isEmpty);
       expect(eventListenCount, 0);
@@ -88,6 +90,7 @@ void main() {
       addTearDown(player.dispose);
 
       await player.setVolume(45);
+      expect(await player.setCompensationDb(6.5), isTrue);
       await player.open(
         url: 'content://com.android.externalstorage.documents/document/track',
         headers: const {'Referer': 'https://example.test', 'User-Agent': 'ZB'},
@@ -98,6 +101,9 @@ void main() {
       await player.play();
       await player.seek(const Duration(milliseconds: 4200));
       await player.setVolume(120);
+      expect(await player.setCompensationDb(18.0), isTrue);
+      expect(await player.setCompensationDb(-28.0), isTrue);
+      expect(await player.setCompensationDb(0.0), isTrue);
       await player.pause();
       await player.stop();
       await player.dispose();
@@ -107,10 +113,14 @@ void main() {
         [
           'create',
           'setVolume',
+          'setCompensation',
           'open',
           'play',
           'seek',
           'setVolume',
+          'setCompensation',
+          'setCompensation',
+          'setCompensation',
           'pause',
           'stop',
           'dispose',
@@ -121,7 +131,11 @@ void main() {
       expect(preVolArgs['playerId'], 1);
       expect(preVolArgs['volume'], closeTo(0.45, 1e-6));
 
-      final openArgs = methodCalls[2].arguments as Map;
+      final preCompArgs = methodCalls[2].arguments as Map;
+      expect(preCompArgs['playerId'], 1);
+      expect(preCompArgs['compDb'], closeTo(6.5, 1e-6));
+
+      final openArgs = methodCalls[3].arguments as Map;
       expect(openArgs['playerId'], 1);
       expect(
         openArgs['url'],
@@ -134,15 +148,27 @@ void main() {
       expect(openArgs['startMs'], 2500);
       expect(openArgs['play'], isFalse);
 
-      final seekArgs = methodCalls[4].arguments as Map;
+      final seekArgs = methodCalls[5].arguments as Map;
       expect(seekArgs['playerId'], 1);
       expect(seekArgs['positionMs'], 4200);
 
-      final clampedVolArgs = methodCalls[5].arguments as Map;
+      final clampedVolArgs = methodCalls[6].arguments as Map;
       expect(clampedVolArgs['playerId'], 1);
       expect(clampedVolArgs['volume'], 1.0);
 
-      final disposeArgs = methodCalls[8].arguments as Map;
+      final maxCompArgs = methodCalls[7].arguments as Map;
+      expect(maxCompArgs['playerId'], 1);
+      expect(maxCompArgs['compDb'], 12.0);
+
+      final minCompArgs = methodCalls[8].arguments as Map;
+      expect(minCompArgs['playerId'], 1);
+      expect(minCompArgs['compDb'], -20.0);
+
+      final resetCompArgs = methodCalls[9].arguments as Map;
+      expect(resetCompArgs['playerId'], 1);
+      expect(resetCompArgs['compDb'], 0.0);
+
+      final disposeArgs = methodCalls[12].arguments as Map;
       expect(disposeArgs['playerId'], 1);
       expect(eventListenCount, 1);
       expect(eventCancelCount, 1);

@@ -36,10 +36,10 @@ Android `ZeroStart` 增加 `socket_path`，`port` 为 0；Dart 保留启动凭�
 
 ## 未通过／待验证
 
-- Android 播放库当前没有 `loudnorm`／`alimiter` 滤镜；启动能力探测显示响度均衡不可用。不能将自动响度均衡计为 Android 已完成。
-- 锁屏及后台至少 30 分钟、实际通知／锁屏触摸操作、耳机与音频竞争仍待设备验收。系统媒体命令不能替代这些操作。
+- Android 端刻意不启用 FFmpeg EBU R128 `loudnorm`（启动能力探测不宣告 `loudnorm`，见 [ADR-0003](decisions/0003-playback.md)）；单曲／全局 dB 音量补偿与 `tanh` 软限幅（`PcmGainAudioProcessor`，与 TUI DSP 算法一致）及不受支持格式／SAF 权限失效友好诊断提示（`PlaybackErrorFormatter`）已在 2026-12-29 落地并通过 JVM 与 Flutter 引擎单元测试，但真机听感对比与异常弹窗视觉核对仍需设备复验。
+- 锁屏及后台至少 30 分钟、实际通知／锁屏触摸操作、蓝牙／耳机插拔与音频焦点竞争仍待真机验收。系统媒体命令不能替代这些操作。
 - Activity 重建不中断播放、Android 本地歌词手动绑定、内嵌歌词和真实空间不足仍待设备验收。
-- 授权撤销／恢复、目录移动、Android 原生封装与标签回读、MediaStore／指定位置导出及离线播放仍待设备验收。
+- 真机上 SAF 授权撤销／重新授权恢复、目录移动、Android 原生封装与标签回读、MediaStore／指定位置导出及离线播放仍待设备验收。
 
 用户已确认 USB 调试安全设置开启；ADB 点击仍偶有未生效，实际操作通过 UI dump／截图及媒体状态逐次核对，不按命令退出码判为通过。
 

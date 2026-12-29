@@ -381,8 +381,9 @@ class PlaybackHost extends ChangeNotifier implements EngineHost {
       loudnormApplied = await binding.player.trySetFilter(kLoudnormFilter);
       if (!loudnormApplied) _markLoudnormUnavailable();
     }
-    var limiterApplied = false;
-    if (_compDb != 0) {
+    final nativeCompApplied = await binding.player.setCompensationDb(_compDb);
+    var limiterApplied = nativeCompApplied;
+    if (!nativeCompApplied && _compDb != 0) {
       final chain = playbackFilter(loudnorm: loudnormApplied, compDb: _compDb);
       limiterApplied = await binding.player.trySetFilter(chain);
       if (!limiterApplied && loudnormApplied) {

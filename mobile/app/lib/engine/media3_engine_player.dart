@@ -38,6 +38,8 @@ class Media3EnginePlayer implements EnginePlayer {
   bool _disposed = false;
   double _volume = 1.0;
   bool _volumeSet = false;
+  double _compDb = 0.0;
+  bool _compDbSet = false;
   EnginePlayerListener? _listener;
   StreamSubscription<dynamic>? _eventSubscription;
 
@@ -83,6 +85,15 @@ class Media3EnginePlayer implements EnginePlayer {
       await _methodChannel.invokeMethod<void>('setVolume', {
         'playerId': id,
         'volume': _volume,
+      });
+      if (_disposed) {
+        throw StateError('播放器已释放');
+      }
+    }
+    if (_compDbSet) {
+      await _methodChannel.invokeMethod<void>('setCompensation', {
+        'playerId': id,
+        'compDb': _compDb,
       });
       if (_disposed) {
         throw StateError('播放器已释放');
@@ -201,6 +212,21 @@ class Media3EnginePlayer implements EnginePlayer {
       'playerId': id,
       'volume': linear,
     });
+  }
+
+  @override
+  Future<bool> setCompensationDb(double db) async {
+    final clamped = db.isNaN ? 0.0 : db.clamp(-20.0, 12.0).toDouble();
+    _compDb = clamped;
+    _compDbSet = true;
+    final id = _playerId;
+    if (_disposed) return false;
+    if (id == null) return true;
+    await _methodChannel.invokeMethod<void>('setCompensation', {
+      'playerId': id,
+      'compDb': clamped,
+    });
+    return true;
   }
 
   @override

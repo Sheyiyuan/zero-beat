@@ -14,6 +14,10 @@ abstract class EnginePlayer {
   Future<void> seek(Duration position);
   Future<void> setVolume(double percent);
 
+  /// Applies dB gain compensation with native soft limiting when supported.
+  /// Returns whether the player handles compensation natively.
+  Future<bool> setCompensationDb(double db);
+
   /// Returns whether the filter is actually active on this player.
   Future<bool> trySetFilter(String filter);
 

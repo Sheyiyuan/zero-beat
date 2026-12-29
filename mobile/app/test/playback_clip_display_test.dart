@@ -78,6 +78,9 @@ class _Rec implements EnginePlayer {
   Future<void> setVolume(double percent) async {}
 
   @override
+  Future<bool> setCompensationDb(double db) async => false;
+
+  @override
   Future<bool> trySetFilter(String filter) async => true;
 
   @override

@@ -250,6 +250,36 @@ void main() {
     );
   }
 
+  test('native compensation avoids mpv filters, never emits overflow notice, and resets cleanly to 0 dB', () async {
+    final player = _FakePlayer(filterOk: false, nativeCompOk: true);
+    final host = PlaybackHost(
+      createPlayer: () => player,
+      enablePositionClock: false,
+    );
+    addTearDown(host.close);
+
+    await host.load(_load('native-boost', volume: 1.0, compDb: 12.0));
+    await flush();
+
+    expect(host.reportState().state, 'playing');
+    expect(player.filterCalls, isEmpty);
+    expect(player.lastCompDb, 12.0);
+    expect(player.lastVolume, closeTo(100.0, 0.01));
+    expect(host.playbackNotice, isEmpty);
+
+    await host.compensation('native-boost', -6.0);
+    await host.volume('native-boost', 0.8);
+    expect(player.lastCompDb, -6.0);
+    expect(player.lastVolume, closeTo(80.0, 0.01));
+    expect(host.playbackNotice, isEmpty);
+
+    await host.compensation('native-boost', 0.0);
+    expect(player.lastCompDb, 0.0);
+    expect(player.compDbCalls.last, 0.0);
+    expect(player.filterCalls, isEmpty);
+    expect(host.playbackNotice, isEmpty);
+  });
+
   test('focus denial pauses without reporting a source failure', () async {
     final player = _FakePlayer();
     var denied = 0;
@@ -315,12 +345,18 @@ EngineLoad _load(
 }
 
 class _FakePlayer implements EnginePlayer {
-  _FakePlayer({this.filterOk = true, this.filterError = '', this.openGate});
+  _FakePlayer({
+    this.filterOk = true,
+    this.filterError = '',
+    this.nativeCompOk = false,
+    this.openGate,
+  });
   final Completer<void>? openGate;
   int playCalls = 0;
 
   final bool filterOk;
   final String filterError;
+  final bool nativeCompOk;
   EnginePlayerListener? listener;
   bool disposed = false;
   bool openedPlay = false;
@@ -329,6 +365,9 @@ class _FakePlayer implements EnginePlayer {
   Map<String, String> headers = const {};
   int pauseCalls = 0;
   double? lastVolume;
+  double? lastCompDb;
+  final List<double> compDbCalls = <double>[];
+  final List<String> filterCalls = <String>[];
 
   void fireCompleted() => listener?.onCompleted();
 
@@ -369,7 +408,15 @@ class _FakePlayer implements EnginePlayer {
   }
 
   @override
+  Future<bool> setCompensationDb(double db) async {
+    lastCompDb = db;
+    compDbCalls.add(db);
+    return nativeCompOk;
+  }
+
+  @override
   Future<bool> trySetFilter(String filter) async {
+    filterCalls.add(filter);
     if (!filterOk && filterError.isNotEmpty) {
       listener?.onError(filterError);
     }
