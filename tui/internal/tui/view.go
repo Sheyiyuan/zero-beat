@@ -157,10 +157,16 @@ func (m *Model) lyricStripLine() (string, bool) {
 	if !ok {
 		return "", false
 	}
-	text = truncate(text, m.width-4)
+	maxW := m.width - 4
 	if placeholder {
-		return st.accent.Render(" ♪ ") + st.dim.Render(text), true
+		return st.accent.Render(" ♪ ") + st.dim.Render(truncate(text, maxW)), true
 	}
+	if line, _, found := currentLyricLine(m.lyricLines, m.lyricIdx); found && len(line.Words) > 0 {
+		if styled := renderYRCLine(line.Words, int64(m.position/time.Millisecond), curPalette.text, curPalette.accent); styled != "" {
+			return st.accent.Render(" ♪ ") + truncate(styled, maxW), true
+		}
+	}
+	text = truncate(text, maxW)
 	progress := lyricProgress(m.lyricLines, m.lyricIdx,
 		int(m.position/time.Millisecond), int(m.duration/time.Millisecond))
 	return st.accent.Render(" ♪ ") + gradientText(text, progress, curPalette.text, curPalette.accent), true
@@ -181,10 +187,10 @@ func (m *Model) lyricStripText() (text string, placeholder, ok bool) {
 	return "暂无歌词", true, true
 }
 
-// currentLyricText 返回当前歌词行；前奏时预告第一句，空行/间奏保留最近一句。
-func currentLyricText(lines []lyrics.Line, idx int) string {
+// currentLyricLine 返回当前用于展示的歌词行及其下标；前奏时预告第一句，空行/间奏保留最近一句。
+func currentLyricLine(lines []lyrics.Line, idx int) (lyrics.Line, int, bool) {
 	if len(lines) == 0 {
-		return ""
+		return lyrics.Line{}, -1, false
 	}
 	if idx < 0 {
 		idx = 0
@@ -193,16 +199,25 @@ func currentLyricText(lines []lyrics.Line, idx int) string {
 		idx = len(lines) - 1
 	}
 	for i := idx; i >= 0; i-- {
-		if text := strings.TrimSpace(lines[i].Text); text != "" {
-			return text
+		if strings.TrimSpace(lines[i].Text) != "" {
+			return lines[i], i, true
 		}
 	}
 	for i := idx + 1; i < len(lines); i++ {
-		if text := strings.TrimSpace(lines[i].Text); text != "" {
-			return text
+		if strings.TrimSpace(lines[i].Text) != "" {
+			return lines[i], i, true
 		}
 	}
-	return ""
+	return lyrics.Line{}, -1, false
+}
+
+// currentLyricText 返回当前歌词行；前奏时预告第一句，空行/间奏保留最近一句。
+func currentLyricText(lines []lyrics.Line, idx int) string {
+	line, _, ok := currentLyricLine(lines, idx)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(line.Text)
 }
 
 // lyricProgress 返回当前行已唱比例；下一行开始时间作为本行结束，最后一行用歌曲时长。

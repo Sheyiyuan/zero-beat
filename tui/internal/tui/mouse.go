@@ -233,7 +233,7 @@ func (m *Model) playZone(zone hitZone) tea.Cmd {
 		return m.playLocalResult(zone.index)
 	case hitDownloadRow:
 		m.downloadIdx = zone.index
-		return m.playDownloadIndex(zone.index)
+		return m.activateDownloadRow(zone.index)
 	case hitHistoryEvent:
 		m.libraryFocus = focusSongs
 		m.history.eventIdx = zone.index

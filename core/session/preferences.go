@@ -110,6 +110,8 @@ func (f *Features) PlaybackSetting(ctx context.Context, key string, value float6
 				s.svc.SaveAutoGain(value != 0)
 			case "local_first":
 				s.svc.SaveLocalFirst(value != 0)
+			case "desktop_notifications":
+				s.svc.SaveDesktopNotifications(value != 0)
 			case "sleep":
 				if value < 0 || value > 1440 {
 					return fmt.Errorf("定时范围为 0–1440 分钟")

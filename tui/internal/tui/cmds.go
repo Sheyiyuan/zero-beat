@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"os"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -92,6 +93,10 @@ type downloadsMsg struct {
 	err           error
 }
 
+type downloadedSetMsg struct {
+	ids map[string]bool
+}
+
 // folderAddedMsg 是一次「添加/更换文件夹 + 扫描」的结果。
 type folderAddedMsg struct {
 	playlist store.Playlist
@@ -137,8 +142,80 @@ func (m *Model) service() *app.Service {
 	return app.New(m.sources, m.store, m.lrclib)
 }
 
+const (
+	defaultTickInterval = 250 * time.Millisecond
+	yrcTickInterval     = 75 * time.Millisecond
+	marqueeTickInterval = 250 * time.Millisecond
+)
+
 func tickCmd() tea.Cmd {
-	return tea.Tick(250*time.Millisecond, func(time.Time) tea.Msg { return tickMsg{} })
+	return tickCmdWith(defaultTickInterval)
+}
+
+func tickCmdWith(d time.Duration) tea.Cmd {
+	return tea.Tick(d, func(time.Time) tea.Msg { return tickMsg{} })
+}
+
+func (m *Model) hasYRCLyrics() bool {
+	for i := range m.lyricLines {
+		if len(m.lyricLines[i].Words) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Model) tickInterval() time.Duration {
+	if m.state == media.StatePlaying && m.hasYRCLyrics() {
+		return yrcTickInterval
+	}
+	return defaultTickInterval
+}
+
+func (m *Model) nextTickCmd() tea.Cmd {
+	return tickCmdWith(m.tickInterval())
+}
+
+// loadDownloadedSetCmd 异步加载已下载有效曲目 ID 集合，避免渲染阶段逐行碰磁盘。
+func (m *Model) loadDownloadedSetCmd() tea.Cmd {
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), daemonRPCTimeout)
+			defer cancel()
+			list, err := client.DownloadList(ctx)
+			if err != nil {
+				return nil
+			}
+			ids := make(map[string]bool, len(list.DownloadedSongIDs))
+			for _, id := range list.DownloadedSongIDs {
+				if id != "" {
+					ids[id] = true
+				}
+			}
+			return downloadedSetMsg{ids: ids}
+		}
+	}
+	if m.store == nil {
+		return nil
+	}
+	svc := m.service()
+	return func() tea.Msg {
+		entries, err := svc.Downloads()
+		if err != nil {
+			return nil
+		}
+		ids := make(map[string]bool, len(entries))
+		for _, entry := range entries {
+			if entry.Download.SongID == "" {
+				continue
+			}
+			if info, serr := os.Stat(entry.Download.Path); serr == nil && !info.IsDir() && info.Size() > 0 {
+				ids[entry.Download.SongID] = true
+			}
+		}
+		return downloadedSetMsg{ids: ids}
+	}
 }
 
 // waitEngineCmd 把引擎事件桥接成 tea.Msg；每处理一次都要重新挂上。

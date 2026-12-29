@@ -86,14 +86,36 @@ func (m *Model) songAt(zone hitZone) (store.Song, view, bool) {
 			return m.localResults[zone.index], viewSearch, true
 		}
 	case hitDownloadRow:
-		if zone.index >= 0 && zone.index < len(m.downloadItems) {
-			return m.downloadItems[zone.index].entry.Song, viewDownloads, true
+		if f, ok := m.failedDownloadAt(zone.index); ok {
+			if f.Song.ID != "" {
+				return f.Song, viewDownloads, true
+			}
+			return store.Song{}, 0, false
+		}
+		if item, _, ok := m.downloadItemAt(zone.index); ok {
+			return item.entry.Song, viewDownloads, true
 		}
 	}
 	return store.Song{}, 0, false
 }
 
 func (m *Model) openSongMenu(zone hitZone, x, y int) (tea.Model, tea.Cmd) {
+	if zone.target == hitDownloadRow {
+		if f, ok := m.failedDownloadAt(zone.index); ok {
+			cmd := m.selectHit(zone)
+			items := []menuItem{
+				{label: "重试下载", hint: "enter", act: actRetryDownload},
+				{label: "全部重试失败任务", hint: "R", act: actRetryAllDownloads},
+				{label: "清除此失败任务", hint: "x", act: actDismissFailedDownload},
+			}
+			menu := newMenu(menuSong, "失败任务 · "+f.Title, items, x, y, m.width)
+			menu.song = f.Song
+			menu.songIdx = zone.index
+			menu.origin = viewDownloads
+			m.menu = menu
+			return m, cmd
+		}
+	}
 	song, origin, ok := m.songAt(zone)
 	if !ok {
 		return m, nil

@@ -162,19 +162,20 @@ func (m *Model) renderHistoryRecent(listH, mainW int) []string {
 		playing := m.current != nil && s.ID != "" && s.ID == m.current.ID
 		selected := m.libraryFocus == focusSongs && i == m.songIdx
 		rows = append(rows, m.renderSongRow(songRowSpec{
-			Playing:  playing,
-			Selected: selected,
-			Marked:   m.isSongSelected(s),
-			Tag:      m.sourceMark(source.ID(s.Source)),
-			Index:    i + 1,
-			Title:    formatSongTitle(s),
-			Artist:   s.Artist,
-			Meta:     formatRecentPlayMeta(e),
-			MetaW:    rowHistoryMetaW,
-			Extra:    formatHistoryTimestamp(e.StartedAt, now),
-			ExtraW:   rowHistoryTimeW,
-			MetaErr:  e.EndReason == "interrupted" || e.EndReason == "failed",
-			Marquee:  selected,
+			Playing:    playing,
+			Selected:   selected,
+			Marked:     m.isSongSelected(s),
+			Downloaded: m.isDownloaded(s),
+			Tag:        m.sourceMark(source.ID(s.Source)),
+			Index:      i + 1,
+			Title:      formatSongTitle(s),
+			Artist:     s.Artist,
+			Meta:       formatRecentPlayMeta(e),
+			MetaW:      rowHistoryMetaW,
+			Extra:      formatHistoryTimestamp(e.StartedAt, now),
+			ExtraW:     rowHistoryTimeW,
+			MetaErr:    e.EndReason == "interrupted" || e.EndReason == "failed",
+			Marquee:    selected,
 		}, mainW))
 	}
 	return rows
@@ -360,13 +361,14 @@ func (m *Model) historyStatsRows(width int) []historyStatsRow {
 			}
 			plain := fmt.Sprintf(" %s%2d. %s %s  %s", marker, i+1, tag, lineTitle, meta)
 			styled := m.renderSongRow(songRowSpec{
-				Playing: playing,
-				Tag:     m.sourceMark(source.ID(song.Source)),
-				Index:   i + 1,
-				Title:   title,
-				Artist:  artist,
-				Meta:    meta,
-				MetaW:   22,
+				Playing:    playing,
+				Downloaded: m.isDownloaded(song),
+				Tag:        m.sourceMark(source.ID(song.Source)),
+				Index:      i + 1,
+				Title:      title,
+				Artist:     artist,
+				Meta:       meta,
+				MetaW:      22,
 			}, width)
 			songCopy := song
 			rows = append(rows, historyStatsRow{

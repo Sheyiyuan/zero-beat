@@ -33,9 +33,10 @@ const (
 	palUnlock           paletteAction = "unlock"
 	palAddCurrent       paletteAction = "add-current"
 	palRestart          paletteAction = "restart"
-	palLocalFirst       paletteAction = "local-first"
-	palAutoGain         paletteAction = "auto-gain"
-	palAbout            paletteAction = "about"
+	palLocalFirst           paletteAction = "local-first"
+	palAutoGain             paletteAction = "auto-gain"
+	palDesktopNotifications paletteAction = "desktop-notifications"
+	palAbout                paletteAction = "about"
 	palSync             paletteAction = "sync"
 	palBrowseLink       paletteAction = "browse-link"
 	palProfiles         paletteAction = "profiles"
@@ -159,7 +160,12 @@ func (m *Model) paletteItems() []paletteItem {
 		})
 	}
 
+	notifyLabel := "桌面通知：已关闭（点击开启）"
+	if m.desktopNotifications {
+		notifyLabel = "桌面通知：已开启（点击关闭）"
+	}
 	items = append(items,
+		paletteItem{action: palDesktopNotifications, label: notifyLabel, desc: "切歌与下载完成时发送系统桌面通知"},
 		paletteItem{action: palStartFM, label: "开启私人漫游 FM", desc: "按口味持续推荐并自动续播"},
 		paletteItem{action: palLikeTrack, label: "红心喜欢 / 取消红心当前曲目", desc: "切换当前曲目的红心喜欢状态（" + m.firstKey(keymap.LikeTrack) + "）"},
 		paletteItem{action: palFMTrash, label: "私人漫游：不喜欢并跳过", desc: "将当前曲目标记为不喜欢并切到下一首（" + m.firstKey(keymap.FMTrash) + "）"},
@@ -420,6 +426,8 @@ func (m *Model) runPaletteAction(action paletteAction) tea.Cmd {
 		return nil
 	case palAutoGain:
 		return m.toggleAutoGain()
+	case palDesktopNotifications:
+		return m.toggleDesktopNotifications()
 	case palAbout:
 		m.aboutPopup = true
 		return nil

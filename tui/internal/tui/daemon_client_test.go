@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -311,7 +312,7 @@ func runSyncSubCmd(m *Model, cmd tea.Cmd) {
 	case msg := <-done:
 		switch msg := msg.(type) {
 		case daemonQueueMsg, daemonSnapshotMsg, daemonRPCResultMsg, daemonEventMsg, daemonResyncMsg,
-			daemonDownloadTasksMsg, downloadsMsg, syncStatusMsg:
+			daemonDownloadTasksMsg, downloadsMsg, downloadedSetMsg, syncStatusMsg:
 			m.Update(msg)
 		case tea.BatchMsg:
 			for _, sub := range msg {
@@ -537,4 +538,117 @@ func TestDaemonClientMultiTUIConcurrentAttach(t *testing.T) {
 	waitForDaemonCondition(t, m2, c2, 2*time.Second, func() bool {
 		return m2.current != nil && m2.current.ID == s1.ID && m2.state == media.StatePlaying && m2.mode == modeShuffle
 	})
+}
+
+func TestDaemonClientDesktopNotificationsToggleAndSync(t *testing.T) {
+	dir, st, reg := startTestDaemon(t)
+	m1, c1 := attachTestTUI(t, dir, st, reg)
+	m2, c2 := attachTestTUI(t, dir, st, reg)
+
+	if m1.desktopNotifications || m2.desktopNotifications {
+		t.Fatalf("desktop_notifications 应默认关闭: m1=%v m2=%v", m1.desktopNotifications, m2.desktopNotifications)
+	}
+
+	// 命令面板应展示关闭状态文案。
+	m1.openPalette()
+	foundLabel := ""
+	for _, item := range m1.paletteItems() {
+		if item.action == palDesktopNotifications {
+			foundLabel = item.label
+			break
+		}
+	}
+	if foundLabel != "桌面通知：已关闭（点击开启）" {
+		t.Fatalf("命令面板文案不符: %q", foundLabel)
+	}
+
+	// 通过 palDesktopNotifications 开启，应走 settings.set 并通过 playback.settings 同步到第二个 TUI。
+	cmd := m1.runPaletteAction(palDesktopNotifications)
+	if cmd == nil {
+		t.Fatal("daemon 模式下切换桌面通知应返回 RPC 命令")
+	}
+	m1.Update(cmd())
+	if !m1.desktopNotifications {
+		t.Fatal("切换后 m1.desktopNotifications 应为 true")
+	}
+	if !strings.Contains(m1.note.text, "桌面通知已开启") {
+		t.Fatalf("开启提示不符: %q", m1.note.text)
+	}
+
+	waitForDaemonCondition(t, m2, c2, 2*time.Second, func() bool {
+		return m2.desktopNotifications
+	})
+
+	// 再次通过 palDesktopNotifications 关闭，验证回写与同步。
+	foundLabel = ""
+	for _, item := range m2.paletteItems() {
+		if item.action == palDesktopNotifications {
+			foundLabel = item.label
+			break
+		}
+	}
+	if foundLabel != "桌面通知：已开启（点击关闭）" {
+		t.Fatalf("开启态命令面板文案不符: %q", foundLabel)
+	}
+
+	cmd = m2.runPaletteAction(palDesktopNotifications)
+	if cmd == nil {
+		t.Fatal("关闭桌面通知应返回 RPC 命令")
+	}
+	m2.Update(cmd())
+	waitForDaemonCondition(t, m1, c1, 2*time.Second, func() bool {
+		return !m1.desktopNotifications
+	})
+}
+
+func TestThinClientDownloadsFailureSectionKeys(t *testing.T) {
+	dir, st, reg := startTestDaemon(t)
+	sFail := seedDaemonSong(t, st, "601", "Daemon Fail Song", "Artist F")
+
+	client := NewDaemonClient(dir)
+	t.Cleanup(client.Close)
+	m := NewThinDaemonModel(client)
+	m.width, m.height = 100, 28
+	_ = reg
+
+	snap := client.FetchSnapshot(context.Background())
+	if snap.err != nil {
+		t.Fatalf("FetchSnapshot: %v", snap.err)
+	}
+	m.applyDaemonSnapshot(snap)
+
+	// 注入一个失败任务快照，验证下载页渲染失败区及按键触发对应 daemon download.action。
+	m.daemonDownloadTasks = []daemonDownloadTask{{
+		ID:      7,
+		SongID:  sFail.ID,
+		Title:   sFail.Title,
+		Song:    &daemonSongInfo{ID: sFail.ID, Title: sFail.Title, Artist: sFail.Artist, Source: sFail.Source, RemoteID: sFail.RemoteID},
+		State:   "failed",
+		Error:   "HTTP 403",
+		Quality: "auto",
+	}}
+	m.view = viewDownloads
+	m.downloadIdx = 0
+
+	body := strings.Join(m.renderDownloads(10), "\n")
+	if !strings.Contains(body, "失败任务 · 1 个") || !strings.Contains(body, "Daemon Fail Song") || !strings.Contains(body, "HTTP 403") {
+		t.Fatalf("薄客户端下载页应显示失败区:\n%s", body)
+	}
+
+	// 测试 enter / W / R / x / X 在薄客户端下均返回非空 RPC 命令。
+	for _, tc := range []struct {
+		name string
+		key  tea.KeyPressMsg
+	}{
+		{"enter", keyPress("", tea.KeyEnter)},
+		{"W", keyPress("W", 'W')},
+		{"R", keyPress("R", 'R')},
+		{"x", keyPress("x", 'x')},
+		{"X", keyPress("X", 'X')},
+	} {
+		_, cmd := m.Update(tc.key)
+		if cmd == nil {
+			t.Fatalf("薄客户端失败行按 %s 应返回 RPC 命令", tc.name)
+		}
+	}
 }

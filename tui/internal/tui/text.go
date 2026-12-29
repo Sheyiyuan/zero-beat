@@ -5,9 +5,12 @@ import (
 	"image/color"
 	"strings"
 	"time"
+	"unicode"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/sheyiyuan/zero-beat/core/lyrics"
 )
 
 // visWidth 返回含 ANSI 转义序列的可见宽度。
@@ -180,6 +183,78 @@ func gradientText(s string, progress float64, base, highlight color.Color) strin
 	}
 	c := blendColor(base, highlight, clamp01(progress))
 	return lipgloss.NewStyle().Foreground(c).Render(s)
+}
+
+// renderYRCLine 按逐字时间轴渲染单行歌词：未唱用 base，已唱用 highlight，
+// 正在唱的字按耗时线性插值；自动裁掉首词前导空白与尾词末尾空白以对齐 Line.Text。
+func renderYRCLine(words []lyrics.Word, posMS int64, base, highlight color.Color) string {
+	if len(words) == 0 {
+		return ""
+	}
+	texts := make([]string, len(words))
+	for i, w := range words {
+		texts[i] = w.Text
+	}
+	for i := 0; i < len(texts); i++ {
+		trimmed := strings.TrimLeftFunc(texts[i], unicode.IsSpace)
+		texts[i] = trimmed
+		if trimmed != "" {
+			break
+		}
+	}
+	for i := len(texts) - 1; i >= 0; i-- {
+		trimmed := strings.TrimRightFunc(texts[i], unicode.IsSpace)
+		texts[i] = trimmed
+		if trimmed != "" {
+			break
+		}
+	}
+
+	var out strings.Builder
+	var runText strings.Builder
+	var runColor color.Color
+	flush := func() {
+		if runText.Len() == 0 {
+			return
+		}
+		out.WriteString(lipgloss.NewStyle().Foreground(runColor).Render(runText.String()))
+		runText.Reset()
+		runColor = nil
+	}
+	for i, w := range words {
+		txt := texts[i]
+		if txt == "" {
+			continue
+		}
+		var c color.Color
+		switch {
+		case posMS < w.StartMS:
+			c = base
+		case w.DurationMS <= 0 || posMS >= w.StartMS+w.DurationMS:
+			c = highlight
+		default:
+			t := float64(posMS-w.StartMS) / float64(w.DurationMS)
+			c = blendColor(base, highlight, t)
+		}
+		if runColor != nil && sameColor(runColor, c) {
+			runText.WriteString(txt)
+			continue
+		}
+		flush()
+		runColor = c
+		runText.WriteString(txt)
+	}
+	flush()
+	return out.String()
+}
+
+func sameColor(a, b color.Color) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	ar, ag, ab, aa := a.RGBA()
+	br, bg, bb, ba := b.RGBA()
+	return ar == br && ag == bg && ab == bb && aa == ba
 }
 
 // blendColor 在两种颜色之间线性插值；t=0 返回 a，t=1 返回 b。

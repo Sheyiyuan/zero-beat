@@ -180,6 +180,10 @@ func (d *Daemon) syncSnapshot(next session.Snapshot) {
 		}
 	}
 
+	if hasPrev {
+		d.maybeNotifySnapshot(prev, next)
+	}
+
 	d.publishExternal(next, false)
 }
 
@@ -204,27 +208,16 @@ func (d *Daemon) publishExternal(snap session.Snapshot, forceTray bool) {
 	}
 }
 
-func (d *Daemon) resolveSysMediaArtwork(song *store.Song) string {
-	if song == nil {
-		return ""
+func (d *Daemon) lookupCachedCover(raw string) (string, bool) {
+	if d.coverCache == nil || raw == "" {
+		return "", false
 	}
-	raw := strings.TrimSpace(song.Cover)
-	if raw == "" {
-		return ""
-	}
-	if !isHTTPURL(raw) {
-		return raw
-	}
-	if d.coverCache == nil {
-		return raw
-	}
-
 	d.mu.Lock()
 	cached := d.coverPaths[raw]
 	d.mu.Unlock()
 	if cached != "" {
 		if info, err := os.Stat(cached); err == nil && !info.IsDir() && info.Size() > 0 {
-			return cached
+			return cached, true
 		}
 		d.mu.Lock()
 		if d.coverPaths[raw] == cached {
@@ -240,15 +233,55 @@ func (d *Daemon) resolveSysMediaArtwork(song *store.Song) string {
 		}
 		d.coverPaths[raw] = path
 		d.mu.Unlock()
+		return path, true
+	}
+	return "", false
+}
+
+func (d *Daemon) resolveSysMediaArtwork(song *store.Song) string {
+	if song == nil {
+		return ""
+	}
+	raw := strings.TrimSpace(song.Cover)
+	if raw == "" {
+		return ""
+	}
+	if !isHTTPURL(raw) {
+		return raw
+	}
+	if d.coverCache == nil {
+		return raw
+	}
+	if path, ok := d.lookupCachedCover(raw); ok {
 		return path
 	}
+	d.fetchCoverAsync(song.ID, song.Source, raw)
+	return ""
+}
 
+func (d *Daemon) resolveNotificationCover(song *store.Song) string {
+	if song == nil {
+		return ""
+	}
+	raw := strings.TrimSpace(song.Cover)
+	if raw == "" {
+		return ""
+	}
+	if !isHTTPURL(raw) {
+		return raw
+	}
+	if d.coverCache == nil {
+		return ""
+	}
+	if path, ok := d.lookupCachedCover(raw); ok {
+		return path
+	}
 	d.fetchCoverAsync(song.ID, song.Source, raw)
 	return ""
 }
 
 func (d *Daemon) fetchCoverAsync(trackID, songSource, rawURL string) {
-	if d.closed.Load() || d.coverCache == nil || d.sysMedia == nil || rawURL == "" {
+	if d.closed.Load() || d.coverCache == nil || (d.sysMedia == nil && d.notifier == nil) || rawURL == "" {
 		return
 	}
 	d.mu.Lock()
@@ -292,7 +325,7 @@ func (d *Daemon) fetchCoverAsync(trackID, songSource, rawURL string) {
 		d.coverPaths[rawURL] = localPath
 		d.mu.Unlock()
 
-		if d.session == nil || d.sysMedia == nil {
+		if d.session == nil || (d.sysMedia == nil && d.notifier == nil) {
 			return
 		}
 		curSnap := d.session.Snapshot()
@@ -302,7 +335,12 @@ func (d *Daemon) fetchCoverAsync(trackID, songSource, rawURL string) {
 		if strings.TrimSpace(curSnap.Player.Current.Cover) != rawURL {
 			return
 		}
-		d.sysMedia.Publish(toSysMediaSnapshotWithArtwork(curSnap.Player, localPath))
+		if d.sysMedia != nil {
+			d.sysMedia.Publish(toSysMediaSnapshotWithArtwork(curSnap.Player, localPath))
+		}
+		if d.notifier != nil {
+			d.notifyCoverReady(*curSnap.Player.Current, localPath)
+		}
 	}()
 }
 
@@ -352,18 +390,7 @@ func (d *Daemon) handleFeatureInvalidation(kind string) {
 	case "sync.changed":
 		d.events.Append(control.EventSyncChanged, map[string]any{"action": "updated"})
 	case "settings.changed":
-		if svc := d.session.Service(); svc != nil {
-			lf := svc.Preferences().LocalFirst
-			d.mu.Lock()
-			prev := d.localFirst
-			d.localFirst = lf
-			d.mu.Unlock()
-			if prev != lf {
-				d.events.Append(control.EventPlaybackSettings, map[string]any{
-					"changes": map[string]any{"local_first": lf},
-				})
-			}
-		}
+		d.syncPreferenceChanges()
 		d.events.Append(control.EventSettingsChanged, map[string]any{"action": "updated"})
 	case "all.changed":
 		d.events.Append(control.EventLibraryChanged, map[string]any{"action": "updated"})
@@ -372,6 +399,39 @@ func (d *Daemon) handleFeatureInvalidation(kind string) {
 		d.events.Append(control.EventDownloadChanged, map[string]any{"action": "updated"})
 		d.events.Append(control.EventSyncChanged, map[string]any{"action": "updated"})
 		d.events.Append(control.EventSettingsChanged, map[string]any{"action": "updated"})
+	}
+}
+
+func (d *Daemon) syncPreferenceChanges() {
+	if d.session == nil {
+		return
+	}
+	svc := d.session.Service()
+	if svc == nil {
+		return
+	}
+	prefs := svc.Preferences()
+	d.mu.Lock()
+	prevLF := d.localFirst
+	prevDN := d.desktopNotifications
+	d.localFirst = prefs.LocalFirst
+	d.desktopNotifications = prefs.DesktopNotifications
+	d.mu.Unlock()
+
+	if d.events == nil {
+		return
+	}
+	changes := make(map[string]any)
+	if prevLF != prefs.LocalFirst {
+		changes["local_first"] = prefs.LocalFirst
+	}
+	if prevDN != prefs.DesktopNotifications {
+		changes["desktop_notifications"] = prefs.DesktopNotifications
+	}
+	if len(changes) > 0 {
+		d.events.Append(control.EventPlaybackSettings, map[string]any{
+			"changes": changes,
+		})
 	}
 }
 

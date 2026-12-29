@@ -26,6 +26,7 @@ func TestDaemonAndStopSubcommands(t *testing.T) {
 			"--no-audio",
 			"--no-tray",
 			"--no-mpris",
+			"--no-notify",
 		})
 	}()
 

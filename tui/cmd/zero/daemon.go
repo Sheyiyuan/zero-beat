@@ -27,6 +27,7 @@ func runDaemon(args []string) error {
 	disableAudio := fs.Bool("no-audio", false, "禁用音频引擎（仅无头控制/测试）")
 	disableTray := fs.Bool("no-tray", false, "禁用系统托盘")
 	disableMPRIS := fs.Bool("no-mpris", false, "禁用系统媒体集成（MPRIS）")
+	disableNotify := fs.Bool("no-notify", false, "禁用桌面通知（D-Bus Notifications）")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -51,9 +52,10 @@ func runDaemon(args []string) error {
 		WSAddr:       strings.TrimSpace(*wsAddr),
 		WSToken:      *wsToken,
 		WSOrigin:     strings.TrimSpace(*wsOrigin),
-		DisableAudio: *disableAudio,
-		DisableTray:  *disableTray,
-		DisableMPRIS: *disableMPRIS,
+		DisableAudio:         *disableAudio,
+		DisableTray:          *disableTray,
+		DisableMPRIS:         *disableMPRIS,
+		DisableNotifications: *disableNotify,
 	})
 	if err != nil {
 		return err

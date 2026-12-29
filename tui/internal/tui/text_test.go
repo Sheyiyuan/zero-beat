@@ -4,10 +4,12 @@ import (
 	"image/color"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sheyiyuan/zero-beat/core/lyrics"
+	"github.com/sheyiyuan/zero-beat/core/media"
 )
 
 func TestGradientTextKeepsContentAndWidth(t *testing.T) {
@@ -150,5 +152,132 @@ func TestLyricProgress(t *testing.T) {
 		if got != c.want {
 			t.Fatalf("%s: got %v，期望 %v", c.name, got, c.want)
 		}
+	}
+}
+
+func TestRenderYRCLineStatesAndTrimming(t *testing.T) {
+	base := color.RGBA{R: 10, G: 20, B: 30, A: 255}
+	highlight := color.RGBA{R: 210, G: 220, B: 230, A: 255}
+	words := []lyrics.Word{
+		{StartMS: 1000, DurationMS: 400, Text: "  夜"},
+		{StartMS: 1400, DurationMS: 600, Text: "航"},
+		{StartMS: 2000, DurationMS: 0, Text: "星  "},
+	}
+
+	// Pre-word: 全部未唱，且首尾空白被裁掉，文本等于 Line.Text。
+	pre := renderYRCLine(words, 500, base, highlight)
+	if ansi.Strip(pre) != "夜航星" {
+		t.Fatalf("裁剪后文本不符: %q", ansi.Strip(pre))
+	}
+	if visWidth(pre) != visWidth("夜航星") {
+		t.Fatalf("宽度不符: %d != %d", visWidth(pre), visWidth("夜航星"))
+	}
+
+	// Mid-word: 第一字已唱(highlight)，第二字 50% 混色，第三字未唱(base)。
+	mid := renderYRCLine(words, 1700, base, highlight)
+	if ansi.Strip(mid) != "夜航星" {
+		t.Fatalf("中段文本不符: %q", ansi.Strip(mid))
+	}
+	if strings.Contains(mid, "\x1b[") {
+		if !strings.Contains(mid, "38;2;210;220;230") {
+			t.Fatalf("已唱字应使用高亮色: %q", mid)
+		}
+		if !strings.Contains(mid, "38;2;110;120;130") {
+			t.Fatalf("正在唱的字应使用中点混色: %q", mid)
+		}
+		if !strings.Contains(mid, "38;2;10;20;30") {
+			t.Fatalf("未唱字应使用底色: %q", mid)
+		}
+	}
+
+	// Post-word + zero-duration word: posMS == 2000 时 DurationMS==0 的字也立刻高亮。
+	post := renderYRCLine(words, 2000, base, highlight)
+	if strings.Contains(post, "\x1b[") {
+		if !strings.Contains(post, "38;2;210;220;230") || strings.Contains(post, "38;2;10;20;30") {
+			t.Fatalf("全部唱完后应全为高亮色: %q", post)
+		}
+	}
+
+	// Offset-shifted YRC: Clone(+500ms) 后在 1500ms 才开始第一字。
+	shifted := lyrics.Clone([]lyrics.Line{{StartMS: 1000, Text: "夜航星", Words: words}}, 500)
+	at1200 := renderYRCLine(shifted[0].Words, 1200, base, highlight)
+	at1900 := renderYRCLine(shifted[0].Words, 1900, base, highlight)
+	if strings.Contains(at1200, "\x1b[") {
+		if strings.Contains(at1200, "38;2;210;220;230") {
+			t.Fatalf("偏移 +500ms 后 1200ms 不应已高亮: %q", at1200)
+		}
+		if !strings.Contains(at1900, "38;2;210;220;230") {
+			t.Fatalf("偏移 +500ms 后 1900ms 首字应已高亮: %q", at1900)
+		}
+	}
+
+	// CJK ANSI truncation: 截断后宽度不超过限制且保留有效文本。
+	longWords := []lyrics.Word{
+		{StartMS: 0, DurationMS: 200, Text: "沿着"},
+		{StartMS: 200, DurationMS: 200, Text: "星河"},
+		{StartMS: 400, DurationMS: 200, Text: "慢慢"},
+		{StartMS: 600, DurationMS: 200, Text: "航行"},
+	}
+	styled := renderYRCLine(longWords, 300, base, highlight)
+	cut := truncate(styled, 7)
+	if visWidth(cut) > 7 {
+		t.Fatalf("CJK ANSI 截断后超宽: %d > 7 (%q)", visWidth(cut), ansi.Strip(cut))
+	}
+	if !strings.HasSuffix(ansi.Strip(cut), "…") {
+		t.Fatalf("截断后应以省略号结尾: %q", ansi.Strip(cut))
+	}
+}
+
+func TestYRCViewStripAndAdaptiveTick(t *testing.T) {
+	m := fixtureModel()
+	m.width, m.height = 80, 20
+	m.state = media.StatePlaying
+	m.position = 1500 * time.Millisecond
+	m.duration = 10 * time.Second
+	m.lyricLoaded = true
+	m.lyricIdx = 0
+	m.lyricLines = []lyrics.Line{
+		{
+			StartMS: 1000,
+			EndMS:   3000,
+			Text:    "夜航星",
+			Words: []lyrics.Word{
+				{StartMS: 1000, DurationMS: 300, Text: "夜"},
+				{StartMS: 1300, DurationMS: 400, Text: "航"},
+				{StartMS: 1700, DurationMS: 500, Text: "星"},
+			},
+		},
+	}
+
+	if got := m.tickInterval(); got != yrcTickInterval {
+		t.Fatalf("播放 YRC 时应切到 75ms tick，实际 %v", got)
+	}
+	m.state = media.StatePaused
+	if got := m.tickInterval(); got != defaultTickInterval {
+		t.Fatalf("暂停时应回到 250ms tick，实际 %v", got)
+	}
+	m.state = media.StatePlaying
+
+	// 歌词页与底部歌词条都渲染逐字内容。
+	m.view = viewLyrics
+	lyricsOut := strings.Join(m.renderLyricsView(10), "\n")
+	if !strings.Contains(ansi.Strip(lyricsOut), "夜航星") {
+		t.Fatalf("歌词页应包含 YRC 文本:\n%s", ansi.Strip(lyricsOut))
+	}
+
+	m.view = viewLibrary
+	strip, ok := m.lyricStripLine()
+	if !ok || !strings.Contains(ansi.Strip(strip), "夜航星") {
+		t.Fatalf("底部歌词条应包含 YRC 文本: ok=%v strip=%q", ok, ansi.Strip(strip))
+	}
+
+	// 普通 LRC（无 Words）回退 250ms tick 与整行渐变渲染。
+	m.lyricLines = []lyrics.Line{{StartMS: 1000, Text: "普通LRC"}}
+	if got := m.tickInterval(); got != defaultTickInterval {
+		t.Fatalf("普通 LRC 应保持 250ms tick，实际 %v", got)
+	}
+	stripLRC, ok := m.lyricStripLine()
+	if !ok || !strings.Contains(ansi.Strip(stripLRC), "普通LRC") {
+		t.Fatalf("LRC 回退应正常显示: ok=%v strip=%q", ok, ansi.Strip(stripLRC))
 	}
 }

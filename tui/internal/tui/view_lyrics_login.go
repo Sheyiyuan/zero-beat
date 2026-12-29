@@ -93,8 +93,22 @@ func (m *Model) renderLyricsView(h int) []string {
 		gutter := rowMarker(!row.translation && m.lyricSelection[row.lineIdx], playing)
 		switch {
 		case playing:
-			// 蓝色渐变 + ▶ 表示正在播放；焦点与播放行重合时保持渐变（不做灰底）。
-			out = append(out, gutter+centerText(gradientText(text, progress, curPalette.text, curPalette.accent), textW))
+			// 逐字歌词走 renderYRCLine，普通 LRC 回退整行渐变；焦点与播放行重合时保持高亮（不做灰底）。
+			var styled string
+			if row.lineIdx >= 0 && row.lineIdx < len(m.lyricLines) && len(m.lyricLines[row.lineIdx].Words) > 0 {
+				styled = renderYRCLine(
+					m.lyricLines[row.lineIdx].Words,
+					int64(m.position/time.Millisecond),
+					curPalette.text,
+					curPalette.accent,
+				)
+			}
+			if styled == "" {
+				styled = gradientText(text, progress, curPalette.text, curPalette.accent)
+			} else {
+				styled = truncate(styled, textW)
+			}
+			out = append(out, gutter+centerText(styled, textW))
 		case focused:
 			// 浏览态：中央焦点行用灰底，蓝色只留给「正在播放」。
 			line := padRight(gutter+centerText(text, textW), m.width)

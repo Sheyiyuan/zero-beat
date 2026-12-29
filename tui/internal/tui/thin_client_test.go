@@ -666,8 +666,8 @@ func TestThinClientNilStoreDownloadAndSyncFlows(t *testing.T) {
 	if len(m.downloadItems) != 2 {
 		t.Fatalf("expected 2 download items via download.list, got %d", len(m.downloadItems))
 	}
-	if !m.daemonDownloadedIDs[s1.ID] || m.daemonDownloadedIDs[s2.ID] {
-		t.Fatalf("unexpected daemonDownloadedIDs: %+v", m.daemonDownloadedIDs)
+	if !m.downloadedSet[s1.ID] || m.downloadedSet[s2.ID] {
+		t.Fatalf("unexpected downloadedSet: %+v", m.downloadedSet)
 	}
 	foundMissing := false
 	for _, item := range m.downloadItems {

@@ -150,25 +150,31 @@ func (m *Model) songRow(i, width int) string {
 	playing := m.current != nil && s.ID != "" && s.ID == m.current.ID
 	selected := m.libraryFocus == focusSongs && i == m.songIdx
 	return m.renderSongRow(songRowSpec{
-		Playing:  playing,
-		Selected: selected,
-		Marked:   m.isSongSelected(s),
-		Tag:      m.sourceMark(source.ID(s.Source)),
-		Index:    i + 1,
-		Title:    formatSongTitle(s),
-		Artist:   s.Artist,
-		Meta:     formatDuration(time.Duration(s.Duration) * time.Second),
-		MetaW:    rowDurW,
-		Marquee:  selected,
+		Playing:    playing,
+		Selected:   selected,
+		Marked:     m.isSongSelected(s),
+		Downloaded: m.isDownloaded(s),
+		Tag:        m.sourceMark(source.ID(s.Source)),
+		Index:      i + 1,
+		Title:      formatSongTitle(s),
+		Artist:     s.Artist,
+		Meta:       formatDuration(time.Duration(s.Duration) * time.Second),
+		MetaW:      rowDurW,
+		Marquee:    selected,
 	}, width)
 }
 
 func (m *Model) resetMarquee() {
 	m.marqueeSong = ""
 	m.marqueeOffset = 0
+	m.lastMarqueeAt = time.Time{}
 }
 
 func (m *Model) advanceMarquee() {
+	m.advanceMarqueeAt(time.Now())
+}
+
+func (m *Model) advanceMarqueeAt(now time.Time) {
 	if m.view != viewLibrary || len(m.songs) == 0 {
 		return
 	}
@@ -177,9 +183,14 @@ func (m *Model) advanceMarquee() {
 	if id != m.marqueeSong {
 		m.marqueeSong = id
 		m.marqueeOffset = 0
+		m.lastMarqueeAt = now
 		return
 	}
-	// tick 为 250ms；每次前进 2 列，约 8 列/秒，比原来的 2 列/秒快 4 倍。
+	if !m.lastMarqueeAt.IsZero() && now.Sub(m.lastMarqueeAt) < marqueeTickInterval {
+		return
+	}
+	m.lastMarqueeAt = now
+	// 按 250ms 墙钟节流，每次前进 2 列（约 8 列/秒），YRC 75ms tick 下滚动速度不变。
 	m.marqueeOffset += 2
 }
 
@@ -293,15 +304,16 @@ func (m *Model) renderSearch(h int) []string {
 						artist = entry.Track.Artist
 					}
 					out = append(out, m.renderSongRow(songRowSpec{
-						Playing:  m.current != nil && song.ID != "" && song.ID == m.current.ID,
-						Selected: i == m.searchIdx,
-						Tag:      m.sourceMark(entry.Track.Source),
-						Index:    i + 1,
-						Title:    title,
-						Artist:   artist,
-						Meta:     formatDuration(time.Duration(entry.Track.Duration) * time.Second),
-						MetaW:    rowDurW,
-						Marquee:  i == m.searchIdx,
+						Playing:    m.current != nil && song.ID != "" && song.ID == m.current.ID,
+						Selected:   i == m.searchIdx,
+						Downloaded: m.isDownloaded(song),
+						Tag:        m.sourceMark(entry.Track.Source),
+						Index:      i + 1,
+						Title:      title,
+						Artist:     artist,
+						Meta:       formatDuration(time.Duration(entry.Track.Duration) * time.Second),
+						MetaW:      rowDurW,
+						Marquee:    i == m.searchIdx,
 					}, m.width))
 				} else {
 					out = append(out, m.renderSongRow(songRowSpec{
@@ -342,17 +354,18 @@ func (m *Model) renderSearch(h int) []string {
 				title = fmt.Sprintf("[%dP] %s", item.PartCount, title)
 			}
 			out = append(out, m.renderSongRow(songRowSpec{
-				Playing:  m.current != nil && song.ID != "" && song.ID == m.current.ID,
-				Selected: i == m.searchIdx,
-				Tag:      m.sourceMark(item.Source),
-				Index:    i + 1,
-				Title:    title,
-				Artist:   item.Artist,
-				Meta:     formatDuration(time.Duration(item.Duration) * time.Second),
-				MetaW:    rowDurW,
-				Extra:    extra,
-				ExtraW:   rowExtraW,
-				Marquee:  i == m.searchIdx,
+				Playing:    m.current != nil && song.ID != "" && song.ID == m.current.ID,
+				Selected:   i == m.searchIdx,
+				Downloaded: m.isDownloaded(song),
+				Tag:        m.sourceMark(item.Source),
+				Index:      i + 1,
+				Title:      title,
+				Artist:     item.Artist,
+				Meta:       formatDuration(time.Duration(item.Duration) * time.Second),
+				MetaW:      rowDurW,
+				Extra:      extra,
+				ExtraW:     rowExtraW,
+				Marquee:    i == m.searchIdx,
 			}, m.width))
 		}
 		return out
@@ -374,15 +387,16 @@ func (m *Model) renderSearch(h int) []string {
 	for i := start; i < end; i++ {
 		song := m.localResults[i]
 		out = append(out, m.renderSongRow(songRowSpec{
-			Playing:  m.current != nil && song.ID != "" && song.ID == m.current.ID,
-			Selected: i == m.searchIdx,
-			Tag:      m.sourceMark(source.ID(song.Source)),
-			Index:    i + 1,
-			Title:    formatSongTitle(song),
-			Artist:   song.Artist,
-			Meta:     formatDuration(time.Duration(song.Duration) * time.Second),
-			MetaW:    rowDurW,
-			Marquee:  i == m.searchIdx,
+			Playing:    m.current != nil && song.ID != "" && song.ID == m.current.ID,
+			Selected:   i == m.searchIdx,
+			Downloaded: m.isDownloaded(song),
+			Tag:        m.sourceMark(source.ID(song.Source)),
+			Index:      i + 1,
+			Title:      formatSongTitle(song),
+			Artist:     song.Artist,
+			Meta:       formatDuration(time.Duration(song.Duration) * time.Second),
+			MetaW:      rowDurW,
+			Marquee:    i == m.searchIdx,
 		}, m.width))
 	}
 	if len(footerLines) > 0 {
@@ -408,15 +422,16 @@ func (m *Model) renderQueue(h int) []string {
 	for i := start; i < end; i++ {
 		s := m.queue[i]
 		out = append(out, m.renderSongRow(songRowSpec{
-			Playing:  m.current != nil && i == m.queueIdx,
-			Selected: i == m.queueCursor,
-			Tag:      m.sourceMark(source.ID(s.Source)),
-			Index:    i + 1,
-			Title:    formatSongTitle(s),
-			Artist:   s.Artist,
-			Meta:     formatDuration(time.Duration(s.Duration) * time.Second),
-			MetaW:    rowDurW,
-			Marquee:  i == m.queueCursor,
+			Playing:    m.current != nil && i == m.queueIdx,
+			Selected:   i == m.queueCursor,
+			Downloaded: m.isDownloaded(s),
+			Tag:        m.sourceMark(source.ID(s.Source)),
+			Index:      i + 1,
+			Title:      formatSongTitle(s),
+			Artist:     s.Artist,
+			Meta:       formatDuration(time.Duration(s.Duration) * time.Second),
+			MetaW:      rowDurW,
+			Marquee:    i == m.queueCursor,
 		}, m.width))
 	}
 	return out
@@ -426,6 +441,7 @@ func (m *Model) renderQueue(h int) []string {
 
 func (m *Model) renderDownloads(h int) []string {
 	out := make([]string, 0, h)
+	failed := m.failedDownloadTasks()
 	total := int64(0)
 	missing := 0
 	for _, item := range m.downloadItems {
@@ -438,6 +454,9 @@ func (m *Model) renderDownloads(h int) []string {
 	if missing > 0 {
 		header += fmt.Sprintf(" · %d 个文件缺失", missing)
 	}
+	if len(failed) > 0 {
+		header += fmt.Sprintf(" · %d 个失败", len(failed))
+	}
 	if m.downloadsBusy {
 		header = " 正在读取下载记录…"
 	}
@@ -446,19 +465,54 @@ func (m *Model) renderDownloads(h int) []string {
 		out = append(out, "", st.dim.Render(" 请稍候"))
 		return out
 	}
-	if len(m.downloadItems) == 0 {
+	if len(failed) == 0 && len(m.downloadItems) == 0 {
 		out = append(out, "", st.dim.Render(" 还没有下载记录"))
 		out = append(out, st.dim.Render(" 在曲库或搜索里按 w / W 下载后会自动出现在这里"))
 		return out
 	}
-	start, end := m.windowRangeKeep(scrollDownloads, len(m.downloadItems), m.downloadIdx, h-1)
-	for i := start; i < end; i++ {
-		out = append(out, m.downloadRow(i, m.width))
+	visible := m.downloadsVisibleRows(failed, h-1)
+	for _, row := range visible {
+		switch row.kind {
+		case downloadRowHeader:
+			if row.isError {
+				out = append(out, st.err.Render(truncate(row.headerText, m.width)))
+			} else {
+				out = append(out, st.muted.Render(truncate(row.headerText, m.width)))
+			}
+		case downloadRowFailed:
+			out = append(out, m.failedDownloadRow(failed[row.failedIdx], row.failedIdx, row.selectIdx, m.width))
+		case downloadRowItem:
+			out = append(out, m.downloadRowAt(row.itemIdx, row.selectIdx, m.width))
+		}
 	}
 	return out
 }
 
+func (m *Model) failedDownloadRow(f failedDownloadItem, failedIdx, selectIdx, width int) string {
+	title := f.Title
+	if f.Song.PartCount > 1 {
+		title = fmt.Sprintf("[%dP] %s", f.Song.PartCount, title)
+	}
+	selected := selectIdx == m.downloadIdx
+	return m.renderSongRow(songRowSpec{
+		Failed:   true,
+		Selected: selected,
+		Tag:      m.sourceMark(source.ID(f.Song.Source)),
+		Index:    failedIdx + 1,
+		Title:    title,
+		Artist:   f.Song.Artist,
+		Meta:     conciseDownloadErr(f.Err),
+		MetaW:    rowDownloadW,
+		MetaErr:  true,
+		Marquee:  selected,
+	}, width)
+}
+
 func (m *Model) downloadRow(i, width int) string {
+	return m.downloadRowAt(i, len(m.failedDownloadTasks())+i, width)
+}
+
+func (m *Model) downloadRowAt(i, selectIdx, width int) string {
 	item := m.downloadItems[i]
 	entry := item.entry
 	playing := m.current != nil && entry.Song.ID != "" && entry.Song.ID == m.current.ID
@@ -474,9 +528,10 @@ func (m *Model) downloadRow(i, width int) string {
 	if entry.Song.PartCount > 1 {
 		title = fmt.Sprintf("[%dP] %s", entry.Song.PartCount, title)
 	}
+	selected := selectIdx == m.downloadIdx
 	return m.renderSongRow(songRowSpec{
 		Playing:  playing,
-		Selected: i == m.downloadIdx,
+		Selected: selected,
 		Tag:      m.sourceMark(source.ID(entry.Song.Source)),
 		Index:    i + 1,
 		Title:    title,
@@ -484,7 +539,7 @@ func (m *Model) downloadRow(i, width int) string {
 		Meta:     meta,
 		MetaW:    rowDownloadW,
 		MetaErr:  item.missing,
-		Marquee:  i == m.downloadIdx,
+		Marquee:  selected,
 	}, width)
 }
 

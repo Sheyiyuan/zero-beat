@@ -33,7 +33,7 @@ node "$skill_dir/scripts/ws.mjs" events.subscribe '{"after":"<cursor>"}'
 - **Core 与账号**：`zero_core_info`（只读）、`zero_core_shutdown`、`zero_auth_reload`
 - **播放状态与事件（只读）**：`zero_player_state`、`zero_player_queue`、`zero_events_read`
 - **播放控制与队列**：`zero_player_play`、`zero_player_fm`、`zero_player_like`、`zero_player_fm_trash`、`zero_player_enqueue`、`zero_player_insert_next`、`zero_player_pause`、`zero_player_resume`、`zero_player_toggle`、`zero_player_stop`、`zero_player_next`、`zero_player_prev`、`zero_player_seek`（支持绝对 `position_ms` 或相对 `delta_ms`）、`zero_player_volume`（支持 `volume` 与 `muted`）、`zero_player_mode`、`zero_player_queue_remove`、`zero_player_queue_move`、`zero_player_queue_clear`
-- **设置**：`zero_settings_get`（只读）、`zero_settings_set`
+- **设置**：`zero_settings_get`（只读）、`zero_settings_set`（支持 `muted`、`auto_gain`、`local_first`、`desktop_notifications`、`quality`、`comp_db`、`song_comp_db`、`sleep_minutes`）
 - **搜索、链接与曲库**：`zero_search_local`（只读）、`zero_search_query`（只读）、`zero_search_semantic`（只读）、`zero_source_open_link`（只读，单曲返回 `track_ref`，合集/收藏夹/稍后再看/主页/电台返回 `browse_ref`）、`zero_library_playlists`（只读）、`zero_library_songs`（只读）、`zero_library_alias_get`（只读）、`zero_library_alias_set`、`zero_library_lyrics_get`（只读）、`zero_library_tags_get`（只读）、`zero_library_tags_set`、`zero_library_tags_untagged`（只读）、`zero_library_tags_list`（只读）、`zero_library_batch`、`zero_library_batch_start`、`zero_library_remote`（只读）、`zero_library_import_remote`、`zero_library_import_browse`、`zero_library_refs`（只读）、`zero_library_refs_set`、`zero_library_create`、`zero_library_rename`、`zero_library_delete`、`zero_library_refresh`、`zero_library_unlock`
 - **电台、评论与浏览（只读）**：`zero_content_comments`、`zero_content_related`、`zero_browse_roots`、`zero_browse_page`、`zero_browse_parse`、`zero_browse_profiles`
 

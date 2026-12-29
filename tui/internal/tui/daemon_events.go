@@ -220,6 +220,9 @@ func (m *Model) applyDaemonSnapshot(msg daemonSnapshotMsg) tea.Cmd {
 	m.awaitingStream = m.state == media.StateBuffering
 
 	m.applyDaemonSettings(msg.settings)
+	if msg.state.DesktopNotifications != nil {
+		m.desktopNotifications = *msg.state.DesktopNotifications
+	}
 
 	var cmds []tea.Cmd
 	if cmd := m.onDaemonTrackChanged(m.resolveDaemonSong(msg.state.Current)); cmd != nil {
@@ -443,7 +446,7 @@ func (m *Model) applyDaemonEvent(msg daemonEventMsg) tea.Cmd {
 		if m.view == viewDownloads {
 			return m.loadDownloadsCmd()
 		}
-		return m.daemonFetchDownloadTasksCmd()
+		return tea.Batch(m.daemonFetchDownloadTasksCmd(), m.loadDownloadedSetCmd())
 
 	case corecontrol.EventSyncChanged:
 		return m.syncStatusCmd()
@@ -458,6 +461,8 @@ func (m *Model) applyDaemonEvent(msg daemonEventMsg) tea.Cmd {
 		if m.view == viewDownloads {
 			m.downloadsBusy = true
 			cmds = append(cmds, m.loadDownloadsCmd())
+		} else {
+			cmds = append(cmds, m.loadDownloadedSetCmd())
 		}
 		if m.inPlaylistManage() {
 			cmds = append(cmds, m.reloadPlaylistManageCmd())
@@ -478,6 +483,7 @@ func (m *Model) applyDaemonSettings(settings daemonSettings) {
 		m.daemonAutoGainSupported = &v
 	}
 	m.localFirst = settings.LocalFirst
+	m.desktopNotifications = settings.DesktopNotifications
 	m.compDB = settings.CompDB
 	m.songCompDB = settings.SongCompDB
 	if settings.SleepUntil != nil && strings.TrimSpace(*settings.SleepUntil) != "" {
@@ -541,6 +547,11 @@ func (m *Model) applyDaemonSettingsChanges(changes map[string]json.RawMessage) {
 			var v bool
 			if json.Unmarshal(raw, &v) == nil {
 				m.localFirst = v
+			}
+		case "desktop_notifications":
+			var v bool
+			if json.Unmarshal(raw, &v) == nil {
+				m.desktopNotifications = v
 			}
 		case "comp_db":
 			var v float64

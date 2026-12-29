@@ -524,6 +524,30 @@ func (m *Model) toggleAutoGain() tea.Cmd {
 	return nil
 }
 
+// toggleDesktopNotifications 开关系统桌面通知（切歌与下载完成提醒）。
+func (m *Model) toggleDesktopNotifications() tea.Cmd {
+	next := !m.desktopNotifications
+	state := "关闭"
+	if next {
+		state = "开启"
+	}
+	notice := "桌面通知已" + state
+	if m.isDaemonClient() {
+		m.desktopNotifications = next
+		return m.daemonSetSetting("desktop_notifications", next, notice)
+	}
+	m.desktopNotifications = next
+	if m.store != nil {
+		val := "0"
+		if next {
+			val = "1"
+		}
+		_ = m.store.SetSetting("desktop_notifications", val)
+	}
+	m.setNotice(notice, false)
+	return nil
+}
+
 func (m *Model) shiftLyrics(deltaMS int) tea.Cmd {
 	if len(m.lyricBase) == 0 {
 		m.setNotice("当前没有歌词可调整", true)

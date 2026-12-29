@@ -415,6 +415,7 @@ func (d *Daemon) autoGainSupported() bool {
 func (d *Daemon) playbackSettingsFields() map[string]any {
 	st := d.session.Snapshot().Player
 	localFirst := false
+	desktopNotifications := false
 	theme := "auto"
 	themePalette := "zero-red"
 	lastAddPlaylist := ""
@@ -422,6 +423,7 @@ func (d *Daemon) playbackSettingsFields() map[string]any {
 	if svc := d.session.Service(); svc != nil {
 		prefs := svc.Preferences()
 		localFirst = prefs.LocalFirst
+		desktopNotifications = prefs.DesktopNotifications
 		lastAddPlaylist = svc.LastAddPlaylist()
 		if playingPlaylist == "" {
 			playingPlaylist = prefs.PlayingPlaylist
@@ -444,9 +446,10 @@ func (d *Daemon) playbackSettingsFields() map[string]any {
 		"muted":               st.Muted,
 		"quality":             qualityName(st.Quality),
 		"auto_gain":           st.AutoGain,
-		"auto_gain_supported": d.autoGainSupported(),
-		"local_first":         localFirst,
-		"comp_db":             st.CompDB,
+		"auto_gain_supported":   d.autoGainSupported(),
+		"local_first":           localFirst,
+		"desktop_notifications": desktopNotifications,
+		"comp_db":               st.CompDB,
 		"song_comp_db":        st.SongCompDB,
 		"sleep_until":         sleepUntil,
 		"theme":               theme,
@@ -458,11 +461,16 @@ func (d *Daemon) playbackSettingsFields() map[string]any {
 
 func (d *Daemon) handleSettingsSet(ctx context.Context, raw json.RawMessage) (any, *control.RPCError) {
 	var params struct {
-		Key   string          `json:"key"`
-		Value json.RawMessage `json:"value"`
+		Key                  string          `json:"key"`
+		Value                json.RawMessage `json:"value"`
+		DesktopNotifications json.RawMessage `json:"desktop_notifications"`
 	}
 	if err := control.DecodeParams(raw, &params); err != nil {
 		return nil, err
+	}
+	if params.Key == "" && len(params.DesktopNotifications) > 0 {
+		params.Key = "desktop_notifications"
+		params.Value = params.DesktopNotifications
 	}
 	if len(params.Value) == 0 || bytes.Equal(bytes.TrimSpace(params.Value), []byte("null")) {
 		return nil, control.InvalidParams("缺少设置值")
@@ -470,7 +478,7 @@ func (d *Daemon) handleSettingsSet(ctx context.Context, raw json.RawMessage) (an
 
 	features := d.session.Features()
 	switch params.Key {
-	case "muted", "mute", "auto_gain", "local_first":
+	case "muted", "mute", "auto_gain", "local_first", "desktop_notifications":
 		var value bool
 		if json.Unmarshal(params.Value, &value) != nil {
 			return nil, control.InvalidParams("设置值必须是布尔值")
@@ -614,6 +622,7 @@ func (d *Daemon) handleSettingsSet(ctx context.Context, raw json.RawMessage) (an
 		return nil, control.InvalidParams("未知播放设置")
 	}
 
+	d.syncPreferenceChanges()
 	d.syncSnapshot(d.session.Snapshot())
 	return d.playbackSettingsFields(), nil
 }

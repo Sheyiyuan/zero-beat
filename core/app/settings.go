@@ -8,14 +8,15 @@ import (
 
 // Preferences 是跨会话保存的播放偏好。
 type Preferences struct {
-	Volume          float64
-	CompDB          float64
-	AutoGain        bool
-	Quality         source.Quality
-	Mode            int
-	PlayingPlaylist string
-	LocalFirst      bool
-	Mouse           bool
+	Volume               float64
+	CompDB               float64
+	AutoGain             bool
+	Quality              source.Quality
+	Mode                 int
+	PlayingPlaylist      string
+	LocalFirst           bool
+	Mouse                bool
+	DesktopNotifications bool
 }
 
 // Preferences 从 settings 表读取播放偏好，并为缺失项提供默认值。
@@ -42,6 +43,7 @@ func (s *Service) Preferences() Preferences {
 	prefs.LocalFirst = s.store.Setting("local_first", "1") != "0"
 	prefs.Mouse = s.store.Setting("mouse", "1") != "0"
 	prefs.AutoGain = s.store.Setting("auto_gain", "0") != "0"
+	prefs.DesktopNotifications = s.store.Setting("desktop_notifications", "0") != "0"
 	return prefs
 }
 
@@ -144,4 +146,24 @@ func (s *Service) SaveLocalFirst(on bool) {
 		value = "1"
 	}
 	_ = s.store.SetSetting("local_first", value)
+}
+
+// DesktopNotificationsEnabled 返回桌面通知开关当前是否开启（默认关闭）。
+func (s *Service) DesktopNotificationsEnabled() bool {
+	if s.store == nil {
+		return false
+	}
+	return s.store.Setting("desktop_notifications", "0") != "0"
+}
+
+// SaveDesktopNotifications 持久化桌面通知开关。
+func (s *Service) SaveDesktopNotifications(on bool) {
+	if s.store == nil {
+		return
+	}
+	value := "0"
+	if on {
+		value = "1"
+	}
+	_ = s.store.SetSetting("desktop_notifications", value)
 }

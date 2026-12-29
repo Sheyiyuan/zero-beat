@@ -74,6 +74,9 @@ const (
 	actTrackTags
 	actLikeTrack
 	actFMTrash
+	actRetryDownload
+	actRetryAllDownloads
+	actDismissFailedDownload
 	actOpenBilibili = actOpenSource
 )
 
@@ -265,7 +268,7 @@ func (m *Model) runMenuAction(menu menuState, item menuItem) (tea.Model, tea.Cmd
 			}
 			return m, m.playLocalResult(menu.songIdx)
 		case viewDownloads:
-			return m, m.playDownloadIndex(menu.songIdx)
+			return m, m.activateDownloadRow(menu.songIdx)
 		case viewDiscover:
 			if m.browse != nil {
 				m.browse.cursor = menu.songIdx
@@ -309,6 +312,16 @@ func (m *Model) runMenuAction(menu menuState, item menuItem) (tea.Model, tea.Cmd
 			return m, m.startCurrentDownload()
 		}
 		return m, m.enqueueDownload(menu.song, "开始下载：")
+	case actRetryDownload:
+		if f, ok := m.failedDownloadAt(menu.songIdx); ok {
+			return m, m.retryFailedDownload(f)
+		}
+		return m, nil
+	case actRetryAllDownloads:
+		return m, m.retryAllFailedDownloads()
+	case actDismissFailedDownload:
+		m.downloadIdx = menu.songIdx
+		return m, m.dismissSelectedFailedDownload()
 	case actRemove:
 		if menu.batch {
 			m.libraryFocus = focusSongs

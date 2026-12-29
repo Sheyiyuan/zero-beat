@@ -49,7 +49,7 @@ Query 可以重新读取。Command 超时或断线后，客户端先用状态、
 | `player.like_status` | 查询指定（`song_id` 或 `track_ref`）或当前曲目的红心喜欢状态，返回 `{song_id, liked, supported}`。 |
 | `events.read` | 按可选的 `after` 游标补读一批事件。 |
 | `events.subscribe` | 按可选的 `after` 游标先补读，再推送后续事件。连接关闭时结束订阅。 |
-| `settings.get` | 读取音量、静音、音质、响度均衡、本地优先和睡眠定时等播放设置。 |
+| `settings.get` | 读取音量、静音、音质、响度均衡、本地优先、桌面通知（`desktop_notifications`）和睡眠定时等播放设置。 |
 | `library.playlists` | 读取本机已保存的歌单及导入副本。 |
 | `library.songs` | 按 `playlist_id`、`offset`、`limit` 读取歌单曲目，支持 `compact: true` 精简字段与 `sample: true` 随机抽样。混合歌单返回已保存引用展开后的曲目；设置了歌名别名时 `title` 返回展示名并附带 `custom_title`、`original_title`。 |
 | `library.alias.get` | 读取指定或当前播放曲目的自定义歌名别名，返回 `{song_id, custom_title, original_title?, display_title?}`。 |
@@ -108,7 +108,7 @@ Query 可以重新读取。Command 超时或断线后，客户端先用状态、
 | `player.fm` | 开启指定音源（可选 `source`）或默认音源的个性化私人漫游 FM 播放。 |
 | `player.like` | 将指定（`song_id` 或 `track_ref`）或当前曲目标记为红心喜欢（默认 `like: true`）或取消喜欢（`like: false`），返回 `{song_id, liked, track}`。 |
 | `player.fm_trash` | 在私人 FM 中将指定（`song_id` 或 `track_ref`）或当前曲目移入垃圾桶（不喜欢）；默认 `skip: true` 在远端成功后从队列移除该曲目并自动切下一首或触发 FM 续播，返回 `{song_id, trashed, skipped, started, request_id?, track?}`。 |
-| `settings.set` | 用 `{key,value}` 更新播放偏好。支持 `muted`、`auto_gain`、`local_first`、`comp_db`、`song_comp_db`、`sleep_minutes` 和 `quality`。音质可设为 `auto`、`high` 或 `lossless`。 |
+| `settings.set` | 用 `{key,value}` 更新播放偏好（也支持直接传 `{"desktop_notifications":true}`）。支持 `muted`、`auto_gain`、`local_first`、`desktop_notifications`、`comp_db`、`song_comp_db`、`sleep_minutes` 和 `quality`。音质可设为 `auto`、`high` 或 `lossless`。 |
 | `player.enqueue`、`player.insert_next` | 将曲目追加到队尾，或插到当前曲目之后。 |
 | `player.queue_move`、`player.queue_remove` | 移动或移除队列项。 |
 | `player.queue_clear` | 清空待播队列，保留正在播放或暂停的当前曲目。 |
@@ -139,7 +139,7 @@ TUI 等待流解析或编辑播放片段时，暂停、继续、播放切换和�
 | `playback.state` | 播放状态跳变（`idle`、`buffering`、`playing`、`paused`、`ended`、`failed`）。含 `state`、`position_ms`、`duration_ms`、`track`、`playlist_id`。正常匀速播放时的进度推进不会刷出该事件。 |
 | `playback.seeked` | 进度跳转已生效。含 `track`、`previous_position_ms`、`position_ms`、`duration_ms`、`state`。 |
 | `playback.mode` | 播放模式实际变化。含 `previous_mode`、`mode`。 |
-| `playback.settings` | 音量、静音、音质、响度均衡、本地优先、补偿或睡眠定时等设置实际变化。`changes` 包含变化的字段。 |
+| `playback.settings` | 音量、静音、音质、响度均衡、本地优先、桌面通知、补偿或睡眠定时等设置实际变化。`changes` 包含变化的字段。 |
 | `playback.failed` | 播放器进入失败态（`failed`）时触发（离散去重，停留在失败态不会重复广播）。含 `track`、`notice`、`playlist_id`。 |
 | `track.ended` | 当前曲目自然播完或选定片段播完。含 `track`、`playlist_id`、`reason`（`natural_end` 或 `clip_end`）。 |
 | `queue.updated` | 队列成员或顺序变化。含 `length`、`index`、`queue_revision`。 |

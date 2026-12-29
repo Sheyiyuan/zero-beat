@@ -326,17 +326,18 @@ type daemonQueueMeta struct {
 }
 
 type daemonPlayerState struct {
-	Current    *daemonSongInfo `json:"current"`
-	State      string          `json:"state"`
-	PositionMS int64           `json:"position_ms"`
-	DurationMS int64           `json:"duration_ms"`
-	Mode       string          `json:"mode"`
-	Volume     float64         `json:"volume"`
-	Muted      bool            `json:"muted"`
-	PlaylistID string          `json:"playlist_id"`
-	FMSource   string          `json:"fm_source"`
-	Cursor     string          `json:"cursor"`
-	Queue      daemonQueueMeta `json:"queue"`
+	Current              *daemonSongInfo `json:"current"`
+	State                string          `json:"state"`
+	PositionMS           int64           `json:"position_ms"`
+	DurationMS           int64           `json:"duration_ms"`
+	Mode                 string          `json:"mode"`
+	Volume               float64         `json:"volume"`
+	Muted                bool            `json:"muted"`
+	DesktopNotifications *bool           `json:"desktop_notifications,omitempty"`
+	PlaylistID           string          `json:"playlist_id"`
+	FMSource             string          `json:"fm_source"`
+	Cursor               string          `json:"cursor"`
+	Queue                daemonQueueMeta `json:"queue"`
 }
 
 type daemonQueueItem struct {
@@ -357,10 +358,11 @@ type daemonSettings struct {
 	Volume            float64 `json:"volume"`
 	Muted             bool    `json:"muted"`
 	Quality           string  `json:"quality"`
-	AutoGain          bool    `json:"auto_gain"`
-	AutoGainSupported *bool   `json:"auto_gain_supported,omitempty"`
-	LocalFirst        bool    `json:"local_first"`
-	CompDB            float64 `json:"comp_db"`
+	AutoGain             bool    `json:"auto_gain"`
+	AutoGainSupported    *bool   `json:"auto_gain_supported,omitempty"`
+	LocalFirst           bool    `json:"local_first"`
+	DesktopNotifications bool    `json:"desktop_notifications"`
+	CompDB               float64 `json:"comp_db"`
 	SongCompDB        float64 `json:"song_comp_db"`
 	SleepUntil        *string `json:"sleep_until"`
 	Theme             string  `json:"theme"`

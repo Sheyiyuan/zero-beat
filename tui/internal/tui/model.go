@@ -66,7 +66,7 @@ type Model struct {
 	daemonThemeMode         string
 	daemonThemePalette      string
 	daemonDownloadTasks     []daemonDownloadTask
-	daemonDownloadedIDs     map[string]bool
+	downloadedSet           map[string]bool
 	daemonSyncArchiveDir    string
 	daemonSyncPendingTaskID string
 	daemonSyncPendingKind   string
@@ -198,11 +198,12 @@ type Model struct {
 
 	downloads *downloader.Manager
 
-	downloadItems []downloadItem
-	downloadIdx   int
-	downloadsBusy bool
-	localFirst    bool
-	mouseOff      bool // 关闭鼠标捕获（设置里关掉，或 ZERO_MOUSE=0）
+	downloadItems        []downloadItem
+	downloadIdx          int
+	downloadsBusy        bool
+	localFirst           bool
+	desktopNotifications bool
+	mouseOff             bool // 关闭鼠标捕获（设置里关掉，或 ZERO_MOUSE=0）
 
 	loginSource     source.ID
 	qrCache         map[source.ID]*qrCacheEntry
@@ -247,6 +248,7 @@ type Model struct {
 
 	marqueeSong   string
 	marqueeOffset int
+	lastMarqueeAt time.Time
 
 	// listScroll 记录每个列表当前窗口起点；只在光标移出窗口时滚动。
 	listScroll map[listScrollKey]int
@@ -342,6 +344,9 @@ func New(sources *source.Registry, st *store.Store, engine player.Engine, syncMg
 	m.quality = prefs.Quality
 	m.playingPlaylistID = prefs.PlayingPlaylist
 	m.localFirst = prefs.LocalFirst
+	if st != nil {
+		m.desktopNotifications = st.Setting("desktop_notifications", "0") == "1"
+	}
 	m.mouseOff = !prefs.Mouse || os.Getenv("ZERO_MOUSE") == "0"
 	if engine != nil {
 		engine.SetVolume(m.volume)
@@ -392,6 +397,7 @@ func (m *Model) Init() tea.Cmd {
 		tickCmd(),
 		m.startupUsersCmd(),
 		m.loadPlaylistsCmd(),
+		m.loadDownloadedSetCmd(),
 	}
 	if m.isDaemonClient() {
 		cmds = append(cmds,
@@ -576,6 +582,31 @@ func (m *Model) setError(err error) {
 		return
 	}
 	m.setNotice(err.Error(), true)
+}
+
+func (m *Model) isDownloaded(song store.Song) bool {
+	if song.Source == "local" || len(m.downloadedSet) == 0 {
+		return false
+	}
+	id := song.ID
+	if id == "" {
+		id = store.NormalizeSong(song).ID
+	}
+	return id != "" && m.downloadedSet[id]
+}
+
+func (m *Model) markDownloaded(songID string, downloaded bool) {
+	if songID == "" {
+		return
+	}
+	if downloaded {
+		if m.downloadedSet == nil {
+			m.downloadedSet = map[string]bool{}
+		}
+		m.downloadedSet[songID] = true
+		return
+	}
+	delete(m.downloadedSet, songID)
 }
 
 func clampInt(v, low, high int) int {

@@ -297,7 +297,7 @@ func TestCancelSelectedDownload(t *testing.T) {
 }
 
 // TestFailedDownloadKeepsTaskAndLine 验证失败任务保留、底部状态行常驻提示，
-// 进入下载页后清理。
+// 进入下载页后依然保留在失败区等待重试或清除。
 func TestFailedDownloadKeepsTaskAndLine(t *testing.T) {
 	mgr := downloader.New(1, func(context.Context, store.Song, downloader.Job, func(int64, int64)) (string, int64, error) {
 		return "", 0, errors.New("boom")
@@ -326,9 +326,14 @@ func TestFailedDownloadKeepsTaskAndLine(t *testing.T) {
 		t.Fatalf("底部状态行应提示下载失败，实际 %q", ansi.Strip(line))
 	}
 
-	// 进入下载页视为用户已看到，清掉失败任务。
+	// 进入下载页不再自动清理失败任务，以便用户在失败区重试或清除。
 	mm.openDownloads()
-	if mgr.Len() != 0 {
-		t.Fatalf("进入下载页应清理失败任务，剩余 %d", mgr.Len())
+	mm.downloadsBusy = false
+	if mgr.Len() != 1 {
+		t.Fatalf("进入下载页应保留失败任务，实际 %d", mgr.Len())
+	}
+	body := ansi.Strip(strings.Join(mm.renderDownloads(10), "\n"))
+	if !strings.Contains(body, "失败任务") || !strings.Contains(body, "失败曲") || !strings.Contains(body, "boom") {
+		t.Fatalf("下载页应展示失败区与错误摘要:\n%s", body)
 	}
 }

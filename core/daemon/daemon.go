@@ -18,6 +18,7 @@ import (
 	"github.com/sheyiyuan/zero-beat/core/config"
 	"github.com/sheyiyuan/zero-beat/core/control"
 	"github.com/sheyiyuan/zero-beat/core/cover"
+	"github.com/sheyiyuan/zero-beat/core/notify"
 	"github.com/sheyiyuan/zero-beat/core/session"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/sysmedia"
@@ -35,12 +36,14 @@ type Options struct {
 	Sources      *source.Registry
 	Tray         tray.Service
 	TrayFactory  func(tray.Callbacks) tray.Service
-	SysMedia     sysmedia.Service
-	CoverCache   *cover.Cache
-	OnActivateUI func()
-	DisableAudio bool
-	DisableTray  bool
-	DisableMPRIS bool
+	SysMedia             sysmedia.Service
+	Notifier             notify.Service
+	CoverCache           *cover.Cache
+	OnActivateUI         func()
+	DisableAudio         bool
+	DisableTray          bool
+	DisableMPRIS         bool
+	DisableNotifications bool
 }
 
 // Daemon 是无头核心守护进程实例。
@@ -57,6 +60,9 @@ type Daemon struct {
 	ws          *control.WebSocketServer
 	traySvc     tray.Service
 	sysMedia    sysmedia.Service
+	notifier    notify.Service
+	notifyCh    chan notifyJob
+	notifyWG    sync.WaitGroup
 	coverCache  *cover.Cache
 	coverWG     sync.WaitGroup
 
@@ -74,12 +80,18 @@ type Daemon struct {
 	hasSnap           bool
 	lastSnap          session.Snapshot
 	lastQueueIDs      []string
-	lastTray          tray.State
-	hasTray           bool
-	localFirst        bool
-	tasks             map[string]*rpcLibraryTask
-	coverPaths        map[string]string
-	coverInFlight     map[string]struct{}
+	lastTray             tray.State
+	hasTray              bool
+	localFirst           bool
+	desktopNotifications bool
+	tasks                map[string]*rpcLibraryTask
+	coverPaths           map[string]string
+	coverInFlight        map[string]struct{}
+
+	// 以下字段仅由单线程通知 worker 访问。
+	lastTrackNotifyID     uint32
+	lastTrackNotifySongID string
+	lastErrorNotifyID     uint32
 }
 
 // New 组装并初始化 Core Daemon（打开 Session、监听控制端点、准备托盘与 MPRIS）。
@@ -164,6 +176,7 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 	if svc := sess.Service(); svc != nil {
 		prefs := svc.Preferences()
 		d.localFirst = prefs.LocalFirst
+		d.desktopNotifications = prefs.DesktopNotifications
 		d.playingPlaylistID = prefs.PlayingPlaylist
 	}
 	d.seedInitialSnapshot(sess.Snapshot())
@@ -205,6 +218,17 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 		d.traySvc = opts.TrayFactory(d.TrayCallbacks())
 	case !opts.DisableTray:
 		d.traySvc = tray.New(d.TrayCallbacks())
+	}
+
+	if opts.Notifier != nil {
+		d.notifier = opts.Notifier
+	} else if !opts.DisableNotifications && !notifyDisabledByEnv() {
+		if n, err := notify.New(); err == nil && n != nil {
+			d.notifier = n
+		}
+	}
+	if d.notifier != nil {
+		d.startNotifyWorker()
 	}
 
 	return d, nil
@@ -278,7 +302,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 }
 
 func (d *Daemon) notifyShuttingDown(reason string) {
-	if d == nil || d.events == nil {
+	if d == nil || d.events == nil || d.closed.Load() {
 		return
 	}
 	d.events.Append(control.EventCoreShuttingDown, map[string]any{"reason": reason})
@@ -309,6 +333,7 @@ func (d *Daemon) Close() error {
 			d.cancel()
 		}
 		d.coverWG.Wait()
+		d.notifyWG.Wait()
 		if d.ws != nil {
 			d.ws.Close()
 		}
@@ -320,6 +345,9 @@ func (d *Daemon) Close() error {
 		}
 		if d.sysMedia != nil {
 			d.sysMedia.Close()
+		}
+		if d.notifier != nil {
+			_ = d.notifier.Close()
 		}
 		if d.session != nil {
 			if err := d.session.Close(); err != nil {
@@ -349,6 +377,9 @@ func (d *Daemon) Info() control.CoreInfo {
 	}
 	if d.traySvc != nil {
 		caps = append(caps, "tray")
+	}
+	if d.notifier != nil {
+		caps = append(caps, "notify")
 	}
 	if d.opts.Engine != nil || !d.opts.DisableAudio {
 		caps = append(caps, "audio")

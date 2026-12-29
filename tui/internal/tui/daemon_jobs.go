@@ -145,6 +145,27 @@ func (m *Model) daemonDownloadActionCmd(action string, taskID int, songID, notic
 	}
 }
 
+func (m *Model) daemonCancelAndClearDownloadsCmd(notice string) tea.Cmd {
+	client := m.daemon
+	if client == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), daemonRPCTimeout)
+		defer cancel()
+		err := client.DownloadAction(ctx, "cancel_all", 0, "")
+		if err == nil {
+			err = client.DownloadAction(ctx, "clear_finished", 0, "")
+		}
+		return daemonDownloadActionMsg{
+			action:     "clear_finished",
+			notice:     notice,
+			reloadList: true,
+			err:        err,
+		}
+	}
+}
+
 func (m *Model) hasDaemonDownloadTask(songID string) bool {
 	for _, t := range m.daemonDownloadTasks {
 		if t.SongID == songID && (t.State == "queued" || t.State == "running") {
@@ -280,6 +301,7 @@ func (m *Model) handleDaemonJobsMsg(msg tea.Msg) (tea.Cmd, bool) {
 	case daemonDownloadTasksMsg:
 		if v.err == nil {
 			m.daemonDownloadTasks = v.tasks
+			m.clampDownloadIdx()
 		}
 		return nil, true
 
@@ -296,7 +318,7 @@ func (m *Model) handleDaemonJobsMsg(msg tea.Msg) (tea.Cmd, bool) {
 				m.setNotice(v.verb+v.title, false)
 			} else if m.hasDaemonDownloadTask(v.songID) {
 				m.setNotice("已在下载队列："+v.title, false)
-			} else if m.daemonDownloadedIDs[v.songID] {
+			} else if m.downloadedSet[v.songID] {
 				m.setNotice("已下载，跳过："+v.title, false)
 			} else {
 				m.setNotice("已下载或在下载队列，跳过："+v.title, false)

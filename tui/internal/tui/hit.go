@@ -269,11 +269,18 @@ func (m *Model) queueHitZones(top, bodyH int) []hitZone {
 }
 
 func (m *Model) downloadsHitZones(top, bodyH int) []hitZone {
-	start, end := m.windowRangeKeep(scrollDownloads, len(m.downloadItems), m.downloadIdx, bodyH-1)
-	zones := make([]hitZone, 0, end-start)
-	for i := start; i < end; i++ {
+	if m.downloadsBusy {
+		return nil
+	}
+	failed := m.failedDownloadTasks()
+	visible := m.downloadsVisibleRows(failed, bodyH-1)
+	zones := make([]hitZone, 0, len(visible))
+	for i, row := range visible {
+		if row.selectIdx < 0 {
+			continue
+		}
 		zones = append(zones, hitZone{
-			target: hitDownloadRow, x: 0, y: top + 1 + (i - start), w: m.width, h: 1, index: i,
+			target: hitDownloadRow, x: 0, y: top + 1 + i, w: m.width, h: 1, index: row.selectIdx,
 		})
 	}
 	return zones

@@ -35,19 +35,21 @@ const (
 
 // songRowSpec 是歌曲列表一行的语义描述；所有歌曲列表都只构造它。
 type songRowSpec struct {
-	Playing  bool   // 正在播放
-	Selected bool   // 光标（优先于 Playing）
-	Marked   bool   // 批量选择已勾选
-	Tag      string // "B" / "云" / "?"，渲染成 "[X]" 再补到 rowTagW
-	Index    int    // 1-based；<=0 时不渲染序号列
-	Title    string
-	Artist   string
-	Meta     string // 右对齐主列：时长 "4:47" 或 "38.0 MiB · flac"
-	Extra    string // 右对齐次列：搜索页 "1,234,567 播放" / "VIP" / "《专辑》"
-	MetaW    int    // meta 固定列宽；0 = 按内容宽度（调用方应按列表传入固定值）
-	ExtraW   int    // extra 固定列宽；0 = 按内容宽度
-	MetaErr  bool   // meta 用 st.err（文件缺失）
-	Marquee  bool   // 仅光标行滚动标题/艺术家，用 m.marqueeOffset
+	Playing    bool   // 正在播放
+	Selected   bool   // 光标（优先于 Playing）
+	Marked     bool   // 批量选择已勾选
+	Failed     bool   // 失败任务行：左侧显示红色 "✗ "
+	Downloaded bool   // 已下载标记：占用标题槽最右 2 列显示 " ↓"，不移动左右列
+	Tag        string // "B" / "云" / "?"，渲染成 "[X]" 再补到 rowTagW
+	Index      int    // 1-based；<=0 时不渲染序号列
+	Title      string
+	Artist     string
+	Meta       string // 右对齐主列：时长 "4:47" 或 "38.0 MiB · flac"
+	Extra      string // 右对齐次列：搜索页 "1,234,567 播放" / "VIP" / "《专辑》"
+	MetaW      int    // meta 固定列宽；0 = 按内容宽度（调用方应按列表传入固定值）
+	ExtraW     int    // extra 固定列宽；0 = 按内容宽度
+	MetaErr    bool   // meta 用 st.err（文件缺失/下载失败）
+	Marquee    bool   // 仅光标行滚动标题/艺术家，用 m.marqueeOffset
 }
 
 // rowMarker 用两列同时显示勾选和播放状态。
@@ -76,6 +78,9 @@ func (m *Model) renderSongRow(s songRowSpec, width int) string {
 	}
 
 	marker := rowMarker(s.Marked, s.Playing)
+	if s.Failed {
+		marker = "✗ "
+	}
 	tagPlain := ""
 	if s.Tag != "" {
 		tagPlain = "[" + s.Tag + "]"
@@ -170,13 +175,19 @@ func (m *Model) renderSongRow(s songRowSpec, width int) string {
 		titleW = 0
 	}
 
+	showDownloadMark := s.Downloaded && titleW >= rowTitleMinW+2
+	titleTextW := titleW
+	if showDownloadMark {
+		titleTextW = titleW - 2
+	}
+
 	title := s.Title
 	artist = s.Artist
 	if showArtist {
 		artist = truncate(s.Artist, artistW)
 	}
 	if s.Marquee {
-		title = scrollText(s.Title, titleW, m.marqueeOffset)
+		title = scrollText(s.Title, titleTextW, m.marqueeOffset)
 		if showArtist {
 			artist = scrollText(s.Artist, artistW, m.marqueeOffset)
 		}
@@ -196,7 +207,12 @@ func (m *Model) renderSongRow(s songRowSpec, width int) string {
 	plain.WriteString(padRight(tagPlain, tagW))
 	plain.WriteString(idxPlain)
 	plain.WriteString(" ")
-	plain.WriteString(padRight(title, titleW))
+	if showDownloadMark {
+		plain.WriteString(padRight(title, titleTextW))
+		plain.WriteString(" ↓")
+	} else {
+		plain.WriteString(padRight(title, titleW))
+	}
 	if showArtist {
 		plain.WriteString(" ")
 		plain.WriteString(padRight(artist, artistW))
@@ -222,7 +238,11 @@ func (m *Model) renderSongRow(s songRowSpec, width int) string {
 
 	// 普通行逐列着色：tag/序号 dim，艺人/meta muted，标题默认。
 	var b strings.Builder
-	b.WriteString(marker)
+	if s.Failed {
+		b.WriteString(st.err.Render(marker))
+	} else {
+		b.WriteString(marker)
+	}
 	if tagPlain != "" {
 		b.WriteString(st.dim.Render(padRight(tagPlain, tagW)))
 	} else if tagW > 0 {
@@ -232,7 +252,13 @@ func (m *Model) renderSongRow(s songRowSpec, width int) string {
 		b.WriteString(st.dim.Render(idxPlain))
 	}
 	b.WriteString(" ")
-	b.WriteString(padRight(title, titleW))
+	if showDownloadMark {
+		b.WriteString(padRight(title, titleTextW))
+		b.WriteString(" ")
+		b.WriteString(st.ok.Render("↓"))
+	} else {
+		b.WriteString(padRight(title, titleW))
+	}
 	if showArtist {
 		b.WriteString(" ")
 		b.WriteString(st.muted.Render(padRight(artist, artistW)))

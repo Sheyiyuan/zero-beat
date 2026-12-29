@@ -1295,17 +1295,29 @@ func TestMarqueeSpeed(t *testing.T) {
 	m := fixtureModel()
 	m.view = viewLibrary
 	m.songIdx = 0
-	m.advanceMarquee() // 首次只初始化
+	t0 := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+
+	m.advanceMarqueeAt(t0) // 首次只初始化
 	if m.marqueeOffset != 0 {
 		t.Fatalf("初始化偏移应为 0: %d", m.marqueeOffset)
 	}
-	m.advanceMarquee()
-	if m.marqueeOffset != 2 {
-		t.Fatalf("每个 tick 应前进 2 列: %d", m.marqueeOffset)
+	// 75ms 高频 tick（YRC 播放期间）不应提前滚动跑马灯。
+	m.advanceMarqueeAt(t0.Add(75 * time.Millisecond))
+	m.advanceMarqueeAt(t0.Add(150 * time.Millisecond))
+	if m.marqueeOffset != 0 {
+		t.Fatalf("不足 250ms 不应前进: %d", m.marqueeOffset)
 	}
-	m.advanceMarquee()
+	m.advanceMarqueeAt(t0.Add(250 * time.Millisecond))
+	if m.marqueeOffset != 2 {
+		t.Fatalf("满 250ms 应前进 2 列: %d", m.marqueeOffset)
+	}
+	m.advanceMarqueeAt(t0.Add(400 * time.Millisecond))
+	if m.marqueeOffset != 2 {
+		t.Fatalf("距上次滚动不足 250ms 不应前进: %d", m.marqueeOffset)
+	}
+	m.advanceMarqueeAt(t0.Add(500 * time.Millisecond))
 	if m.marqueeOffset != 4 {
-		t.Fatalf("第二次应到 4 列: %d", m.marqueeOffset)
+		t.Fatalf("再满 250ms 应到 4 列: %d", m.marqueeOffset)
 	}
 }
 

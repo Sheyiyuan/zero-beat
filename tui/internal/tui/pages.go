@@ -412,9 +412,6 @@ func init() {
 		viewDownloads: {
 			name: "下载",
 			onEnter: func(m *Model) tea.Cmd {
-				if !m.isDaemonClient() && m.downloads != nil {
-					m.downloads.ClearFinished()
-				}
 				if !m.downloadsBusy {
 					m.downloadsBusy = true
 					return m.loadDownloadsCmd()
@@ -425,17 +422,23 @@ func init() {
 				return m.renderDownloads(h)
 			},
 			hintLine: func(m *Model) string {
+				if len(m.failedDownloadTasks()) > 0 {
+					if _, onFailed := m.selectedFailedDownload(); onFailed {
+						return "enter/" + m.firstKey(keymap.DownloadSelected) + " 重试 · R 全部重试 · x/" + m.firstKey(keymap.Remove) + " 清除 · X 清空/取消 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
+					}
+					return "enter 播放 · " + m.firstKey(keymap.DownloadSelected) + " 重下 · R 全部重试 · x 取消 · X 清空/取消 · " + m.firstKey(keymap.Remove) + " 移除记录 · " + m.firstKey(keymap.Delete) + " 删文件 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
+				}
 				return "enter 播放 · " + m.firstKey(keymap.DownloadSelected) + " 重下 · x 取消 · X 全部取消 · " + m.firstKey(keymap.Remove) + " 移除记录 · " + m.firstKey(keymap.Delete) + " 删文件 · " + m.firstKey(keymap.LoginImage) + " 目录 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
 			},
 			handleKey: func(m *Model, key tea.Key) (tea.Model, tea.Cmd) {
 				return m.handleDownloadsKey(key)
 			},
 			handleWheel: func(m *Model, _ tea.Mouse, dir int) tea.Cmd {
-				m.downloadIdx = clampInt(m.downloadIdx+dir*3, 0, max(0, len(m.downloadItems)-1))
+				m.downloadIdx = clampInt(m.downloadIdx+dir*3, 0, max(0, m.downloadsSelectableCount()-1))
 				return nil
 			},
 			pageMove: func(m *Model, delta int) tea.Cmd {
-				m.downloadIdx = clampInt(m.downloadIdx+delta*m.bodyHeight(), 0, max(0, len(m.downloadItems)-1))
+				m.downloadIdx = clampInt(m.downloadIdx+delta*m.bodyHeight(), 0, max(0, m.downloadsSelectableCount()-1))
 				return nil
 			},
 			moveTop: func(m *Model) tea.Cmd {
@@ -443,13 +446,16 @@ func init() {
 				return nil
 			},
 			moveBottom: func(m *Model) tea.Cmd {
-				m.downloadIdx = max(0, len(m.downloadItems)-1)
+				m.downloadIdx = max(0, m.downloadsSelectableCount()-1)
 				return nil
 			},
 			hitZones: func(m *Model, top, bodyH int) []hitZone {
 				return m.downloadsHitZones(top, bodyH)
 			},
 			selectedSong: func(m *Model) (store.Song, bool) {
+				if f, ok := m.selectedFailedDownload(); ok && f.Song.ID != "" {
+					return f.Song, true
+				}
 				if item, ok := m.selectedDownload(); ok && item.entry.Song.ID != "" {
 					return item.entry.Song, true
 				}

@@ -57,6 +57,11 @@ func (m *Model) startSelectedDownload() tea.Cmd {
 			return m.startSongsDownload(songs)
 		}
 	}
+	if m.view == viewDownloads {
+		if _, ok := m.selectedFailedDownload(); ok {
+			return m.retrySelectedFailedDownload()
+		}
+	}
 	song, ok := m.selectedDownloadSong()
 	if !ok {
 		m.setNotice("当前页面没有选中项；按 w 下载正在播放", true)
@@ -250,11 +255,21 @@ func (m *Model) handleDownloadEvent(msg downloadEventMsg) (tea.Model, tea.Cmd) {
 		mgr.SetProgress(msg.ev.ID, msg.ev.Done, msg.ev.Total)
 		return m, waitDownloadEventCmd(mgr)
 	}
-	// 失败任务保留在 Manager 里（底部状态行会持续提示），其余情况移除。
+	songID := msg.ev.SongID
+	if songID == "" {
+		for _, t := range mgr.Tasks() {
+			if t.ID == msg.ev.ID {
+				songID = t.Song.ID
+				break
+			}
+		}
+	}
+	// 失败任务保留在 Manager 里（底部状态行与下载页失败区会持续提示），其余情况移除。
 	if msg.ev.Err != nil {
 		switch {
 		case errors.Is(msg.ev.Err, download.ErrExists):
 			mgr.Remove(msg.ev.ID)
+			m.markDownloaded(songID, true)
 			m.setNotice("已存在，跳过："+msg.ev.Path, false)
 		case errors.Is(msg.ev.Err, context.Canceled):
 			mgr.Remove(msg.ev.ID)
@@ -264,6 +279,7 @@ func (m *Model) handleDownloadEvent(msg downloadEventMsg) (tea.Model, tea.Cmd) {
 		}
 	} else {
 		mgr.Remove(msg.ev.ID)
+		m.markDownloaded(songID, true)
 		m.setNotice("已下载："+msg.ev.Path, false)
 	}
 	wait := waitDownloadEventCmd(mgr)
@@ -330,7 +346,7 @@ func (m *Model) activeDownloadTasks() []downloader.Task {
 	return m.downloads.Tasks()
 }
 
-// downloadLineText 渲染底部下载进度行；失败任务优先提示（常驻直到打开下载页）。
+// downloadLineText 渲染底部下载进度行；失败任务优先提示（常驻直到重试或清除）。
 func (m *Model) downloadLineText() (string, bool) {
 	tasks := m.activeDownloadTasks()
 	if len(tasks) == 0 || m.currentViewSpec().hideDownload {

@@ -43,6 +43,7 @@ type Task struct {
 // Event 是任务进度/完成事件。
 type Event struct {
 	ID       int
+	SongID   string
 	Done     int64
 	Total    int64
 	Path     string
@@ -172,7 +173,7 @@ func (m *Manager) runTask(ctx context.Context, t *task) {
 		m.mu.Lock()
 		t.Done, t.Total = done, total
 		m.mu.Unlock()
-		m.emit(Event{ID: t.ID, Done: done, Total: total}, false)
+		m.emit(Event{ID: t.ID, SongID: t.Song.ID, Done: done, Total: total}, false)
 	}
 	path, size, err := runSafely(ctx, m.run, t.Song, t.Job, progress)
 	m.mu.Lock()
@@ -191,7 +192,7 @@ func (m *Manager) runTask(ctx context.Context, t *task) {
 		delete(m.bySong, t.Song.ID)
 	}
 	m.mu.Unlock()
-	m.emit(Event{ID: t.ID, Path: path, Size: size, Err: err, Finished: true}, true)
+	m.emit(Event{ID: t.ID, SongID: t.Song.ID, Path: path, Size: size, Err: err, Finished: true}, true)
 	m.mu.Lock()
 	// 失败任务还留在列表里，后续排队任务继续跑（取消的槽位要立刻补上）。
 	m.startLocked()

@@ -404,3 +404,88 @@ func TestSongRowRightColumnsAlign(t *testing.T) {
 		t.Fatalf("时长列未对齐：%q vs %q", metaA, metaB)
 	}
 }
+
+// TestSongRowDownloadedIndicatorPreservesColumns 验证已下载标记 ↓ 位于标题槽最右侧，
+// 严格保持左前缀 10 列和右列（艺人/时长/额外列）固定偏移不变。
+func TestSongRowDownloadedIndicatorPreservesColumns(t *testing.T) {
+	m := fixtureModel()
+	const wantTitleCol = rowMarkerW + rowTagW + rowIndexW + 1 // = 10
+	const wantPrefix = "  [B]   1 "
+
+	for _, width := range []int{48, 72, 80, 110} {
+		plainSpec := songRowSpec{
+			Tag: "B", Index: 1, Title: "夜航星", Artist: "不才",
+			Meta: "4:47", MetaW: rowDurW,
+			Extra: "1,234 播放", ExtraW: rowExtraW,
+		}
+		dlSpec := plainSpec
+		dlSpec.Downloaded = true
+
+		for _, state := range []struct {
+			name     string
+			selected bool
+			marked   bool
+			playing  bool
+		}{
+			{"普通行", false, false, false},
+			{"选中行", true, false, false},
+			{"勾选行", false, true, false},
+			{"播放行", false, false, true},
+		} {
+			pSpec, dSpec := plainSpec, dlSpec
+			pSpec.Selected, dSpec.Selected = state.selected, state.selected
+			pSpec.Marked, dSpec.Marked = state.marked, state.marked
+			pSpec.Playing, dSpec.Playing = state.playing, state.playing
+
+			rowPlain := rowCells(m.renderSongRow(pSpec, width))
+			rowDL := rowCells(m.renderSongRow(dSpec, width))
+			assertRowWidth(t, state.name+"-plain", rowPlain, width)
+			assertRowWidth(t, state.name+"-dl", rowDL, width)
+
+			if got := ansi.Cut(rowDL, 0, wantTitleCol); got != ansi.Cut(rowPlain, 0, wantTitleCol) {
+				t.Fatalf("width=%d %s 左前缀位移: %q vs %q", width, state.name, got, ansi.Cut(rowPlain, 0, wantTitleCol))
+			}
+			if !state.selected && !state.marked && !state.playing {
+				if got := ansi.Cut(rowDL, 0, wantTitleCol); got != wantPrefix {
+					t.Fatalf("width=%d 左前缀应为 %q，实际 %q", width, wantPrefix, got)
+				}
+			}
+			if !strings.Contains(rowDL, " ↓") {
+				t.Fatalf("width=%d %s 应显示已下载标记 ↓: %q", width, state.name, rowDL)
+			}
+			// 比较右侧列（artist + meta + extra）完全对齐。
+			rightW := rowArtistCompactW + 1 + rowDurW
+			if width >= 72 {
+				rightW = rowArtistW + 1 + rowDurW + 1 + rowExtraW
+			}
+			rightPlain := ansi.Cut(rowPlain, width-rightW, width)
+			rightDL := ansi.Cut(rowDL, width-rightW, width)
+			if rightPlain != rightDL {
+				t.Fatalf("width=%d %s 右列对齐被破坏: %q vs %q", width, state.name, rightDL, rightPlain)
+			}
+		}
+	}
+
+	// 极窄宽度（titleW < rowTitleMinW+2，如 width=11 时 fixed=6, titleW=5）不强塞 ↓，且行宽仍精确。
+	tiny := songRowSpec{Tag: "B", Index: 1, Title: "夜航星", Downloaded: true}
+	tinyRow := rowCells(m.renderSongRow(tiny, 11))
+	assertRowWidth(t, "极窄已下载行", tinyRow, 11)
+	if strings.Contains(tinyRow, "↓") {
+		t.Fatalf("标题槽不足时不应显示 ↓: %q", tinyRow)
+	}
+
+	// local 音源曲目不显示 ↓，下载管理页自身也不显示 ↓。
+	localSong := store.NormalizeSong(store.Song{ID: "local:a", Source: "local", Title: "本地音频"})
+	biliSong := store.NormalizeSong(store.Song{ID: "bilibili:BV1:1", Source: "bilibili", BVID: "BV1", Page: 1, Title: "夜航星"})
+	m.downloadedSet = map[string]bool{localSong.ID: true, biliSong.ID: true}
+	if m.isDownloaded(localSong) {
+		t.Fatal("local 音源不应判定为已下载")
+	}
+	if !m.isDownloaded(biliSong) {
+		t.Fatal("bilibili 已下载曲目应判定为已下载")
+	}
+	m.downloadItems = []downloadItem{{entry: store.DownloadEntry{Download: store.Download{SongID: biliSong.ID, Size: 1024}, Song: biliSong}}}
+	if strings.Contains(rowCells(m.downloadRow(0, 80)), "↓") {
+		t.Fatalf("下载页自身不应重复显示 ↓: %q", rowCells(m.downloadRow(0, 80)))
+	}
+}

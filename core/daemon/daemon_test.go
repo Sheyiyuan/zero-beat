@@ -304,6 +304,9 @@ func startTestDaemon(t *testing.T, opts Options) (*Daemon, string, <-chan error)
 	if opts.Tray == nil && opts.TrayFactory == nil {
 		opts.DisableTray = true
 	}
+	if opts.Notifier == nil {
+		opts.DisableNotifications = true
+	}
 
 	d, err := New(context.Background(), opts)
 	if err != nil {

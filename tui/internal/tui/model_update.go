@@ -158,7 +158,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setNotice("睡眠定时结束，已暂停", false)
 		}
 		m.notifySyncIfChanged()
-		cmds := []tea.Cmd{tickCmd()}
+		cmds := []tea.Cmd{m.nextTickCmd()}
 		if !m.isDaemonClient() {
 			if !m.nextSessionCheck.IsZero() && time.Now().After(m.nextSessionCheck) {
 				m.nextSessionCheck = time.Now().Add(sessionCheckInterval)
@@ -472,6 +472,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case downloadedSetMsg:
+		if msg.ids != nil {
+			m.downloadedSet = msg.ids
+		}
+		return m, nil
+
 	case downloadsMsg:
 		m.downloadsBusy = false
 		if msg.err != nil {
@@ -480,17 +486,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.downloadItems = msg.items
 		if msg.downloadedIDs != nil {
-			m.daemonDownloadedIDs = msg.downloadedIDs
+			m.downloadedSet = msg.downloadedIDs
 		}
 		if msg.hasTasks {
 			m.daemonDownloadTasks = msg.tasks
 		}
-		if m.downloadIdx >= len(m.downloadItems) {
-			m.downloadIdx = max(0, len(m.downloadItems)-1)
-		}
-		if m.downloadIdx < 0 {
-			m.downloadIdx = 0
-		}
+		m.clampDownloadIdx()
 		return m, nil
 
 	case streamMsg:
