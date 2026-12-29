@@ -47,11 +47,11 @@ func runDaemon(args []string) error {
 	defer stop()
 
 	d, err := daemon.New(ctx, daemon.Options{
-		DataDir:      dir,
-		Version:      version,
-		WSAddr:       strings.TrimSpace(*wsAddr),
-		WSToken:      *wsToken,
-		WSOrigin:     strings.TrimSpace(*wsOrigin),
+		DataDir:              dir,
+		Version:              version,
+		WSAddr:               strings.TrimSpace(*wsAddr),
+		WSToken:              *wsToken,
+		WSOrigin:             strings.TrimSpace(*wsOrigin),
 		DisableAudio:         *disableAudio,
 		DisableTray:          *disableTray,
 		DisableMPRIS:         *disableMPRIS,

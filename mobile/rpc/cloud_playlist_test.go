@@ -19,8 +19,11 @@ import (
 
 type cloudMobileSource struct {
 	*bilibili.Source
-	mu           sync.Mutex
-	created      []struct{ title string; private bool }
+	mu      sync.Mutex
+	created []struct {
+		title   string
+		private bool
+	}
 	renamed      []struct{ remoteID, title string }
 	deleted      []string
 	unsubscribed []string
@@ -31,7 +34,10 @@ type cloudMobileSource struct {
 func (s *cloudMobileSource) CreatePlaylist(_ context.Context, title string, private bool) (source.Playlist, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.created = append(s.created, struct{ title string; private bool }{title, private})
+	s.created = append(s.created, struct {
+		title   string
+		private bool
+	}{title, private})
 	rid := fmt.Sprintf("%d", 300+len(s.created))
 	return source.Playlist{
 		ID:       "bili-fav-" + rid,

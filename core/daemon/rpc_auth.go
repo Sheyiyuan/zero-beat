@@ -22,19 +22,19 @@ type rpcAuthAccount struct {
 }
 
 type rpcAuthSourceInfo struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Mark          string   `json:"mark"`
-	Caps          []string `json:"caps"`
+	ID                  string   `json:"id"`
+	Name                string   `json:"name"`
+	Mark                string   `json:"mark"`
+	Caps                []string `json:"caps"`
 	CapsMask            uint32   `json:"caps_mask"`
 	SupportsLogin       bool     `json:"supports_login"`
 	SupportsTypedSearch bool     `json:"supports_typed_search,omitempty"`
 	LoggedIn            bool     `json:"logged_in"`
-	UserID        string   `json:"user_id,omitempty"`
-	Username      string   `json:"username,omitempty"`
-	LoginAppName  string   `json:"login_app_name,omitempty"`
-	LyricName     string   `json:"lyric_name,omitempty"`
-	Aliases       []string `json:"aliases,omitempty"`
+	UserID              string   `json:"user_id,omitempty"`
+	Username            string   `json:"username,omitempty"`
+	LoginAppName        string   `json:"login_app_name,omitempty"`
+	LyricName           string   `json:"lyric_name,omitempty"`
+	Aliases             []string `json:"aliases,omitempty"`
 }
 
 type rpcAuthReloadResult struct {

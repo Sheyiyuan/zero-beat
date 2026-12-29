@@ -23,13 +23,11 @@
 ### 1.1 裁剪片段：完全没有
 
 - 播放引擎的输入 `audio.Stream` 只有 URL、请求头、编码、总时长、过期时间、音质，没有起止点：
-  [`zero-beat-tui/internal/audio/stream.go:8`](../tui/internal/audio/stream.go#L8)。
+  [`core/audio/stream.go`](../core/audio/stream.go)。
 - `startLocked` 只会因为「从中间起播」加 `-ss`，没有任何 `-t` / `-to` 输出时长限制：
-  [`zero-beat-tui/internal/audio/engine.go:211`](../tui/internal/audio/engine.go#L211)。
+  [`core/audio/engine.go`](../core/audio/engine.go)。
 - `PlayAt`、`Seek`、`Position` 都以整首歌的绝对时间为准：
-  [`zero-beat-tui/internal/audio/engine.go:190`](../tui/internal/audio/engine.go#L190)、
-  [`zero-beat-tui/internal/audio/engine.go:428`](../tui/internal/audio/engine.go#L428)、
-  [`zero-beat-tui/internal/audio/engine.go:447`](../tui/internal/audio/engine.go#L447)。
+  [`core/audio/engine.go`](../core/audio/engine.go)。
 - 数据层没有每首歌的区间字段；`songs` 表只有标题、歌手、时长等元数据：
   [`zero-beat-core/store/store.go:64`](../core/store/store.go#L64)。
 - 唯一接近「每首歌的本地偏好」的先例是歌词偏移，存在 `settings` 表里：

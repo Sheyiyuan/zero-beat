@@ -32,12 +32,14 @@ func newFakeRichSource(id source.ID) *fakeRichSource {
 	}
 }
 
-func (f *fakeRichSource) Name() string            { return "测试云音乐" }
-func (f *fakeRichSource) Mark() string            { return "测" }
-func (f *fakeRichSource) LoginAppName() string    { return "测试 App" }
-func (f *fakeRichSource) LyricName() string       { return "测试歌词" }
-func (f *fakeRichSource) Aliases() []string       { return []string{"testmusic", "tm"} }
-func (f *fakeRichSource) Caps() source.Capability { return source.CapSearch | source.CapAccount | source.CapOfficialLyrics | source.CapRemotePlaylists }
+func (f *fakeRichSource) Name() string         { return "测试云音乐" }
+func (f *fakeRichSource) Mark() string         { return "测" }
+func (f *fakeRichSource) LoginAppName() string { return "测试 App" }
+func (f *fakeRichSource) LyricName() string    { return "测试歌词" }
+func (f *fakeRichSource) Aliases() []string    { return []string{"testmusic", "tm"} }
+func (f *fakeRichSource) Caps() source.Capability {
+	return source.CapSearch | source.CapAccount | source.CapOfficialLyrics | source.CapRemotePlaylists
+}
 
 func (f *fakeRichSource) LoggedIn() bool {
 	f.mu.Lock()

@@ -538,9 +538,9 @@ func (c *DaemonClient) PreviewLyrics(ctx context.Context, song store.Song, cand 
 	dc := toDaemonLyricCandidate(cand)
 	params["candidate"] = &dc
 	var res struct {
-		Label   string            `json:"label"`
-		Count   int               `json:"count"`
-		Lines   []daemonLyricLine `json:"lines"`
+		Label   string             `json:"label"`
+		Count   int                `json:"count"`
+		Lines   []daemonLyricLine  `json:"lines"`
 		Binding store.LyricBinding `json:"binding"`
 	}
 	if err := c.Call(ctx, "lyrics.preview", params, &res); err != nil {

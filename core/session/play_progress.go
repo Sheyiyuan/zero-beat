@@ -13,14 +13,14 @@ import (
 )
 
 const (
-	progressMinMS          int64 = 5_000
-	progressNearEndRemMS   int64 = 15_000
-	progressLongAudioMS    int64 = 10 * 60 * 1000
-	progressLongAudioSec         = 600
-	progressTickSaveEvery        = 5 * time.Second
-	minPlaybackSpeed             = 0.5
-	maxPlaybackSpeed             = 2.0
-	defaultPlaybackSpeed         = 1.0
+	progressMinMS         int64 = 5_000
+	progressNearEndRemMS  int64 = 15_000
+	progressLongAudioMS   int64 = 10 * 60 * 1000
+	progressLongAudioSec        = 600
+	progressTickSaveEvery       = 5 * time.Second
+	minPlaybackSpeed            = 0.5
+	maxPlaybackSpeed            = 2.0
+	defaultPlaybackSpeed        = 1.0
 )
 
 // ShouldRememberProgress 判断一首曲目是否需要记录并自动续播断点进度。

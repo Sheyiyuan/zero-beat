@@ -15,8 +15,11 @@ import (
 
 type fakeCloudDaemonSource struct {
 	fakeSource
-	mu           sync.Mutex
-	created      []struct{ title string; private bool }
+	mu      sync.Mutex
+	created []struct {
+		title   string
+		private bool
+	}
 	renamed      []struct{ remoteID, title string }
 	deleted      []string
 	unsubscribed []string
@@ -31,7 +34,10 @@ func (f *fakeCloudDaemonSource) Caps() source.Capability {
 func (f *fakeCloudDaemonSource) CreatePlaylist(_ context.Context, title string, private bool) (source.Playlist, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.created = append(f.created, struct{ title string; private bool }{title, private})
+	f.created = append(f.created, struct {
+		title   string
+		private bool
+	}{title, private})
 	rid := fmt.Sprintf("%d", 200+len(f.created))
 	return source.Playlist{
 		ID:       fmt.Sprintf("%s-pl-%s", f.id, rid),

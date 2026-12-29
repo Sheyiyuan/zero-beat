@@ -76,7 +76,7 @@ Query 可以重新读取。Command 超时或断线后，客户端先用状态、
 
 公开的 `library.playlists`、`library.songs` 与限歌单的 `search.local` 使用本机已保存的视图。现有 Core 的相关方法可能补建默认或推荐歌单、刷新远端内容或重扫目录。宿主启动时完成歌单初始化，主动刷新和重扫分别通过 `library.refresh` 与 `library.folder.start` 执行。共用 Query 调用只读路径，会话凭据的保存由宿主单独处理。 [歌单初始化](../core/app/library.go) [曲目读取](../core/session/library.go) [限歌单搜索与会话保存](../core/session/features.go)
 
-`content.comments`、`content.related` 和 `browse.profiles` 省略曲目引用时使用当前曲目，显式指定时在 `song_id` 与 `track_ref` 中选一种。评论是只读的平台用户内容。网易云播客节目可以查询评论和所属电台，相关推荐按音源和曲目类型提供。 [内容查询实现](../tui/internal/tui/content_rpc.go)
+`content.comments`、`content.related` 和 `browse.profiles` 省略曲目引用时使用当前曲目，显式指定时在 `song_id` 与 `track_ref` 中选一种。评论是只读的平台用户内容。网易云播客节目可以查询评论和所属电台，相关推荐按音源和曲目类型提供。 [内容查询实现](../core/daemon/rpc_content.go)
 
 ### 读取评论和回复
 

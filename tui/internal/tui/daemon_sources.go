@@ -713,5 +713,3 @@ func (m *Model) handleDaemonFeatureMsg(msg tea.Msg) (tea.Cmd, bool) {
 	}
 	return nil, false
 }
-
-

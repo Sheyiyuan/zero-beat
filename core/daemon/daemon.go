@@ -27,15 +27,15 @@ import (
 
 // Options 配置无头 Core Daemon 的启动参数与可注入依赖。
 type Options struct {
-	DataDir      string
-	Version      string
-	WSAddr       string
-	WSToken      string
-	WSOrigin     string
-	Engine       session.Engine
-	Sources      *source.Registry
-	Tray         tray.Service
-	TrayFactory  func(tray.Callbacks) tray.Service
+	DataDir              string
+	Version              string
+	WSAddr               string
+	WSToken              string
+	WSOrigin             string
+	Engine               session.Engine
+	Sources              *source.Registry
+	Tray                 tray.Service
+	TrayFactory          func(tray.Callbacks) tray.Service
 	SysMedia             sysmedia.Service
 	Notifier             notify.Service
 	CoverCache           *cover.Cache
@@ -73,13 +73,13 @@ type Daemon struct {
 	closeOnce  sync.Once
 	closed     atomic.Bool
 
-	mu                sync.Mutex
-	queueEpoch        string
-	queueVersion      uint64
-	playingPlaylistID string
-	hasSnap           bool
-	lastSnap          session.Snapshot
-	lastQueueIDs      []string
+	mu                   sync.Mutex
+	queueEpoch           string
+	queueVersion         uint64
+	playingPlaylistID    string
+	hasSnap              bool
+	lastSnap             session.Snapshot
+	lastQueueIDs         []string
 	lastTray             tray.State
 	hasTray              bool
 	localFirst           bool

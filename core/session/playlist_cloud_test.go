@@ -14,8 +14,11 @@ import (
 
 type cloudSessionSource struct {
 	*fakeSource
-	mu           sync.Mutex
-	created      []struct{ title string; private bool }
+	mu      sync.Mutex
+	created []struct {
+		title   string
+		private bool
+	}
 	renamed      []struct{ remoteID, title string }
 	deleted      []string
 	unsubscribed []string
@@ -26,7 +29,10 @@ type cloudSessionSource struct {
 func (s *cloudSessionSource) CreatePlaylist(_ context.Context, title string, private bool) (source.Playlist, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.created = append(s.created, struct{ title string; private bool }{title, private})
+	s.created = append(s.created, struct {
+		title   string
+		private bool
+	}{title, private})
 	rid := fmt.Sprintf("%d", 100+len(s.created))
 	return source.Playlist{
 		ID:       fmt.Sprintf("%s-pl-%s", s.ID(), rid),

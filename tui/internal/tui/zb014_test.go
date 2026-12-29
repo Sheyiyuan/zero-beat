@@ -20,10 +20,13 @@ import (
 
 type zb014CloudSource struct {
 	*thinClientMockSource
-	mu           sync.Mutex
-	name         string
-	mark         string
-	created      []struct{ title string; private bool }
+	mu      sync.Mutex
+	name    string
+	mark    string
+	created []struct {
+		title   string
+		private bool
+	}
 	renamed      []struct{ remoteID, title string }
 	deleted      []string
 	unsubscribed []string
@@ -51,7 +54,10 @@ func (s *zb014CloudSource) Mark() string { return s.mark }
 func (s *zb014CloudSource) CreatePlaylist(_ context.Context, title string, private bool) (source.Playlist, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.created = append(s.created, struct{ title string; private bool }{title, private})
+	s.created = append(s.created, struct {
+		title   string
+		private bool
+	}{title, private})
 	rid := fmt.Sprintf("%d", 300+len(s.created))
 	return source.Playlist{
 		ID:       fmt.Sprintf("%s-pl-%s", s.id, rid),

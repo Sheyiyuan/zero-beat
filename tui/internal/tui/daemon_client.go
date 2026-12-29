@@ -356,21 +356,21 @@ type daemonQueuePage struct {
 }
 
 type daemonSettings struct {
-	Volume            float64 `json:"volume"`
-	Speed             float64 `json:"speed"`
-	Muted             bool    `json:"muted"`
-	Quality           string  `json:"quality"`
+	Volume               float64 `json:"volume"`
+	Speed                float64 `json:"speed"`
+	Muted                bool    `json:"muted"`
+	Quality              string  `json:"quality"`
 	AutoGain             bool    `json:"auto_gain"`
 	AutoGainSupported    *bool   `json:"auto_gain_supported,omitempty"`
 	LocalFirst           bool    `json:"local_first"`
 	DesktopNotifications bool    `json:"desktop_notifications"`
 	CompDB               float64 `json:"comp_db"`
-	SongCompDB        float64 `json:"song_comp_db"`
-	SleepUntil        *string `json:"sleep_until"`
-	Theme             string  `json:"theme"`
-	ThemePalette      string  `json:"theme_palette"`
-	LastAddPlaylist   string  `json:"last_add_playlist"`
-	PlayingPlaylist   string  `json:"playing_playlist"`
+	SongCompDB           float64 `json:"song_comp_db"`
+	SleepUntil           *string `json:"sleep_until"`
+	Theme                string  `json:"theme"`
+	ThemePalette         string  `json:"theme_palette"`
+	LastAddPlaylist      string  `json:"last_add_playlist"`
+	PlayingPlaylist      string  `json:"playing_playlist"`
 }
 
 type daemonSnapshotMsg struct {

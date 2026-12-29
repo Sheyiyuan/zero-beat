@@ -12,20 +12,26 @@ import (
 
 type fakeCloudSource struct {
 	*baseFake
-	session        map[string]string
-	refreshErr     error
-	refreshCalls   int
-	createErrs     []error
-	renameErrs     []error
-	deleteErrs     []error
-	unsubErrs      []error
-	removeErrs     []error
-	createdCalls   []struct{ title string; private bool }
-	renamedCalls   []struct{ remoteID, title string }
-	deletedCalls   []string
-	unsubCalls     []string
-	removedCalls   []struct{ remoteID string; ref source.Ref }
-	nextRemoteID   string
+	session      map[string]string
+	refreshErr   error
+	refreshCalls int
+	createErrs   []error
+	renameErrs   []error
+	deleteErrs   []error
+	unsubErrs    []error
+	removeErrs   []error
+	createdCalls []struct {
+		title   string
+		private bool
+	}
+	renamedCalls []struct{ remoteID, title string }
+	deletedCalls []string
+	unsubCalls   []string
+	removedCalls []struct {
+		remoteID string
+		ref      source.Ref
+	}
+	nextRemoteID string
 }
 
 func (f *fakeCloudSource) Session() map[string]string {
@@ -58,7 +64,10 @@ func popErr(list *[]error) error {
 }
 
 func (f *fakeCloudSource) CreatePlaylist(_ context.Context, title string, private bool) (source.Playlist, error) {
-	f.createdCalls = append(f.createdCalls, struct{ title string; private bool }{title, private})
+	f.createdCalls = append(f.createdCalls, struct {
+		title   string
+		private bool
+	}{title, private})
 	if err := popErr(&f.createErrs); err != nil {
 		return source.Playlist{}, err
 	}
@@ -90,7 +99,10 @@ func (f *fakeCloudSource) UnsubscribePlaylist(_ context.Context, remoteID string
 }
 
 func (f *fakeCloudSource) RemoveFromPlaylist(_ context.Context, remoteID string, ref source.Ref) error {
-	f.removedCalls = append(f.removedCalls, struct{ remoteID string; ref source.Ref }{remoteID, ref})
+	f.removedCalls = append(f.removedCalls, struct {
+		remoteID string
+		ref      source.Ref
+	}{remoteID, ref})
 	return popErr(&f.removeErrs)
 }
 

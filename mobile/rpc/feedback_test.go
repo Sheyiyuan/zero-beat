@@ -22,12 +22,16 @@ type fakeMobileFeedbackSource struct {
 	trashErr  error
 }
 
-func (s *fakeMobileFeedbackSource) ID() source.ID          { return source.NetEase }
-func (s *fakeMobileFeedbackSource) Name() string           { return "网易云" }
-func (s *fakeMobileFeedbackSource) Mark() string           { return "云" }
-func (s *fakeMobileFeedbackSource) Caps() source.Capability { return source.CapSearch | source.CapAccount }
-func (s *fakeMobileFeedbackSource) LoggedIn() bool         { return true }
-func (s *fakeMobileFeedbackSource) User() source.User      { return source.User{ID: "1", Name: "Tester", LoggedIn: true} }
+func (s *fakeMobileFeedbackSource) ID() source.ID { return source.NetEase }
+func (s *fakeMobileFeedbackSource) Name() string  { return "网易云" }
+func (s *fakeMobileFeedbackSource) Mark() string  { return "云" }
+func (s *fakeMobileFeedbackSource) Caps() source.Capability {
+	return source.CapSearch | source.CapAccount
+}
+func (s *fakeMobileFeedbackSource) LoggedIn() bool { return true }
+func (s *fakeMobileFeedbackSource) User() source.User {
+	return source.User{ID: "1", Name: "Tester", LoggedIn: true}
+}
 func (s *fakeMobileFeedbackSource) Account(context.Context) (source.User, error) {
 	return s.User(), nil
 }
@@ -55,9 +59,11 @@ func (s *fakeMobileFeedbackSource) RemotePlaylists(context.Context) ([]source.Pl
 func (s *fakeMobileFeedbackSource) PlaylistTracks(context.Context, string) ([]source.Track, error) {
 	return nil, nil
 }
-func (s *fakeMobileFeedbackSource) Session() map[string]string    { return map[string]string{"MUSIC_U": "tok"} }
-func (s *fakeMobileFeedbackSource) SetSession(map[string]string)  {}
-func (s *fakeMobileFeedbackSource) Logout()                       {}
+func (s *fakeMobileFeedbackSource) Session() map[string]string {
+	return map[string]string{"MUSIC_U": "tok"}
+}
+func (s *fakeMobileFeedbackSource) SetSession(map[string]string) {}
+func (s *fakeMobileFeedbackSource) Logout()                      {}
 
 func (s *fakeMobileFeedbackSource) PersonalFM(context.Context) ([]source.Track, error) {
 	s.mu.Lock()
