@@ -8,8 +8,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sheyiyuan/zero-beat/core/lyrics"
+	"github.com/sheyiyuan/zero-beat/core/media"
 	"github.com/sheyiyuan/zero-beat/core/source"
-	"github.com/sheyiyuan/zero-beat/tui/internal/audio"
 	"github.com/sheyiyuan/zero-beat/tui/internal/keymap"
 )
 
@@ -227,8 +227,8 @@ func lyricProgress(lines []lyrics.Line, idx, posMS, durationMS int) float64 {
 
 // platformLyricName 返回当前歌曲所在平台提供的歌词名称，用于空状态提示。
 func (m *Model) platformLyricName() string {
-	if m.current != nil && m.sources != nil {
-		return m.sources.LyricName(source.ID(m.current.Source))
+	if m.current != nil {
+		return m.sourceLyricName(source.ID(m.current.Source))
 	}
 	return "平台歌词"
 }
@@ -236,13 +236,13 @@ func (m *Model) platformLyricName() string {
 // playbackIcon 返回左侧播放/暂停按钮的图标：显示的是点击后执行的动作。
 func (m *Model) playbackIcon() string {
 	switch m.state {
-	case audio.StatePlaying:
+	case media.StatePlaying:
 		return "⏸"
-	case audio.StatePaused:
+	case media.StatePaused:
 		return "▶"
-	case audio.StateBuffering:
+	case media.StateBuffering:
 		return "…"
-	case audio.StateFailed:
+	case media.StateFailed:
 		return "✕"
 	}
 	return "■"
@@ -304,7 +304,7 @@ func (m *Model) nowPlayingMeta() (text string, mode, quality metaSegment) {
 			add("睡眠 "+formatDuration(left), false)
 		}
 	}
-	if m.resumeAt > 0 && m.state == audio.StatePaused {
+	if m.resumeAt > 0 && m.state == media.StatePaused {
 		add("断点 "+formatDuration(m.resumeAt), false)
 	}
 

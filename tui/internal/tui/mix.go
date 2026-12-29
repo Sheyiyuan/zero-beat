@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"context"
+
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sheyiyuan/zero-beat/core/store"
@@ -15,7 +17,7 @@ type mixState struct {
 }
 
 func (m *Model) openMixEditor(id string) tea.Cmd {
-	if m.store == nil {
+	if !m.isDaemonClient() && m.store == nil {
 		return nil
 	}
 	if len(m.playlists) == 0 {
@@ -29,37 +31,52 @@ func (m *Model) openMixEditor(id string) tea.Cmd {
 			items = append(items, p)
 		}
 	}
+	if len(items) == 0 {
+		m.setNotice("没有可引用的歌单", true)
+		return nil
+	}
+	if id != "" && m.isDaemonClient() {
+		_ = m.switchView(viewMix)
+		m.mix = &mixState{editingID: id, items: items, selected: selected}
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), daemonRPCTimeout)
+			defer cancel()
+			refs, err := client.MixinRefs(ctx, id)
+			return daemonMixRefsLoadedMsg{editingID: id, refs: refs, err: err}
+		}
+	}
 	if id != "" {
 		refs, err := m.service().MixinRefs(id)
 		if err != nil {
 			m.setError(err)
 			return nil
 		}
-		// 保留原引用顺序，新勾选的引用按列表顺序追加。
-		ordered := make([]store.Playlist, 0, len(items))
-		for _, ref := range refs {
-			for _, p := range items {
-				if p.ID == ref.ID {
-					selected[p.ID] = true
-					ordered = append(ordered, p)
-					break
-				}
-			}
-		}
-		for _, p := range items {
-			if !selected[p.ID] {
-				ordered = append(ordered, p)
-			}
-		}
-		items = ordered
-	}
-	if len(items) == 0 {
-		m.setNotice("没有可引用的歌单", true)
-		return nil
+		items, selected = orderMixItems(items, refs)
 	}
 	_ = m.switchView(viewMix)
 	m.mix = &mixState{editingID: id, items: items, selected: selected}
 	return nil
+}
+
+func orderMixItems(items, refs []store.Playlist) ([]store.Playlist, map[string]bool) {
+	selected := map[string]bool{}
+	ordered := make([]store.Playlist, 0, len(items))
+	for _, ref := range refs {
+		for _, p := range items {
+			if p.ID == ref.ID {
+				selected[p.ID] = true
+				ordered = append(ordered, p)
+				break
+			}
+		}
+	}
+	for _, p := range items {
+		if !selected[p.ID] {
+			ordered = append(ordered, p)
+		}
+	}
+	return ordered, selected
 }
 
 func (m *Model) handleMixKey(key tea.Key) (tea.Model, tea.Cmd) {
@@ -118,7 +135,7 @@ func (m *Model) mixSelectedIDs() []string {
 }
 
 func (m *Model) commitMix() tea.Cmd {
-	if m.mix == nil || m.store == nil {
+	if m.mix == nil || (!m.isDaemonClient() && m.store == nil) {
 		return nil
 	}
 	refs := m.mixSelectedIDs()
@@ -128,6 +145,22 @@ func (m *Model) commitMix() tea.Cmd {
 	}
 	if m.mix.editingID != "" {
 		id := m.mix.editingID
+		if m.isDaemonClient() {
+			client := m.daemon
+			copiedRefs := append([]string(nil), refs...)
+			return func() tea.Msg {
+				ctx, cancel := context.WithTimeout(context.Background(), daemonRPCTimeout)
+				defer cancel()
+				_, err := client.SetMixinRefs(ctx, id, copiedRefs)
+				return daemonPlaylistMutatedMsg{
+					playlistID:      id,
+					notice:          "已更新混合歌单引用",
+					switchToLibrary: true,
+					reloadPlaylists: true,
+					err:             err,
+				}
+			}
+		}
 		if err := m.service().SetMixinRefs(id, refs); err != nil {
 			m.setError(err)
 			return nil

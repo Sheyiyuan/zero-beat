@@ -52,6 +52,19 @@ type relatedMsg struct {
 }
 
 func (m *Model) supportsContent(song store.Song, kind contentKind) bool {
+	if m.isDaemonClient() {
+		caps := m.sourceCaps(source.ID(song.Source))
+		if kind == contentComments {
+			return caps.Has(source.CapComments)
+		}
+		if isNetEaseProgram(song) {
+			return false
+		}
+		return caps.Has(source.CapRelated)
+	}
+	if m.sources == nil {
+		return false
+	}
 	src := m.sources.GetString(song.Source)
 	if src == nil {
 		return false
@@ -127,6 +140,21 @@ func (m *Model) requestContent(page int) tea.Cmd {
 	c.cancel = cancel
 	// 后台命令只捕获不可变快照，不读取 Model 或弹层指针。
 	song, request, requestedPage := c.song, c.request, c.requestPage
+	if m.isDaemonClient() {
+		client := m.daemon
+		if c.kind == contentComments {
+			return func() tea.Msg {
+				defer cancel()
+				result, err := client.ContentComments(ctx, song, requestedPage, "")
+				return commentsMsg{songID: song.ID, page: requestedPage, request: request, result: result, err: err}
+			}
+		}
+		return func() tea.Msg {
+			defer cancel()
+			items, err := client.ContentRelated(ctx, song)
+			return relatedMsg{songID: song.ID, request: request, items: items, err: err}
+		}
+	}
 	src := m.sources.GetString(song.Source)
 	if c.kind == contentComments {
 		reader := src.(source.CommentReader)
@@ -221,7 +249,7 @@ func (m *Model) handleContentKey(key tea.Key) (tea.Model, tea.Cmd) {
 		_, authors := m.commentLinesAndAuthors()
 		if len(authors) > 0 {
 			ref := authors[clampInt(c.cursor, 0, len(authors)-1)]
-			if ref.ID != "" && m.browseSource(ref.Source) != nil {
+			if ref.ID != "" && m.sourceSupportsBrowse(ref.Source) {
 				m.closeContent()
 				return m, m.enterBrowse(ref)
 			}
@@ -287,7 +315,7 @@ func (m *Model) playRelatedIndex(idx int) tea.Cmd {
 		return m.daemonPlaySong(song, 0)
 	}
 	song = m.ensureStored(song)
-	m.withQueueChange("enqueue", func(p *player.Controller) { p.SetIndex(p.Enqueue(song)) })
+	m.withQueueMutation(func(p *player.Controller) { p.SetIndex(p.Enqueue(song)) })
 	m.queueCursor = m.queueIdx
 	m.setPlayingPlaylist("")
 	m.persistQueue()

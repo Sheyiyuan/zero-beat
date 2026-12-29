@@ -642,7 +642,7 @@ func (m *Model) playManageSong(song store.Song) tea.Cmd {
 		return m.daemonPlaySong(song, 0)
 	}
 	song = m.ensureStored(song)
-	m.withQueueChange("enqueue", func(c *player.Controller) {
+	m.withQueueMutation(func(c *player.Controller) {
 		c.SetIndex(c.Enqueue(song))
 	})
 	m.queueCursor = m.queueIdx

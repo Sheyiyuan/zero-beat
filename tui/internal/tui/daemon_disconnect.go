@@ -96,7 +96,13 @@ func (m *Model) handleDaemonReconnected(msg daemonReconnectedMsg) (tea.Model, te
 		cmds = append(cmds, cmd)
 	}
 	if m.daemon != nil {
-		cmds = append(cmds, waitDaemonEventCmd(m.daemon))
+		cmds = append(cmds,
+			m.daemonFetchSourcesCmd(),
+			m.loadLocalPlaylistsCmd(),
+			m.daemonFetchDownloadTasksCmd(),
+			m.syncStatusCmd(),
+			waitDaemonEventCmd(m.daemon),
+		)
 	}
 	return m, tea.Batch(cmds...)
 }

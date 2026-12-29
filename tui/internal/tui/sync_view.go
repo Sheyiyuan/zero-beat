@@ -90,7 +90,7 @@ func (m *Model) renderSync(h int) []string {
 	add := func(line string) { out = append(out, truncate(line, m.width)) }
 
 	status := m.syncStatus
-	if m.syncMgr == nil && !status.Configured {
+	if !m.syncAvailable() && !status.Configured {
 		add(" " + st.warn.Render("同步不可用：未能初始化同步管理器。"))
 	} else if !status.Configured {
 		add(" " + st.muted.Render("同步尚未配置。填写仓库地址，确认明文提示后初始化；登录态同步默认关闭。"))
@@ -196,7 +196,7 @@ func (m *Model) renderSync(h int) []string {
 func (m *Model) syncRowLayout(h int) (rowTop, start, end int) {
 	status := m.syncStatus
 	headerCount := 0
-	if m.syncMgr == nil && !status.Configured {
+	if !m.syncAvailable() && !status.Configured {
 		headerCount = 1
 	} else if !status.Configured {
 		headerCount = 2

@@ -1,14 +1,15 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/sheyiyuan/zero-beat/core/media"
 	"github.com/sheyiyuan/zero-beat/core/player"
 	"github.com/sheyiyuan/zero-beat/core/store"
-	"github.com/sheyiyuan/zero-beat/tui/internal/audio"
 	"github.com/sheyiyuan/zero-beat/tui/internal/keymap"
 )
 
@@ -23,6 +24,9 @@ type clipState struct {
 	original store.Clip
 	// previewing 表示编辑器期间已经用「整首预览」替换了引擎里的旧区间。
 	previewing bool
+	// token 是 daemon 模式下 clip.begin 返回的防过期编辑会话令牌。
+	token string
+	busy  bool
 }
 
 // openClipEditor 打开当前歌曲的片段编辑器。
@@ -30,6 +34,17 @@ func (m *Model) openClipEditor() tea.Cmd {
 	if m.current == nil {
 		m.setNotice("当前没有正在播放的歌曲", true)
 		return nil
+	}
+	if m.isDaemonClient() {
+		clip := sanitizeClip(m.activeClip(), m.duration)
+		m.clip = &clipState{
+			songID:   m.current.ID,
+			startMS:  clip.StartMS,
+			endMS:    clip.EndMS,
+			original: clip,
+			busy:     true,
+		}
+		return m.daemonClipBeginCmd(*m.current)
 	}
 	clip := sanitizeClip(m.loadClip(m.current.ID), m.duration)
 	c := &clipState{
@@ -41,6 +56,59 @@ func (m *Model) openClipEditor() tea.Cmd {
 	m.clip = c
 
 	return nil
+}
+
+func (m *Model) daemonLoadClipCmd(song store.Song) tea.Cmd {
+	client := m.daemon
+	if client == nil {
+		return nil
+	}
+	song = store.NormalizeSong(song)
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), daemonRPCTimeout)
+		defer cancel()
+		clip, err := client.ClipGet(ctx, song)
+		return daemonClipLoadedMsg{songID: song.ID, clip: clip, err: err}
+	}
+}
+
+func (m *Model) daemonClipBeginCmd(song store.Song) tea.Cmd {
+	client := m.daemon
+	if client == nil {
+		return nil
+	}
+	song = store.NormalizeSong(song)
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), daemonRPCTimeout)
+		defer cancel()
+		res, err := client.ClipBegin(ctx, song)
+		return daemonClipBeginMsg{
+			songID:     song.ID,
+			token:      res.Token,
+			clip:       store.Clip{StartMS: res.StartMS, EndMS: res.EndMS},
+			durationMS: res.DurationMS,
+			err:        err,
+		}
+	}
+}
+
+func (m *Model) daemonClipEditCmd(song store.Song, token, action string, startMS, endMS, posMS int64) tea.Cmd {
+	client := m.daemon
+	if client == nil {
+		return nil
+	}
+	song = store.NormalizeSong(song)
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), daemonRPCTimeout)
+		defer cancel()
+		res, err := client.ClipEdit(ctx, song, token, action, startMS, endMS, posMS)
+		return daemonClipSavedMsg{
+			songID: song.ID,
+			clip:   store.Clip{StartMS: res.StartMS, EndMS: res.EndMS},
+			action: action,
+			err:    err,
+		}
+	}
 }
 
 func (m *Model) beginFullPreview(pos time.Duration, paused bool) bool {
@@ -72,9 +140,6 @@ func clipAllowsPosition(target time.Duration, clip store.Clip, duration time.Dur
 // previewForSeek 在片段编辑时检查目标位置是否越出旧区间；
 // 越界就切到整首预览，并把播放直接定位到目标，避免被旧 -t 截住。
 func (m *Model) previewForSeek(target time.Duration) (bool, tea.Cmd) {
-	if m.isDaemonClient() {
-		return false, nil
-	}
 	if m.clip == nil || m.clip.previewing || m.current == nil {
 		return false, nil
 	}
@@ -85,12 +150,26 @@ func (m *Model) previewForSeek(target time.Duration) (bool, tea.Cmd) {
 	if clipAllowsPosition(target, clip, m.duration) {
 		return false, nil
 	}
-	var engineState audio.State
+	if m.isDaemonClient() {
+		if target < 0 {
+			target = 0
+		}
+		if m.duration > 0 && target > m.duration {
+			target = m.duration
+		}
+		m.clip.previewing = true
+		m.position = target
+		m.daemonPosBase = target
+		m.daemonPosAt = time.Now()
+		m.syncLyricIndex()
+		return true, m.daemonClipEditCmd(*m.current, m.clip.token, "preview", m.clip.startMS, m.clip.endMS, target.Milliseconds())
+	}
+	var engineState media.State
 	m.withController(func(c *player.Controller) { engineState = c.EngineState() })
-	if engineState == audio.StateIdle {
+	if engineState == media.StateIdle {
 		return false, nil
 	}
-	paused := engineState == audio.StatePaused
+	paused := engineState == media.StatePaused
 	if m.beginFullPreview(target, paused) {
 		m.clip.previewing = true
 		m.setActiveClip(m.current.ID, store.Clip{})
@@ -98,7 +177,7 @@ func (m *Model) previewForSeek(target time.Duration) (bool, tea.Cmd) {
 		return true, nil
 	}
 	switch engineState {
-	case audio.StatePlaying, audio.StatePaused, audio.StateEnded, audio.StateFailed, audio.StateBuffering:
+	case media.StatePlaying, media.StatePaused, media.StateEnded, media.StateFailed, media.StateBuffering:
 		m.clip.previewing = true
 		m.withController(func(c *player.Controller) { c.SetBuffering(target) })
 		return true, m.playSongCmdAt(*m.current, target, 0)
@@ -107,6 +186,12 @@ func (m *Model) previewForSeek(target time.Duration) (bool, tea.Cmd) {
 }
 
 func (m *Model) loadClip(songID string) store.Clip {
+	if m.isDaemonClient() {
+		if m.clipSongID == songID {
+			return m.clipCache
+		}
+		return store.Clip{}
+	}
 	if m.store == nil || songID == "" {
 		return store.Clip{}
 	}
@@ -236,7 +321,11 @@ func (m *Model) clipPosition() time.Duration {
 
 func (m *Model) setClipStart() {
 	pos := m.clipPosition()
-	m.withController(func(c *player.Controller) { c.SetPosition(pos) })
+	if m.isDaemonClient() {
+		m.position = pos
+	} else {
+		m.withController(func(c *player.Controller) { c.SetPosition(pos) })
+	}
 	posMS := int64(pos / time.Millisecond)
 	if posMS < 0 {
 		posMS = 0
@@ -258,7 +347,11 @@ func (m *Model) setClipStart() {
 
 func (m *Model) setClipEnd() {
 	pos := m.clipPosition()
-	m.withController(func(c *player.Controller) { c.SetPosition(pos) })
+	if m.isDaemonClient() {
+		m.position = pos
+	} else {
+		m.withController(func(c *player.Controller) { c.SetPosition(pos) })
+	}
 	posMS := int64(pos / time.Millisecond)
 	if m.duration > 0 {
 		maxMS := int64(m.duration / time.Millisecond)
@@ -291,6 +384,9 @@ func (m *Model) cancelClipEditor() tea.Cmd {
 	livePos := m.clipPosition()
 	pos := clampClipStart(livePos, original, m.duration)
 	if m.isDaemonClient() {
+		if c.previewing {
+			return m.daemonClipEditCmd(*m.current, c.token, "cancel", 0, 0, 0)
+		}
 		if pos != livePos {
 			return m.daemonSeek(pos, true, "")
 		}
@@ -305,9 +401,9 @@ func (m *Model) cancelClipEditor() tea.Cmd {
 		m.withController(func(c *player.Controller) { c.SetPosition(pos) })
 		return nil
 	}
-	var engineState audio.State
+	var engineState media.State
 	m.withController(func(c *player.Controller) { engineState = c.EngineState() })
-	return m.restartWithClip(original, pos, engineState == audio.StatePaused)
+	return m.restartWithClip(original, pos, engineState == media.StatePaused)
 }
 
 // restartWithClip 尽量复用当前直链，避免保存/取消片段时重新走一次解析。
@@ -331,7 +427,7 @@ func (m *Model) restartWithClip(clip store.Clip, pos time.Duration, paused bool)
 }
 
 func (m *Model) saveClip() tea.Cmd {
-	if m.clip == nil || m.current == nil || m.store == nil {
+	if m.clip == nil || m.current == nil || (!m.isDaemonClient() && m.store == nil) {
 		return nil
 	}
 	c := m.clip
@@ -362,6 +458,15 @@ func (m *Model) saveClip() tea.Cmd {
 		return nil
 	}
 	songID := c.songID
+	if m.isDaemonClient() {
+		action := "save"
+		if !clip.Active() {
+			action = "clear"
+		}
+		c.busy = true
+		c.err = ""
+		return m.daemonClipEditCmd(*m.current, c.token, action, clip.StartMS, clip.EndMS, 0)
+	}
 	if err := m.service().SaveClip(songID, clip); err != nil {
 		m.clip.err = err.Error()
 		return nil
@@ -372,10 +477,6 @@ func (m *Model) saveClip() tea.Cmd {
 		return nil
 	}
 	start := time.Duration(clip.StartMS) * time.Millisecond
-	if m.isDaemonClient() {
-		m.setNotice("已保存片段，正在从起点重新播放", false)
-		return m.daemonPlaySong(*m.current, start)
-	}
 	if m.engine == nil {
 		m.withController(func(c *player.Controller) {
 			c.SetPosition(start)

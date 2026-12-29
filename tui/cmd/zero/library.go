@@ -12,10 +12,10 @@ import (
 
 	"github.com/sheyiyuan/zero-beat/core/app"
 	"github.com/sheyiyuan/zero-beat/core/config"
+	"github.com/sheyiyuan/zero-beat/core/control"
 	"github.com/sheyiyuan/zero-beat/core/lrclib"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
-	"github.com/sheyiyuan/zero-beat/tui/internal/control"
 )
 
 // runLibrary 是 `zero library` 的入口：本地文件夹歌单的增删与重扫。

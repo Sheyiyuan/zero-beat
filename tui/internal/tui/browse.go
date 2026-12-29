@@ -72,6 +72,35 @@ func (m *Model) browseSource(id source.ID) source.Browser {
 }
 
 func (m *Model) allBrowseRoots() []source.BrowseEntry {
+	if m.isDaemonClient() {
+		out := append([]source.BrowseEntry(nil), m.browseRoots...)
+		if m.sourceSupportsBrowse(source.Bilibili) && m.sourceLoggedIn(source.Bilibili) {
+			hasCol, hasWL := false, false
+			for _, e := range out {
+				if e.Ref.Source == source.Bilibili && e.Ref.Kind == source.BrowseCollected {
+					hasCol = true
+				}
+				if e.Ref.Source == source.Bilibili && e.Ref.Kind == source.BrowseWatchLater {
+					hasWL = true
+				}
+			}
+			if !hasCol {
+				out = append(out, source.BrowseEntry{
+					Title:    "B 站 · 订阅的收藏夹与合集",
+					Subtitle: "浏览订阅的他人收藏夹与合集",
+					Ref:      source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseCollected},
+				})
+			}
+			if !hasWL {
+				out = append(out, source.BrowseEntry{
+					Title:    "B 站 · 稍后再看",
+					Subtitle: "浏览 B 站稍后再看列表，支持加入曲库",
+					Ref:      source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseWatchLater},
+				})
+			}
+		}
+		return out
+	}
 	if m.sources == nil {
 		return nil
 	}
@@ -105,7 +134,7 @@ func (m *Model) openLink(raw string) (tea.Cmd, bool) {
 	if text == "" {
 		return nil, false
 	}
-	if m.sources != nil {
+	if !m.isDaemonClient() && m.sources != nil {
 		if ref, matched, err := m.sources.ParseTarget(text, 0); matched && err == nil {
 			song := store.NormalizeSong(store.Song{
 				Source:   string(ref.Source),
@@ -192,8 +221,7 @@ func (m *Model) requestBrowseIn(slot **browseState, page int) tea.Cmd {
 	b.requestPage = max(1, page)
 	b.err = ""
 	b.feedback = ""
-	src := m.browseSource(b.ref.Source)
-	if src == nil {
+	if !m.sourceSupportsBrowse(b.ref.Source) {
 		b.err = "此音源不支持主页浏览"
 		b.busy = false
 		return nil
@@ -211,6 +239,10 @@ func (m *Model) requestBrowseIn(slot **browseState, page int) tea.Cmd {
 		cp := *b.song
 		song = &cp
 	}
+	if m.isDaemonClient() {
+		return m.daemonBrowseCmd(ctx, cancel, ref, request, p, authorsOnly, song)
+	}
+	src := m.browseSource(b.ref.Source)
 	return func() tea.Msg {
 		defer cancel()
 		var result source.BrowsePage
@@ -260,7 +292,7 @@ func (m *Model) handleBrowseMsg(msg tea.Msg) (tea.Cmd, bool) {
 		if b := m.activeBrowseState(); b != nil {
 			b.feedback = "已加入曲库：" + label
 		}
-		if m.store != nil {
+		if m.isDaemonClient() || m.store != nil {
 			return m.loadLocalPlaylistsCmd(), true
 		}
 		return nil, true
@@ -525,6 +557,10 @@ func (m *Model) handleBrowseKeyIn(slot **browseState, isOverlay bool, key tea.Ke
 	switch {
 	case m.match(keymap.Refresh, key):
 		if b.isRoots {
+			if m.isDaemonClient() {
+				b.feedback = "正在刷新发现入口…"
+				return m, m.daemonFetchSourcesCmd()
+			}
 			b.result.Entries = m.allBrowseRoots()
 			b.cursor = clampInt(b.cursor, 0, max(0, len(b.result.Entries)-1))
 			b.feedback = "已刷新发现入口"
@@ -626,8 +662,7 @@ func (m *Model) handleBrowseKeyIn(slot **browseState, isOverlay bool, key tea.Ke
 		}
 		return m, m.handleFMTrashKey()
 	case m.match(keymap.EditAlias, key):
-		m.openAliasEditor(song)
-		return m, nil
+		return m, m.openAliasEditor(song)
 	case m.match(keymap.PlayNext, key):
 		cmd := m.insertNext(song)
 		b.feedback = m.note.text

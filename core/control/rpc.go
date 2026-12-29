@@ -44,10 +44,15 @@ const (
 
 var queryMethods = []string{
 	MethodCoreInfo,
+	"auth.sources", "auth.accounts",
 	"player.state", "player.queue", "player.like_status", "events.read", "events.subscribe", "settings.get",
-	"library.playlists", "library.songs", "library.refs", "library.remote",
+	"library.playlists", "library.songs", "library.song.get", "library.refs", "library.remote",
 	"library.playlist.manage", "library.video_parts",
 	"library.lyrics.get", "library.tags.get", "library.tags.untagged", "library.tags.list", "library.alias.get",
+	"lyrics.get", "lyrics.candidates", "lyrics.preview",
+	"clip.get",
+	"download.list", "download.tasks",
+	"sync.status", "sync.conflicts", "sync.conflict_version", "sync.archives", "sync.archive_text",
 	"search.local", "search.query", "search.semantic", "source.open_link",
 	"content.comments", "content.related", "browse.roots", "browse.page", "browse.parse", "browse.profiles",
 	"tasks.list", "tasks.batch_result", "tasks.folder_result",
@@ -57,13 +62,18 @@ var queryMethods = []string{
 var commandMethods = []string{
 	MethodCoreShutdown,
 	MethodAuthReload,
+	"auth.login.start", "auth.login.poll", "auth.login.cancel", "auth.logout",
 	"player.play", "player.pause", "player.resume", "player.toggle", "player.stop",
 	"player.next", "player.prev", "player.seek", "player.volume", "player.mode", "player.fm", "player.like", "player.fm_trash", "settings.set",
 	"player.enqueue", "player.insert_next", "player.queue_move", "player.queue_remove", "player.queue_clear",
-	"library.batch", "library.create", "library.rename", "library.delete", "library.refresh",
+	"library.batch", "library.create", "library.rename", "library.delete", "library.refresh", "library.remove_song",
 	"library.batch.start", "library.refs.set", "library.import_remote", "library.import_browse", "library.unlock", "library.folder.start",
 	"library.tags.set", "library.alias.set",
 	"library.playlist.hide", "library.playlist.parts_mode",
+	"lyrics.bind", "lyrics.unbind", "lyrics.offset",
+	"clip.begin", "clip.edit",
+	"download.start", "download.action",
+	"sync.action",
 	"tasks.cancel",
 }
 
@@ -221,7 +231,7 @@ func methodTimeout(method string) time.Duration {
 	}
 	namespace, _, _ := strings.Cut(method, ".")
 	switch namespace {
-	case "library", "search", "content", "browse", "history":
+	case "library", "search", "content", "browse", "history", "auth", "lyrics", "clip", "download", "sync":
 		return 20 * time.Second
 	}
 	return DefaultTimeout

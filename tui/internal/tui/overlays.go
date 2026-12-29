@@ -608,3 +608,11 @@ func (m *Model) handleLyricBindClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 	}
 	return m, nil
 }
+
+// textInputFocused 报告当前是否有文本框会消费字符；判断顺序与 overlaySpecs / viewSpecs 完全一致。
+func (m *Model) textInputFocused() bool {
+	if spec := m.activeOverlay(); spec != nil {
+		return spec.textInput != nil && spec.textInput(m)
+	}
+	return m.viewInputActive()
+}

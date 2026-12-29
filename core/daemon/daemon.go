@@ -162,7 +162,9 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 		coverInFlight: make(map[string]struct{}),
 	}
 	if svc := sess.Service(); svc != nil {
-		d.localFirst = svc.Preferences().LocalFirst
+		prefs := svc.Preferences()
+		d.localFirst = prefs.LocalFirst
+		d.playingPlaylistID = prefs.PlayingPlaylist
 	}
 	d.seedInitialSnapshot(sess.Snapshot())
 
@@ -463,6 +465,14 @@ func (d *Daemon) handleInvocation(req control.Invocation) {
 	switch prefix {
 	case "auth":
 		d.handleAuthRPC(req)
+	case "lyrics":
+		d.handleLyricsRPC(req)
+	case "clip":
+		d.handleClipRPC(req)
+	case "download":
+		d.handleDownloadRPC(req)
+	case "sync":
+		d.handleSyncRPC(req)
 	case "player", "settings":
 		d.handlePlayerRPC(req)
 	case "library", "search", "source", "tasks":

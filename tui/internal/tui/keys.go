@@ -6,9 +6,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/sheyiyuan/zero-beat/core/media"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
-	"github.com/sheyiyuan/zero-beat/tui/internal/audio"
 	"github.com/sheyiyuan/zero-beat/tui/internal/keymap"
 )
 
@@ -294,7 +294,7 @@ func (m *Model) libraryHintLine() string {
 			n, m.firstKey(keymap.AddPlaylist), m.firstKey(keymap.DownloadSelected),
 			m.firstKey(keymap.PlayNext), m.firstKey(keymap.Enqueue), m.firstKey(keymap.Remove))
 	}
-	if m.resumeAt > 0 && m.state == audio.StatePaused {
+	if m.resumeAt > 0 && m.state == media.StatePaused {
 		return m.firstKey(keymap.PlayPause) + " 继续 · enter 播放 · " + m.firstKey(keymap.HelpPopup) + " 帮助"
 	}
 	if m.libraryFocus == focusPlaylists {

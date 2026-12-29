@@ -134,10 +134,10 @@ func (m *Model) openAddSongsPicker(songs []store.Song) tea.Cmd {
 	p.normalize()
 
 	var cmd tea.Cmd
-	if srcID := p.commonSource(); srcID != "" && !hasNetEaseProgram(prepared) {
-		if src := m.sources.GetString(srcID); src != nil && src.LoggedIn() && src.Caps().Has(source.CapPlaylistWrite) {
+	if srcID := source.ID(p.commonSource()); srcID != "" && !hasNetEaseProgram(prepared) {
+		if m.sourceLoggedIn(srcID) && m.sourceCaps(srcID).Has(source.CapPlaylistWrite) {
 			p.remoteBusy = true
-			cmd = m.loadTargetRemotesCmd(src.ID())
+			cmd = m.loadTargetRemotesCmd(srcID)
 		}
 	}
 	return cmd
@@ -145,7 +145,7 @@ func (m *Model) openAddSongsPicker(songs []store.Song) tea.Cmd {
 
 // openMergePicker 把当前选中的歌单以「引用」方式加入另一个混合歌单。
 func (m *Model) openMergePicker() tea.Cmd {
-	if m.store == nil {
+	if !m.isDaemonClient() && m.store == nil {
 		return nil
 	}
 	if m.inHistoryPlaylist() {
@@ -245,11 +245,10 @@ func (m *Model) localTargets(mergeOnly bool, excludeID string) []playlistTarget 
 	}
 	out = append(out, playlistTarget{Title: createLabel, Create: true})
 	// 已导入的远端歌单也能直接写云端，先放进来；未导入的等异步列表补齐。
-	songSource := m.pickerSongSource()
-	src := m.sources.GetString(songSource)
-	writableCloud := src != nil && src.LoggedIn() && src.Caps().Has(source.CapPlaylistWrite) && !hasNetEaseProgram(m.pickerSongs())
+	songSource := source.ID(m.pickerSongSource())
+	writableCloud := songSource != "" && m.sourceLoggedIn(songSource) && m.sourceCaps(songSource).Has(source.CapPlaylistWrite) && !hasNetEaseProgram(m.pickerSongs())
 	for _, p := range m.playlists {
-		if !writableCloud || p.Kind != "remote" || p.RemoteID == "" || app.IsNonWritableRemoteID(p.RemoteID) || p.Source != songSource {
+		if !writableCloud || p.Kind != "remote" || p.RemoteID == "" || app.IsNonWritableRemoteID(p.RemoteID) || p.Source != string(songSource) {
 			continue
 		}
 		out = append(out, playlistTarget{
@@ -275,8 +274,12 @@ func (m *Model) pickerSongSource() string {
 
 func (m *Model) preferCurrentTarget(items []playlistTarget) []playlistTarget {
 	id := m.currentPlaylistID()
-	if id == "" && m.store != nil {
-		id = m.service().LastAddPlaylist()
+	if id == "" {
+		if m.isDaemonClient() {
+			id = m.lastAddPlaylistID
+		} else if m.store != nil {
+			id = m.service().LastAddPlaylist()
+		}
 	}
 	if id == "" {
 		return items
@@ -292,6 +295,15 @@ func (m *Model) preferCurrentTarget(items []playlistTarget) []playlistTarget {
 }
 
 func (m *Model) loadTargetRemotesCmd(srcID source.ID) tea.Cmd {
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			items, err := client.RemotePlaylists(ctx, string(srcID), true)
+			return targetRemotesMsg{source: srcID, items: items, err: err}
+		}
+	}
 	svc := m.service()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -414,6 +426,19 @@ func (m *Model) chooseTarget() tea.Cmd {
 
 // commitLocalAdd 把一批歌曲写入本地/混合歌单，保持列表顺序。
 func (m *Model) commitLocalAdd(target playlistTarget, songs []store.Song) tea.Cmd {
+	if m.isDaemonClient() {
+		client := m.daemon
+		copied := append([]store.Song(nil), songs...)
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			added, err := client.AddSongsToPlaylist(ctx, target.ID, copied)
+			if err == nil {
+				_, _ = client.SettingsSet(ctx, "last_add_playlist", target.ID)
+			}
+			return daemonLocalAddDoneMsg{target: target, count: added, total: len(copied), err: err}
+		}
+	}
 	if m.store == nil {
 		return nil
 	}
@@ -440,7 +465,6 @@ func (m *Model) commitLocalAdd(target playlistTarget, songs []store.Song) tea.Cm
 // addSongsToCloudCmd 逐首写入云端歌单。云端接口没有批量写入口，
 // 这里串行调用并统计成功数量；中途失败保留已写入的部分。
 func (m *Model) addSongsToCloudCmd(songs []store.Song, target playlistTarget) tea.Cmd {
-	sources := m.sources
 	prepared := make([]store.Song, 0, len(songs))
 	for _, raw := range songs {
 		song := store.NormalizeSong(raw)
@@ -459,6 +483,17 @@ func (m *Model) addSongsToCloudCmd(songs []store.Song, target playlistTarget) te
 		m.picker = nil
 	}
 	m.setNotice("正在加入云端歌单…", false)
+	if m.isDaemonClient() {
+		client := m.daemon
+		cloudTarget := "cloud:" + target.Source + ":" + target.RemoteID
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			added, err := client.AddSongsToPlaylist(ctx, cloudTarget, prepared)
+			return playlistAddMsg{target: target, song: prepared[0], count: added, err: err}
+		}
+	}
+	sources := m.sources
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
@@ -477,8 +512,31 @@ func (m *Model) addSongsToCloudCmd(songs []store.Song, target playlistTarget) te
 }
 
 func (m *Model) commitMergeRef(target playlistTarget) tea.Cmd {
-	if m.store == nil || m.picker == nil {
+	if m.picker == nil || (!m.isDaemonClient() && m.store == nil) {
 		return nil
+	}
+	if m.isDaemonClient() {
+		client := m.daemon
+		sourceID := m.picker.sourcePlaylistID
+		sourceTitle := m.picker.sourceTitle
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), daemonRPCTimeout)
+			defer cancel()
+			refs, err := client.MixinRefs(ctx, target.ID)
+			if err != nil {
+				return daemonMergeRefDoneMsg{target: target, sourceTitle: sourceTitle, err: err}
+			}
+			ids := make([]string, 0, len(refs)+1)
+			for _, r := range refs {
+				if r.ID == sourceID {
+					return daemonMergeRefDoneMsg{target: target, sourceTitle: sourceTitle, added: false}
+				}
+				ids = append(ids, r.ID)
+			}
+			ids = append(ids, sourceID)
+			_, err = client.SetMixinRefs(ctx, target.ID, ids)
+			return daemonMergeRefDoneMsg{target: target, sourceTitle: sourceTitle, added: err == nil, err: err}
+		}
 	}
 	added, err := m.service().AddMixinRef(target.ID, m.picker.sourcePlaylistID)
 	if err != nil {

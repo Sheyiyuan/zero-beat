@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -16,7 +15,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/skip2/go-qrcode"
 
-	"github.com/sheyiyuan/zero-beat/core/app"
 	"github.com/sheyiyuan/zero-beat/core/bili"
 	"github.com/sheyiyuan/zero-beat/core/config"
 	corecontrol "github.com/sheyiyuan/zero-beat/core/control"
@@ -26,7 +24,6 @@ import (
 	bilibilisource "github.com/sheyiyuan/zero-beat/core/source/bilibili"
 	localsource "github.com/sheyiyuan/zero-beat/core/source/local"
 	"github.com/sheyiyuan/zero-beat/core/store"
-	syncpkg "github.com/sheyiyuan/zero-beat/core/sync"
 	"github.com/sheyiyuan/zero-beat/tui/internal/keymap"
 	"github.com/sheyiyuan/zero-beat/tui/internal/tui"
 )
@@ -239,26 +236,11 @@ func runTUI(args []string) error {
 		return fmt.Errorf("连接后台核心失败: %w", err)
 	}
 
-	var st *store.Store
-	if strings.TrimSpace(*dataDir) != "" {
-		st, err = store.Open(filepath.Join(dir, "zero-beat.db"))
-	} else {
-		st, err = openStore()
-	}
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-
-	var manager *syncpkg.Manager
-	if opts, err := syncpkg.DefaultOptions(st, app.LibraryRevision); err == nil {
-		manager = syncpkg.NewManager(syncpkg.NewClient(opts), syncpkg.ManagerOptions{})
-	}
 	client := tui.NewDaemonClient(dir)
 	client.EnsureOpts = ensureOpts
 	defer client.Close()
 
-	model := tui.NewDaemonModel(newSources(st), st, manager, client)
+	model := tui.NewThinDaemonModel(client)
 	model.UseContext(ctx)
 	p := tea.NewProgram(model)
 	_, err = p.Run()

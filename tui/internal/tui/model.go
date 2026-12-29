@@ -3,6 +3,7 @@ package tui
 
 import (
 	"context"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -14,13 +15,11 @@ import (
 	"github.com/sheyiyuan/zero-beat/core/downloader"
 	"github.com/sheyiyuan/zero-beat/core/lrclib"
 	"github.com/sheyiyuan/zero-beat/core/lyrics"
+	"github.com/sheyiyuan/zero-beat/core/media"
 	"github.com/sheyiyuan/zero-beat/core/player"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
 	syncpkg "github.com/sheyiyuan/zero-beat/core/sync"
-	"github.com/sheyiyuan/zero-beat/core/sysmedia"
-	"github.com/sheyiyuan/zero-beat/tui/internal/audio"
-	"github.com/sheyiyuan/zero-beat/tui/internal/control"
 	"github.com/sheyiyuan/zero-beat/tui/internal/keymap"
 )
 
@@ -49,19 +48,28 @@ type Model struct {
 	view          view
 	ctx           context.Context
 
-	sources  *source.Registry
-	store    *store.Store
-	engine   *audio.Engine
-	daemon   *DaemonClient
-	pc       *player.Controller
-	activity *app.ActivityRecorder
-	quality  source.Quality
-	keys     *keymap.Keymap
+	sources *source.Registry
+	store   *store.Store
+	engine  player.Engine
+	daemon  *DaemonClient
+	pc      *player.Controller
+	quality source.Quality
+	keys    *keymap.Keymap
 
 	daemonPosBase           time.Duration
 	daemonPosAt             time.Time
 	daemonQueueRev          string
 	daemonAutoGainSupported *bool
+	sourceInfos             []daemonSourceInfo
+	browseRoots             []source.BrowseEntry
+	lastAddPlaylistID       string
+	daemonThemeMode         string
+	daemonThemePalette      string
+	daemonDownloadTasks     []daemonDownloadTask
+	daemonDownloadedIDs     map[string]bool
+	daemonSyncArchiveDir    string
+	daemonSyncPendingTaskID string
+	daemonSyncPendingKind   string
 
 	disconnectPolicy         CoreDisconnectPolicy
 	daemonDisconnected       bool
@@ -71,17 +79,8 @@ type Model struct {
 	daemonReconnecting       bool
 	daemonReconnectErr       string
 
-	playbackEvents       *control.EventLog
-	eventTrack           *controlSong
-	eventTrackPlaylistID string
-	eventPlaybackState   audio.State
-	playlistTracks       map[string]playlistTrackHash
-	playbackRequest      playbackRequest
-	resolveCancel        context.CancelFunc
-	pendingPlayerRPCPlay *playerRPCPlayLookup
-	queueEpoch           string
-	queueVersion         uint64
-	rpcTasks             map[string]*rpcLibraryTask
+	resolveCancel context.CancelFunc
+	queueVersion  uint64
 
 	users map[source.ID]source.User
 	// nextSessionCheck 是下一次后台校验登录态的时间。
@@ -118,7 +117,7 @@ type Model struct {
 	current    *store.Song
 	fmSource   string
 	likedCache map[string]bool
-	state      audio.State
+	state      media.State
 	position   time.Duration
 	duration   time.Duration
 	volume     float64
@@ -128,8 +127,6 @@ type Model struct {
 	autoGain   bool
 	mode       playMode
 	muted      bool
-	// modeBeforeShuffle 是进入随机前的模式；面板关闭随机时恢复到它。只在本机内存里，不持久化。
-	modeBeforeShuffle playMode
 
 	// 同步：页面状态、输入缓冲与冲突选择。口令只在本机内存里短暂停留。
 	syncMgr    *syncpkg.Manager
@@ -147,13 +144,6 @@ type Model struct {
 	syncConflicts   syncpkg.ConflictIndex
 	syncChoices     map[string]syncpkg.Choice
 	syncConflictIdx int
-
-	// sysmedia 把播放状态投喂给系统媒体面板；关闭时保持 nil。
-	sys             sysmedia.Service
-	artwork         string
-	artworkSongID   string
-	coverLoadingID  string
-	coverAttemptURL string
 
 	// resumeAt > 0 表示当前只是恢复出来的会话，尚未真正起播；space 从这里继续。
 	resumeAt       time.Duration
@@ -288,7 +278,7 @@ type Model struct {
 }
 
 // New 构造界面模型，并恢复上次的音量、模式与队列。
-func New(sources *source.Registry, st *store.Store, engine *audio.Engine, syncMgr *syncpkg.Manager) *Model {
+func New(sources *source.Registry, st *store.Store, engine player.Engine, syncMgr *syncpkg.Manager) *Model {
 	var cleaned bool
 	if st != nil {
 		cleaned, _ = st.CleanRemotePlaylistsOnce(remotePlaylistsCleanupMarker)
@@ -316,7 +306,7 @@ func New(sources *source.Registry, st *store.Store, engine *audio.Engine, syncMg
 		selAnchor:        -1,
 		volume:           0.8,
 		mode:             modeListLoop,
-		state:            audio.StateIdle,
+		state:            media.StateIdle,
 		searchPage:       1,
 		lrclib:           lrclib.New(),
 		users:            map[source.ID]source.User{},
@@ -325,8 +315,6 @@ func New(sources *source.Registry, st *store.Store, engine *audio.Engine, syncMg
 		syncChoices:      map[string]syncpkg.Choice{},
 		syncRev:          app.LibraryRevision(),
 		disconnectPolicy: DisconnectSmart,
-
-		playbackEvents: control.NewEventLog(),
 	}
 	if sources != nil {
 		for _, src := range sources.All() {
@@ -379,6 +367,9 @@ func New(sources *source.Registry, st *store.Store, engine *audio.Engine, syncMg
 	return m
 }
 
+// UseContext 绑定模型生命周期上下文（退出或取消时由调用方取消）。
+func (m *Model) UseContext(ctx context.Context) { m.ctx = ctx }
+
 func (m *Model) match(a keymap.Action, key tea.Key) bool {
 	if m.keys == nil {
 		return defaultKeys.Match(a, key)
@@ -403,22 +394,22 @@ func (m *Model) Init() tea.Cmd {
 		m.loadPlaylistsCmd(),
 	}
 	if m.isDaemonClient() {
-		cmds = append(cmds, m.daemonFetchSnapshotCmd())
+		cmds = append(cmds,
+			m.daemonFetchSnapshotCmd(),
+			m.daemonFetchSourcesCmd(),
+			m.daemonFetchDownloadTasksCmd(),
+			m.syncStatusCmd(),
+		)
 	} else {
-		m.initActivity()
 		if m.engine != nil {
 			cmds = append(cmds, waitEngineCmd(m.engine.Events()))
 		}
 		cmds = append(cmds, m.restoreQueueCmd())
-		if m.startSysmedia() {
-			cmds = append(cmds, waitSysmediaCmd(m.sys))
-			m.publishNowPlaying()
+		if m.syncMgr != nil {
+			m.syncMgr.Start()
+			m.syncStatus = m.syncMgr.Status()
+			cmds = append(cmds, waitSyncCmd(m.syncMgr))
 		}
-	}
-	if m.syncMgr != nil {
-		m.syncMgr.Start()
-		m.syncStatus = m.syncMgr.Status()
-		cmds = append(cmds, waitSyncCmd(m.syncMgr))
 	}
 	return tea.Batch(cmds...)
 }
@@ -458,11 +449,6 @@ func (m *Model) playerState() player.State {
 
 // applyPlayerState 把播放器快照拉回视图镜像。
 func (m *Model) applyPlayerState(s player.State) {
-	if s.PlaybackState == audio.StateIdle || s.PlaybackState == audio.StateFailed {
-		m.eventTrack = nil
-		m.eventTrackPlaylistID = ""
-		m.eventPlaybackState = s.PlaybackState
-	}
 	if m.queueIdx != s.Index {
 		m.queueVersion++
 	}
@@ -498,11 +484,7 @@ func (m *Model) applyPlayerState(s player.State) {
 // controller 返回播放器控制器；首次使用时用当前镜像初始化。
 func (m *Model) controller() *player.Controller {
 	if m.pc == nil {
-		var eng player.Engine
-		if m.engine != nil {
-			eng = m.engine
-		}
-		m.pc = player.New(eng, m.service())
+		m.pc = player.New(m.engine, m.service())
 		m.pc.Load(m.playerState())
 	}
 	return m.pc
@@ -533,6 +515,12 @@ func (m *Model) withControllerBool(fn func(*player.Controller) bool) bool {
 
 // sourceName 返回音源显示名；测试或极端情况下没有注册表时退回原始 ID。
 func (m *Model) sourceName(id source.ID) string {
+	if m.isDaemonClient() {
+		if info, ok := m.sourceInfo(id); ok && info.Name != "" {
+			return info.Name
+		}
+		return string(id)
+	}
 	if m.sources != nil {
 		return m.sources.Name(id)
 	}
@@ -541,6 +529,12 @@ func (m *Model) sourceName(id source.ID) string {
 
 // sourceMark 返回列表行短标记；未知音源用 ? 兜底。
 func (m *Model) sourceMark(id source.ID) string {
+	if m.isDaemonClient() {
+		if info, ok := m.sourceInfo(id); ok && info.Mark != "" {
+			return info.Mark
+		}
+		return "?"
+	}
 	if m.sources != nil {
 		return m.sources.Mark(id)
 	}
@@ -549,31 +543,22 @@ func (m *Model) sourceMark(id source.ID) string {
 
 func (m *Model) shutdown() {
 	if m.isDaemonClient() {
-		// 关窗不断音：薄客户端退出只断开事件流订阅，不停止后台 zero daemon 播放。
+		// 关窗不断音：薄客户端退出只断开事件流订阅，不停止后台 zero daemon 播放与任务。
 		m.closeBrowse()
 		m.closeContent()
-		m.cancelDownloads()
-		if m.syncMgr != nil {
-			m.syncMgr.Close()
-		}
 		m.daemon.Close()
 		return
 	}
-	m.cancelPlaybackRequest("shutdown")
+	m.releasePlaybackResolver()
 	m.closeBrowse()
 	m.closeContent()
 	m.cancelDownloads()
 	m.persistQueue()
-	m.stopActivity()
 	if m.syncMgr != nil {
 		m.syncMgr.Close()
 	}
-	if m.sys != nil {
-		m.sys.Close()
-		m.sys = nil
-	}
-	if m.engine != nil {
-		_ = m.engine.Close()
+	if closer, ok := m.engine.(io.Closer); ok {
+		_ = closer.Close()
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -69,7 +70,9 @@ type rpcLibraryTrack struct {
 	Artist        string         `json:"artist"`
 	Album         string         `json:"album"`
 	DurationMS    int64          `json:"duration_ms"`
+	Cover         string         `json:"cover,omitempty"`
 	PartCount     int            `json:"part_count,omitempty"`
+	Hidden        bool           `json:"hidden,omitempty"`
 	TrackRef      rpcLibrarySong `json:"track_ref"`
 }
 
@@ -89,6 +92,7 @@ func libraryTrack(song store.Song) rpcLibraryTrack {
 		Artist:        song.Artist,
 		Album:         song.Album,
 		DurationMS:    int64(song.Duration) * 1000,
+		Cover:         song.Cover,
 		PartCount:     song.PartCount,
 		TrackRef: rpcLibrarySong{
 			Source:     source.ID(song.Source),
@@ -122,9 +126,11 @@ type rpcLibraryPlaylist struct {
 	Kind         string `json:"kind"`
 	Source       string `json:"source,omitempty"`
 	RemoteID     string `json:"remote_id,omitempty"`
+	RootPath     string `json:"root_path,omitempty"`
 	Count        int    `json:"count"`
 	Frozen       bool   `json:"frozen"`
 	SyncExcluded bool   `json:"sync_excluded"`
+	ReadOnly     bool   `json:"read_only,omitempty"`
 	ScanStatus   string `json:"scan_status,omitempty"`
 }
 
@@ -135,6 +141,7 @@ func libraryPlaylist(p store.Playlist) rpcLibraryPlaylist {
 		Kind:         p.Kind,
 		Source:       p.Source,
 		RemoteID:     p.RemoteID,
+		RootPath:     p.RootPath,
 		Count:        p.Count,
 		Frozen:       p.Frozen,
 		SyncExcluded: p.SyncExcluded,
@@ -145,9 +152,12 @@ func libraryPlaylist(p store.Playlist) rpcLibraryPlaylist {
 type rpcLibraryParams struct {
 	rpcLibrarySelection
 	ID          string             `json:"id"`
+	SongID      string             `json:"song_id"`
 	Title       string             `json:"title"`
 	Kind        string             `json:"kind"`
 	Local       bool               `json:"local_only"`
+	Refresh     bool               `json:"refresh"`
+	Force       bool               `json:"force"`
 	Refs        []string           `json:"refs"`
 	Source      string             `json:"source"`
 	Write       bool               `json:"write"`
@@ -231,7 +241,7 @@ func (d *Daemon) handleLibraryRPC(req control.Invocation) {
 	case "source.open_link":
 		res, err := d.handleSourceOpenLink(ctx, p.Text)
 		req.Respond(res, libraryRPCError(err))
-	case "library.create", "library.rename", "library.delete", "library.refresh", "library.refs.set", "library.import_remote", "library.import_browse", "library.unlock":
+	case "library.create", "library.rename", "library.delete", "library.refresh", "library.remove_song", "library.refs.set", "library.import_remote", "library.import_browse", "library.unlock":
 		res, changes, err := runLibraryMutation(ctx, req.Method, p, svc)
 		d.emitLibraryChanges(changes)
 		if err != nil {
@@ -239,6 +249,9 @@ func (d *Daemon) handleLibraryRPC(req control.Invocation) {
 			return
 		}
 		req.Respond(res, nil)
+	case "library.song.get":
+		res, err := d.queryLibrarySongGet(p, svc)
+		req.Respond(res, libraryRPCError(err))
 	default:
 		res, err := queryLibrary(ctx, req.Method, p, svc)
 		req.Respond(res, libraryRPCError(err))
@@ -249,12 +262,20 @@ func validateLibraryRPC(method string, p rpcLibraryParams) *control.RPCError {
 	id := p.playlistID()
 	switch method {
 	case "library.songs":
-		if !p.Sample && strings.TrimSpace(id) == "" {
+		if !p.Sample && strings.TrimSpace(id) == "" && strings.TrimSpace(p.Source) != "local" {
 			return control.InvalidParams("缺少 playlist_id（或传 sample=true 从全库抽样）")
 		}
 	case "library.refs", "library.rename", "library.delete", "library.refresh", "library.refs.set", "library.unlock":
 		if strings.TrimSpace(id) == "" {
 			return control.InvalidParams("缺少 playlist_id")
+		}
+	case "library.remove_song":
+		if strings.TrimSpace(id) == "" || strings.TrimSpace(p.SongID) == "" {
+			return control.InvalidParams("缺少 playlist_id 或 song_id")
+		}
+	case "library.song.get":
+		if strings.TrimSpace(p.SongID) == "" {
+			return control.InvalidParams("缺少 song_id")
 		}
 	}
 	switch method {
@@ -339,12 +360,15 @@ func queryLibrary(ctx context.Context, method string, p rpcLibraryParams, svc *a
 	switch method {
 	case "library.playlists", "library.refs":
 		var playlists []store.Playlist
+		var warn error
 		var err error
 		if method == "library.refs" {
 			id := p.playlistID()
 			if _, err = st.Playlist(id); err == nil {
 				playlists, err = st.MixinRefs(id)
 			}
+		} else if p.Refresh {
+			playlists, warn, err = svc.Playlists(ctx)
 		} else {
 			playlists, err = st.ListPlaylists()
 		}
@@ -352,9 +376,13 @@ func queryLibrary(ctx context.Context, method string, p rpcLibraryParams, svc *a
 		for _, playlist := range playlists {
 			out = append(out, libraryPlaylist(playlist))
 		}
-		return map[string]any{"playlists": out}, err
+		resp := map[string]any{"playlists": out}
+		if warn != nil {
+			resp["warning"] = warn.Error()
+		}
+		return resp, err
 	case "library.songs", "search.local":
-		return queryLibrarySongs(st, method, p)
+		return queryLibrarySongs(ctx, svc, method, p)
 	case "library.remote":
 		var playlists []source.Playlist
 		var err error
@@ -380,6 +408,7 @@ func queryLibrary(ctx context.Context, method string, p rpcLibraryParams, svc *a
 				RemoteID: playlist.RemoteID,
 				Count:    playlist.Count,
 				Kind:     "remote",
+				ReadOnly: playlist.ReadOnly,
 			})
 		}
 		return map[string]any{"playlists": out}, nil
@@ -456,7 +485,84 @@ func (d *Daemon) handleSourceOpenLink(ctx context.Context, text string) (any, er
 	return map[string]any{"matched": false, "kind": "unknown"}, nil
 }
 
-func queryLibrarySongs(st *store.Store, method string, p rpcLibraryParams) (any, error) {
+func (d *Daemon) queryLibrarySongGet(p rpcLibraryParams, svc *app.Service) (any, error) {
+	songID := strings.TrimSpace(p.SongID)
+	st := svc.Store()
+	song, err := st.Song(songID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			snap := d.session.Snapshot().Player
+			if snap.Current != nil && store.NormalizeSong(*snap.Current).ID == songID {
+				song = *snap.Current
+				err = nil
+			} else {
+				for _, q := range snap.Queue {
+					if store.NormalizeSong(q).ID == songID {
+						song = q
+						err = nil
+						break
+					}
+				}
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	song = store.NormalizeSong(song)
+	downloadPath, downloaded := svc.DownloadedPath(song.ID)
+	localPath := resolveSongLocalPath(st, song, downloadPath)
+	customTitle := strings.TrimSpace(song.CustomTitle)
+	if customTitle == "" {
+		customTitle = svc.CustomTitle(song.ID)
+	}
+	return map[string]any{
+		"song":          rpcSongInfo(song),
+		"track":         libraryTrack(song),
+		"custom_title":  customTitle,
+		"local_path":    localPath,
+		"downloaded":    downloaded,
+		"download_path": downloadPath,
+	}, nil
+}
+
+func resolveSongLocalPath(st *store.Store, song store.Song, downloadPath string) string {
+	if st != nil && song.ID != "" {
+		if files, err := st.LibraryFilesBySong(song.ID); err == nil {
+			for _, f := range files {
+				if p := strings.TrimSpace(f.Path); p != "" {
+					return p
+				}
+			}
+		}
+		if files, err := st.LibraryFilesBySongAll(song.ID); err == nil {
+			for _, f := range files {
+				if p := strings.TrimSpace(f.Path); p != "" {
+					return p
+				}
+			}
+		}
+	}
+	if p := strings.TrimSpace(downloadPath); p != "" {
+		return p
+	}
+	if st != nil && song.ID != "" {
+		if dl, err := st.Download(song.ID); err == nil {
+			if p := strings.TrimSpace(dl.Path); p != "" {
+				return p
+			}
+		}
+	}
+	if song.Source == "local" {
+		if ext := strings.TrimSpace(song.ExternalID()); ext != "" && filepath.IsAbs(ext) {
+			return ext
+		}
+	}
+	return ""
+}
+
+func queryLibrarySongs(ctx context.Context, svc *app.Service, method string, p rpcLibraryParams) (any, error) {
+	st := svc.Store()
 	id := p.playlistID()
 	limit := p.Limit
 	if limit == 0 {
@@ -476,6 +582,15 @@ func queryLibrarySongs(st *store.Store, method string, p rpcLibraryParams) (any,
 		res["sampled"] = true
 		return res, nil
 	}
+	if method == "library.songs" && id == "" && strings.TrimSpace(p.Source) == "local" {
+		songs, err := svc.LocalSongs()
+		if err != nil {
+			return nil, err
+		}
+		total := len(songs)
+		offset := min(p.Offset, total)
+		return librarySongPage(songs[offset:min(offset+limit, total)], total, offset, limit, p.Compact), nil
+	}
 	var songs []store.Song
 	var total int
 	var err error
@@ -483,6 +598,14 @@ func queryLibrarySongs(st *store.Store, method string, p rpcLibraryParams) (any,
 		playlist, readErr := st.Playlist(id)
 		if readErr != nil {
 			return nil, readErr
+		}
+		if method == "library.songs" && p.Force {
+			if _, prepErr := svc.PreparePlaylist(ctx, playlist, true); prepErr != nil {
+				return nil, prepErr
+			}
+			if refreshed, rerr := st.Playlist(id); rerr == nil {
+				playlist = refreshed
+			}
 		}
 		if method == "library.songs" && playlist.Kind != "mixin" {
 			total, err = st.CountPlaylistSongs(playlist.ID)

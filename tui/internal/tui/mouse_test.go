@@ -10,49 +10,49 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sheyiyuan/zero-beat/core/lyrics"
+	"github.com/sheyiyuan/zero-beat/core/media"
 	"github.com/sheyiyuan/zero-beat/core/player"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
-	"github.com/sheyiyuan/zero-beat/tui/internal/audio"
 	"github.com/sheyiyuan/zero-beat/tui/internal/keymap"
 )
 
 type mouseFakeEngine struct {
-	state  audio.State
-	events chan audio.Event
+	state  media.State
+	events chan media.Event
 }
 
-func newMouseFakeEngine(state audio.State) *mouseFakeEngine {
-	return &mouseFakeEngine{state: state, events: make(chan audio.Event)}
+func newMouseFakeEngine(state media.State) *mouseFakeEngine {
+	return &mouseFakeEngine{state: state, events: make(chan media.Event)}
 }
 
-func (f *mouseFakeEngine) Events() <-chan audio.Event { return f.events }
-func (f *mouseFakeEngine) State() audio.State         { return f.state }
+func (f *mouseFakeEngine) Events() <-chan media.Event { return f.events }
+func (f *mouseFakeEngine) State() media.State         { return f.state }
 func (f *mouseFakeEngine) SetVolume(float64)          {}
 func (f *mouseFakeEngine) SetCompensationDB(float64)  {}
 func (f *mouseFakeEngine) SetAutoGain(bool)           {}
 func (f *mouseFakeEngine) AutoGainSupported() bool    { return true }
-func (f *mouseFakeEngine) Pause()                     { f.state = audio.StatePaused }
-func (f *mouseFakeEngine) Resume()                    { f.state = audio.StatePlaying }
-func (f *mouseFakeEngine) Stop()                      { f.state = audio.StateIdle }
+func (f *mouseFakeEngine) Pause()                     { f.state = media.StatePaused }
+func (f *mouseFakeEngine) Resume()                    { f.state = media.StatePlaying }
+func (f *mouseFakeEngine) Stop()                      { f.state = media.StateIdle }
 func (f *mouseFakeEngine) Position() time.Duration    { return 0 }
 func (f *mouseFakeEngine) Duration() time.Duration    { return 0 }
-func (f *mouseFakeEngine) CurrentStream() audio.Stream {
-	return audio.Stream{URL: "http://example.test/stream", ExpiresAt: time.Now().Add(time.Hour)}
+func (f *mouseFakeEngine) CurrentStream() media.Stream {
+	return media.Stream{URL: "http://example.test/stream", ExpiresAt: time.Now().Add(time.Hour)}
 }
 func (f *mouseFakeEngine) Seek(context.Context, time.Duration) error { return nil }
-func (f *mouseFakeEngine) PlayAt(context.Context, audio.Stream, time.Duration) error {
-	f.state = audio.StatePlaying
+func (f *mouseFakeEngine) PlayAt(context.Context, media.Stream, time.Duration) error {
+	f.state = media.StatePlaying
 	return nil
 }
 
 func TestPlaybackIconShowsAction(t *testing.T) {
 	m := fixtureModel()
-	m.state = audio.StatePlaying
+	m.state = media.StatePlaying
 	if got := m.playbackIcon(); got != "⏸" {
 		t.Fatalf("播放中应显示暂停按钮，实际 %q", got)
 	}
-	m.state = audio.StatePaused
+	m.state = media.StatePaused
 	if got := m.playbackIcon(); got != "▶" {
 		t.Fatalf("暂停时应显示播放按钮，实际 %q", got)
 	}
@@ -68,28 +68,28 @@ func TestViewEnablesMouse(t *testing.T) {
 func TestMouseClickPlaybackButtonToggles(t *testing.T) {
 	m := fixtureModel()
 	m.engine = nil
-	m.pc = player.New(newMouseFakeEngine(audio.StatePlaying), nil)
+	m.pc = player.New(newMouseFakeEngine(media.StatePlaying), nil)
 
 	updated, _ := m.Update(tea.MouseClickMsg{X: 1, Y: m.height - 3, Button: tea.MouseLeft})
 	mm := updated.(*Model)
-	if mm.state != audio.StatePaused {
+	if mm.state != media.StatePaused {
 		t.Fatalf("点击播放中按钮后应暂停，实际 %v", mm.state)
 	}
 
 	updated, _ = mm.Update(tea.MouseClickMsg{X: 1, Y: mm.height - 3, Button: tea.MouseLeft})
 	mm = updated.(*Model)
-	if mm.state != audio.StatePlaying {
+	if mm.state != media.StatePlaying {
 		t.Fatalf("再次点击应继续播放，实际 %v", mm.state)
 	}
 }
 
 func TestMouseClickOutsideButtonDoesNotToggle(t *testing.T) {
 	m := fixtureModel()
-	m.pc = player.New(newMouseFakeEngine(audio.StatePlaying), nil)
+	m.pc = player.New(newMouseFakeEngine(media.StatePlaying), nil)
 
 	updated, _ := m.Update(tea.MouseClickMsg{X: 40, Y: m.height - 3, Button: tea.MouseLeft})
 	mm := updated.(*Model)
-	if mm.state != audio.StatePlaying {
+	if mm.state != media.StatePlaying {
 		t.Fatalf("点击标题区域不应切换播放状态，实际 %v", mm.state)
 	}
 }
@@ -237,7 +237,7 @@ func TestMouseRightClickPlaylistOpensContextMenu(t *testing.T) {
 
 func TestMouseClickLyricFocusesAndDoubleClickSeeks(t *testing.T) {
 	m := fixtureModel()
-	m.pc = player.New(newMouseFakeEngine(audio.StatePlaying), nil)
+	m.pc = player.New(newMouseFakeEngine(media.StatePlaying), nil)
 	m.position = 0
 	m.view = viewLyrics
 	m.lyricLoaded = true

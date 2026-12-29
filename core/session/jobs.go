@@ -68,6 +68,10 @@ func (f *Features) Downloads(ctx context.Context) ([]store.DownloadEntry, error)
 	return feature(f, ctx, func(context.Context) ([]store.DownloadEntry, error) { return f.s.svc.Downloads() })
 }
 func (f *Features) DownloadSelection(ctx context.Context, in Selection, force bool) (BatchResult, error) {
+	return f.DownloadSelectionWithQuality(ctx, in, nil, force)
+}
+
+func (f *Features) DownloadSelectionWithQuality(ctx context.Context, in Selection, optQuality *source.Quality, force bool) (BatchResult, error) {
 	return feature(f, ctx, func(ctx context.Context) (BatchResult, error) {
 		out := BatchResult{Succeeded: []string{}, Skipped: []string{}, Failed: []BatchItem{}}
 		songs, err := f.selection(ctx, in)
@@ -75,6 +79,9 @@ func (f *Features) DownloadSelection(ctx context.Context, in Selection, force bo
 			return out, err
 		}
 		quality := f.s.svc.Preferences().Quality
+		if optQuality != nil {
+			quality = *optQuality
+		}
 		for _, song := range songs {
 			if song.Source == "local" {
 				out.Skipped = append(out.Skipped, song.ID)
@@ -86,7 +93,11 @@ func (f *Features) DownloadSelection(ctx context.Context, in Selection, force bo
 					continue
 				}
 			}
-			_, added := f.downloads.Add(song, song.Title, downloader.Job{Quality: int(quality), Force: force})
+			title := strings.TrimSpace(song.Title)
+			if title == "" {
+				title = song.ExternalID()
+			}
+			_, added := f.downloads.Add(song, title, downloader.Job{Quality: int(quality), Force: force})
 			if added {
 				out.Succeeded = append(out.Succeeded, song.ID)
 			} else {
@@ -102,14 +113,22 @@ func (f *Features) DownloadAction(ctx context.Context, action string, id int, so
 	_, err := feature(f, ctx, func(context.Context) (bool, error) {
 		switch action {
 		case "cancel":
-			if !f.downloads.Cancel(id) {
+			var ok bool
+			if id > 0 {
+				ok = f.downloads.Cancel(id)
+			} else if songID != "" {
+				ok = f.downloads.CancelSong(songID)
+			}
+			if !ok {
 				return false, ErrNotFound
 			}
 		case "retry":
 			found := false
 			for _, t := range f.downloads.Tasks() {
-				if t.ID == id && t.State == downloader.Failed {
-					f.downloads.Remove(id)
+				matchID := id > 0 && t.ID == id
+				matchSong := id <= 0 && songID != "" && t.Song.ID == songID
+				if (matchID || matchSong) && t.State == downloader.Failed {
+					f.downloads.Remove(t.ID)
 					f.downloads.Add(t.Song, t.Title, t.Job)
 					found = true
 					break
@@ -119,8 +138,31 @@ func (f *Features) DownloadAction(ctx context.Context, action string, id int, so
 				return false, ErrNotFound
 			}
 			f.downloads.Start()
+		case "retry_all":
+			requeued := false
+			for _, t := range f.downloads.Tasks() {
+				if t.State == downloader.Failed {
+					f.downloads.Remove(t.ID)
+					f.downloads.Add(t.Song, t.Title, t.Job)
+					requeued = true
+				}
+			}
+			if requeued {
+				f.downloads.Start()
+			}
 		case "remove_task":
-			f.downloads.Remove(id)
+			if id > 0 {
+				f.downloads.Remove(id)
+			} else if songID != "" {
+				for _, t := range f.downloads.Tasks() {
+					if t.Song.ID == songID {
+						f.downloads.Remove(t.ID)
+						break
+					}
+				}
+			}
+		case "clear_finished":
+			f.downloads.ClearFinished()
 		case "cancel_all":
 			f.downloads.CancelAll()
 		case "remove_record", "delete_file":
@@ -249,12 +291,29 @@ func (f *Features) SyncStatus(ctx context.Context) (coresync.Status, error) {
 	return feature(f, ctx, func(context.Context) (coresync.Status, error) { return f.syncer.Status(), nil })
 }
 
+func (f *Features) SyncArchiveDir() string {
+	if f == nil || f.syncer == nil {
+		return ""
+	}
+	return f.syncer.Client().ArchiveDir()
+}
+
 type SyncInput struct {
 	Remote, Branch, Passphrase, Token, TxID, Entity, Choice string
 	Auto, Accounts                                          bool
 }
 
 func (f *Features) SyncAction(ctx context.Context, action string, in SyncInput) (Work, error) {
+	switch action {
+	case "join":
+		action = "init"
+	case "test":
+		action = "probe"
+	case "sync":
+		action = "now"
+	case "rotate":
+		action = "passphrase"
+	}
 	return f.startWork(ctx, action, func(ctx context.Context) error {
 		client := f.syncer.Client()
 		switch action {
@@ -280,6 +339,13 @@ func (f *Features) SyncAction(ctx context.Context, action string, in SyncInput) 
 			return err
 		case "forget":
 			return client.ForgetKey()
+		case "mode":
+			st := client.Status()
+			next, ok := coresync.ToggleRemoteScheme(st.Remote)
+			if !ok {
+				return fmt.Errorf("当前地址无法自动转换，请手动填写 SSH 或 HTTPS 地址")
+			}
+			return client.Configure(next, st.Branch, st.Auto)
 		case "choice":
 			return client.SaveChoice(in.TxID, in.Entity, coresync.Choice(in.Choice))
 		case "resolve":

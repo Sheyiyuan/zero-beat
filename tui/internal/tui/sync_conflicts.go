@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -11,6 +12,22 @@ import (
 )
 
 func (m *Model) loadConflictsCmd() tea.Cmd {
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), daemonRPCTimeout)
+			defer cancel()
+			res, err := client.SyncConflicts(ctx)
+			if err != nil {
+				return syncConflictsMsg{err: err}
+			}
+			if !res.HasConflicts || len(res.Entities) == 0 {
+				return syncConflictsMsg{err: os.ErrNotExist}
+			}
+			idx, choices := res.toConflictIndex()
+			return syncConflictsMsg{index: idx, choices: choices}
+		}
+	}
 	mgr := m.syncMgr
 	return func() tea.Msg {
 		index, err := mgr.Client().Conflicts()
@@ -19,7 +36,14 @@ func (m *Model) loadConflictsCmd() tea.Cmd {
 }
 
 func (m *Model) applyConflictsCmd() tea.Cmd {
-	if m.syncMgr == nil || m.syncConflicts.TxID == "" {
+	if m.syncConflicts.TxID == "" {
+		return nil
+	}
+	if m.isDaemonClient() {
+		m.syncBusy = true
+		return m.daemonResolveConflictsCmd(m.syncConflicts.TxID, m.syncConflicts.Entities, m.syncChoices)
+	}
+	if m.syncMgr == nil {
 		return nil
 	}
 	choices := make(map[string]syncpkg.Choice, len(m.syncChoices))

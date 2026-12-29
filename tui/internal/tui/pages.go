@@ -412,7 +412,7 @@ func init() {
 		viewDownloads: {
 			name: "下载",
 			onEnter: func(m *Model) tea.Cmd {
-				if m.downloads != nil {
+				if !m.isDaemonClient() && m.downloads != nil {
 					m.downloads.ClearFinished()
 				}
 				if !m.downloadsBusy {
@@ -466,7 +466,7 @@ func init() {
 			onEnter: func(m *Model) tea.Cmd {
 				m.syncEdit = ""
 				m.syncInput = ""
-				if m.syncMgr == nil {
+				if !m.syncAvailable() {
 					m.syncStatus = m.emptySyncStatus()
 					return nil
 				}

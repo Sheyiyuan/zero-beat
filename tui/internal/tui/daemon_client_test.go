@@ -17,7 +17,6 @@ import (
 	"github.com/sheyiyuan/zero-beat/core/session"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
-	"github.com/sheyiyuan/zero-beat/tui/internal/audio"
 )
 
 type testDaemonEngine struct {
@@ -311,7 +310,8 @@ func runSyncSubCmd(m *Model, cmd tea.Cmd) {
 	select {
 	case msg := <-done:
 		switch msg := msg.(type) {
-		case daemonQueueMsg, daemonSnapshotMsg, daemonRPCResultMsg, daemonEventMsg, daemonResyncMsg:
+		case daemonQueueMsg, daemonSnapshotMsg, daemonRPCResultMsg, daemonEventMsg, daemonResyncMsg,
+			daemonDownloadTasksMsg, downloadsMsg, syncStatusMsg:
 			m.Update(msg)
 		case tea.BatchMsg:
 			for _, sub := range msg {
@@ -359,7 +359,7 @@ func TestDaemonClientAttachSnapshotAndControls(t *testing.T) {
 	if m.current == nil || m.current.ID != s1.ID {
 		t.Fatalf("expected attached current=%s, got %+v", s1.ID, m.current)
 	}
-	if m.state != audio.StatePlaying {
+	if m.state != media.StatePlaying {
 		t.Fatalf("expected attached state=playing, got %v", m.state)
 	}
 	if len(m.queue) != 1 || m.queue[0].ID != s1.ID {
@@ -447,7 +447,7 @@ func TestDaemonClientExternalSeekAndLyricSync(t *testing.T) {
 	m.keys = defaultKeys
 	_, cmd := m.Update(keyPress("", tea.KeyHome))
 	if cmd == nil || m.position != 0 || m.lyricIdx != 0 || m.lyricFocus != 0 {
-		t.Fatalf("restart should reset the position and lyrics: %+v", m.controlSnapshot())
+		t.Fatalf("restart should reset the position and lyrics: %+v", m.playerState())
 	}
 	m.Update(cmd())
 	var snap daemonPlayerState
@@ -461,18 +461,17 @@ func TestDaemonClientExternalSeekAndLyricSync(t *testing.T) {
 
 func TestDaemonRestartKeyPausedClip(t *testing.T) {
 	m := fixtureModel()
-	m.store = openFeatureStore(t)
+	m.store = nil
+	m.sources = nil
 	m.daemon = NewDaemonClient(t.TempDir())
 	t.Cleanup(m.daemon.Close)
-	m.state = audio.StatePaused
+	m.state = media.StatePaused
 	clip := store.Clip{StartMS: 12345, EndMS: 60000}
-	if err := m.store.SetClip(m.current.ID, clip); err != nil {
-		t.Fatal(err)
-	}
+	m.Update(daemonClipLoadedMsg{songID: m.current.ID, clip: clip})
 
 	_, cmd := m.Update(keyPress("", tea.KeyHome))
-	if cmd == nil || m.position.Milliseconds() != clip.StartMS || m.daemonPosBase != m.position || m.state != audio.StatePaused {
-		t.Fatalf("TUI 应请求跳转并立即定位到已保存的片段起点，保持暂停: %+v", m.controlSnapshot())
+	if cmd == nil || m.position.Milliseconds() != clip.StartMS || m.daemonPosBase != m.position || m.state != media.StatePaused {
+		t.Fatalf("TUI 应请求跳转并立即定位到已保存的片段起点，保持暂停: %+v", m.playerState())
 	}
 }
 
@@ -510,7 +509,7 @@ func TestDaemonClientDetachKeepsPlayingAndReattach(t *testing.T) {
 
 	// Re-attach TUI #2 seamlessly.
 	m2, _ := attachTestTUI(t, dir, st, reg)
-	if m2.current == nil || m2.current.ID != s1.ID || m2.state != audio.StatePlaying {
+	if m2.current == nil || m2.current.ID != s1.ID || m2.state != media.StatePlaying {
 		t.Fatalf("expected TUI #2 to seamlessly attach to playing %s, got state=%v current=%+v", s1.ID, m2.state, m2.current)
 	}
 }
@@ -533,9 +532,9 @@ func TestDaemonClientMultiTUIConcurrentAttach(t *testing.T) {
 
 	// Both TUI #1 and TUI #2 observe the live track, playing state, and shuffle mode.
 	waitForDaemonCondition(t, m1, c1, 2*time.Second, func() bool {
-		return m1.current != nil && m1.current.ID == s1.ID && m1.state == audio.StatePlaying && m1.mode == modeShuffle
+		return m1.current != nil && m1.current.ID == s1.ID && m1.state == media.StatePlaying && m1.mode == modeShuffle
 	})
 	waitForDaemonCondition(t, m2, c2, 2*time.Second, func() bool {
-		return m2.current != nil && m2.current.ID == s1.ID && m2.state == audio.StatePlaying && m2.mode == modeShuffle
+		return m2.current != nil && m2.current.ID == s1.ID && m2.state == media.StatePlaying && m2.mode == modeShuffle
 	})
 }

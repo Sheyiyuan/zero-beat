@@ -45,6 +45,16 @@ const (
 	EventTaskChanged = "task.changed"
 	// EventActivePlaylistChanged 在播放队列关联的歌单变更时广播（保留历史命名）。
 	EventActivePlaylistChanged = "active_playlist_changed"
+	// EventAuthChanged 在音源账号登录、登出、续期或热重载后广播。
+	EventAuthChanged = "auth.changed"
+	// EventLyricsChanged 在歌词绑定、解绑、偏移或片段保存变更后广播。
+	EventLyricsChanged = "lyrics.changed"
+	// EventDownloadChanged 在下载队列、进度、完成或记录变更后广播。
+	EventDownloadChanged = "download.changed"
+	// EventSyncChanged 在云同步配置、状态、冲突或任务结果变更后广播。
+	EventSyncChanged = "sync.changed"
+	// EventSettingsChanged 在通用客户端或偏好设置变更时广播。
+	EventSettingsChanged = "settings.changed"
 )
 
 // Event 是运行中实例记录的一次播放器或控制面变化。

@@ -186,11 +186,6 @@ func (m *Model) qrLinesFor(h int) []string {
 
 func (m *Model) renderLogin(h int) []string {
 	name := m.sourceName(m.loginSource)
-	if m.sources != nil {
-		if src := m.sources.Get(m.loginSource); src != nil {
-			name = src.Name()
-		}
-	}
 	accounts := m.accountStatusLines()
 	panelTitle := st.muted.Render(" 账户 · 多音源 · " + m.firstKey(keymap.Source) + " 切换登录源")
 
@@ -335,26 +330,11 @@ func (m *Model) renderLoggedIn(h int, u source.User, sourceName string) []string
 
 // accountStatusLines 同时列出两个平台的登录状态，不随当前扫码源切换而隐藏。
 func (m *Model) accountStatusLines() []string {
-	var ids []source.ID
-	if m.sources != nil {
-		ids = m.sources.AccountIDs()
-	}
+	ids := m.accountSourceIDs()
 	out := make([]string, 0, len(ids))
 	for _, id := range ids {
 		name := m.sourceName(id)
-		var src source.Source
-		if m.sources != nil {
-			src = m.sources.Get(id)
-			if src != nil {
-				name = src.Name()
-			}
-		}
-		u, known := m.users[id]
-		logged := u.LoggedIn
-		if !known && src != nil {
-			logged = src.LoggedIn()
-			u = src.User()
-		}
+		u, logged := m.userFor(id)
 		marker := "  "
 		if id == m.loginSource {
 			marker = "▶ "

@@ -17,9 +17,9 @@ import (
 	"github.com/sheyiyuan/zero-beat/core/app"
 	"github.com/sheyiyuan/zero-beat/core/lrclib"
 	"github.com/sheyiyuan/zero-beat/core/lyrics"
+	"github.com/sheyiyuan/zero-beat/core/media"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
-	"github.com/sheyiyuan/zero-beat/tui/internal/audio"
 	"github.com/sheyiyuan/zero-beat/tui/internal/keymap"
 )
 
@@ -35,7 +35,7 @@ func TestQueueRestorePreservesPosition(t *testing.T) {
 	m := fixtureModel()
 	m.current = nil
 	m.queue = nil
-	m.state = audio.StateIdle
+	m.state = media.StateIdle
 	songs := threeSongQueue()
 
 	updated, _ := m.Update(queueRestoredMsg{songs: songs, index: 1, position: 90 * time.Second})
@@ -46,7 +46,7 @@ func TestQueueRestorePreservesPosition(t *testing.T) {
 	if mm.position != 90*time.Second || mm.resumeAt != 90*time.Second {
 		t.Fatalf("断点未恢复: position=%v resumeAt=%v", mm.position, mm.resumeAt)
 	}
-	if mm.state != audio.StatePaused {
+	if mm.state != media.StatePaused {
 		t.Fatalf("恢复后应处于暂停态，实际 %v", mm.state)
 	}
 	if mm.queueIdx != 1 || mm.queueCursor != 1 {
@@ -179,10 +179,10 @@ func TestRestartKeyAcrossViews(t *testing.T) {
 
 			m.Update(keyPress("", tea.KeyHome))
 			if m.current == nil || m.current.ID != current || m.queueIdx != 0 || m.queueCursor != 1 {
-				t.Fatalf("从头播放不应切歌或移动队列光标: %+v", m.controlSnapshot())
+				t.Fatalf("从头播放不应切歌或移动队列光标: %+v", m.playerState())
 			}
-			if m.position != 0 || m.state != audio.StatePlaying || m.lyricIdx != 0 || m.lyricFocus != 0 {
-				t.Fatalf("应从头播放并同步歌词: %+v, 歌词=%d/%d", m.controlSnapshot(), m.lyricIdx, m.lyricFocus)
+			if m.position != 0 || m.state != media.StatePlaying || m.lyricIdx != 0 || m.lyricFocus != 0 {
+				t.Fatalf("应从头播放并同步歌词: %+v, 歌词=%d/%d", m.playerState(), m.lyricIdx, m.lyricFocus)
 			}
 		})
 	}
@@ -190,11 +190,11 @@ func TestRestartKeyAcrossViews(t *testing.T) {
 
 func TestRestartKeyPausedClip(t *testing.T) {
 	m := fixtureModel()
-	m.state, m.resumeAt = audio.StatePaused, m.position
+	m.state, m.resumeAt = media.StatePaused, m.position
 	m.setActiveClip(m.current.ID, store.Clip{StartMS: 12345, EndMS: 60000})
 	m.Update(keyPress("", tea.KeyHome))
-	if m.position != 12345*time.Millisecond || m.resumeAt != m.position || m.state != audio.StatePaused {
-		t.Fatalf("暂停时应只把断点移到片段起点: %+v, 断点=%v", m.controlSnapshot(), m.resumeAt)
+	if m.position != 12345*time.Millisecond || m.resumeAt != m.position || m.state != media.StatePaused {
+		t.Fatalf("暂停时应只把断点移到片段起点: %+v, 断点=%v", m.playerState(), m.resumeAt)
 	}
 	if !strings.Contains(m.note.text, "片段起点") {
 		t.Fatalf("应提示已回到片段起点: %q", m.note.text)
@@ -203,15 +203,15 @@ func TestRestartKeyPausedClip(t *testing.T) {
 
 func TestRestartKeyWithoutTrackOrWhileBuffering(t *testing.T) {
 	m := fixtureModel()
-	m.current, m.state = nil, audio.StateIdle
+	m.current, m.state = nil, media.StateIdle
 	before := m.position
-	if _, cmd := m.Update(keyPress("", tea.KeyHome)); cmd != nil || m.current != nil || m.position != before || m.state != audio.StateIdle {
-		t.Fatalf("没有当前曲目时不应起播队列或跳转: %+v", m.controlSnapshot())
+	if _, cmd := m.Update(keyPress("", tea.KeyHome)); cmd != nil || m.current != nil || m.position != before || m.state != media.StateIdle {
+		t.Fatalf("没有当前曲目时不应起播队列或跳转: %+v", m.playerState())
 	}
 
-	m.current, m.state, m.awaitingStream = &m.queue[0], audio.StateBuffering, true
+	m.current, m.state, m.awaitingStream = &m.queue[0], media.StateBuffering, true
 	if _, cmd := m.Update(keyPress("", tea.KeyHome)); cmd != nil || m.position != before || !strings.Contains(m.note.text, "缓冲") {
-		t.Fatalf("缓冲时应保留进度并提示: %+v", m.controlSnapshot())
+		t.Fatalf("缓冲时应保留进度并提示: %+v", m.playerState())
 	}
 }
 
@@ -251,7 +251,7 @@ func TestRestartFromPalette(t *testing.T) {
 	m.Update(tea.PasteMsg{Content: "从头播放"})
 	m.Update(keyPress("", tea.KeyEnter))
 	if m.palette != nil || m.position != 0 {
-		t.Fatalf("命令面板应能搜索并执行从头播放: %+v", m.controlSnapshot())
+		t.Fatalf("命令面板应能搜索并执行从头播放: %+v", m.playerState())
 	}
 }
 
@@ -590,7 +590,7 @@ func TestStartStreamClearsAwaiting(t *testing.T) {
 	if m.awaitingStream {
 		t.Fatal("起播后应清除等待标记")
 	}
-	if m.state != audio.StatePlaying || m.position != 5*time.Second || m.current == nil {
+	if m.state != media.StatePlaying || m.position != 5*time.Second || m.current == nil {
 		t.Fatalf("起播状态不符: state=%v pos=%v current=%+v", m.state, m.position, m.current)
 	}
 }
@@ -987,7 +987,7 @@ func TestOrderedModeStopsAtBothEnds(t *testing.T) {
 
 	last := len(m.queue) - 1
 	m.queueIdx = last
-	m.state = audio.StatePlaying
+	m.state = media.StatePlaying
 	if cmd := m.advance(); cmd != nil {
 		t.Fatal("顺序模式队尾不应起播下一首")
 	}
@@ -999,7 +999,7 @@ func TestOrderedModeStopsAtBothEnds(t *testing.T) {
 	}
 
 	// 自然播完才提示队尾。
-	m.state = audio.StateEnded
+	m.state = media.StateEnded
 	if cmd := m.advance(); cmd != nil {
 		t.Fatal("播完后不应起播下一首")
 	}

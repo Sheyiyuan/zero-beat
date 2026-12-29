@@ -14,14 +14,16 @@ import (
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
 	syncpkg "github.com/sheyiyuan/zero-beat/core/sync"
-	"github.com/sheyiyuan/zero-beat/tui/internal/audio"
-	"github.com/sheyiyuan/zero-beat/tui/internal/control"
 )
 
 // Update 处理消息。
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	previousSettings := m.playbackSettings()
-	defer func() { m.recordSettingsChanges(previousSettings) }()
+	if cmd, handled := m.handleDaemonFeatureMsg(msg); handled {
+		return m, cmd
+	}
+	if cmd, handled := m.handleDaemonJobsMsg(msg); handled {
+		return m, cmd
+	}
 	if cmd, handled := m.handlePlaylistManageMsg(msg); handled {
 		return m, cmd
 	}
@@ -81,21 +83,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m.handleKey(tea.Key(msg))
 
-	case control.Request:
-		return m.handleControlRequest(msg)
-
-	case control.Invocation:
-		return m, m.dispatchRPC(msg)
-
-	case playerTrackRPCMsg:
-		return m, m.finishPlayerTrackRPC(msg)
-
-	case libraryRPCMsg:
-		return m, m.finishLibraryRPC(msg)
-
-	case rpcLibraryTaskMsg:
-		return m, m.finishLibraryTask(msg)
-
 	case tea.PasteMsg:
 		if m.daemonDisconnected {
 			return m, nil
@@ -153,12 +140,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.isDaemonClient() {
 			m.tickDaemonPosition()
 		} else {
-			wasPlaying := m.state == audio.StatePlaying
 			m.withController(func(c *player.Controller) { tick = c.Tick(time.Now()) })
-			if wasPlaying && m.state == audio.StatePaused {
-				m.recordPlaybackPause("sleep_timer")
-			}
-			m.activityHeartbeat()
 		}
 		if len(m.lyricLines) > 0 {
 			// 前奏/回退到第一句之前时 ActiveIndex 返回 -1，也要如实写回，
@@ -177,46 +159,30 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.notifySyncIfChanged()
 		cmds := []tea.Cmd{tickCmd()}
-		if !m.nextSessionCheck.IsZero() && time.Now().After(m.nextSessionCheck) {
-			m.nextSessionCheck = time.Now().Add(sessionCheckInterval)
-			if m.store != nil && m.sources != nil {
-				cmds = append(cmds, m.loadUsersCmd())
-			}
-		}
-		if !m.nextSessionRefresh.IsZero() && time.Now().After(m.nextSessionRefresh) {
-			m.nextSessionRefresh = time.Now().Add(sessionRefreshInterval)
-			if m.sources != nil {
-				cmds = append(cmds, m.refreshSessionsCmd())
-			}
-		}
 		if !m.isDaemonClient() {
-			if cmd := m.syncArtwork(); cmd != nil {
-				cmds = append(cmds, cmd)
+			if !m.nextSessionCheck.IsZero() && time.Now().After(m.nextSessionCheck) {
+				m.nextSessionCheck = time.Now().Add(sessionCheckInterval)
+				if m.store != nil && m.sources != nil {
+					cmds = append(cmds, m.loadUsersCmd())
+				}
 			}
-			m.publishNowPlaying()
+			if !m.nextSessionRefresh.IsZero() && time.Now().After(m.nextSessionRefresh) {
+				m.nextSessionRefresh = time.Now().Add(sessionRefreshInterval)
+				if m.sources != nil {
+					cmds = append(cmds, m.refreshSessionsCmd())
+				}
+			}
 		}
 		return m, tea.Batch(cmds...)
 
 	case engineEventMsg:
 		return m.handleEngineEvent(msg.ev)
 
-	case sysCommandMsg:
-		cmd := m.applySysCommand(msg.cmd)
-		m.publishNowPlaying()
-		cmds := []tea.Cmd{waitSysmediaCmd(m.sys)}
-		if cmd != nil {
-			cmds = append(cmds, cmd)
-		}
-		return m, tea.Batch(cmds...)
-
 	case syncEventMsg:
 		return m.handleSyncEvent(msg.ev)
 
 	case syncStatusMsg:
-		m.syncStatus = msg.status
-		m.localOnly = msg.localOnly
-		m.localAnnotation = msg.localAnnotation
-		return m, nil
+		return m, m.applySyncStatusMsg(msg)
 
 	case syncConflictsMsg:
 		if msg.err != nil {
@@ -228,7 +194,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.syncConflicts = msg.index
-		m.syncChoices = map[string]syncpkg.Choice{}
+		if msg.choices != nil {
+			m.syncChoices = msg.choices
+		} else {
+			m.syncChoices = map[string]syncpkg.Choice{}
+		}
 		m.syncConflictIdx = 0
 		m.view = viewConflicts
 		return m, nil
@@ -237,7 +207,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleSyncResult(msg)
 
 	case sessionsAppliedMsg:
-		if len(msg.sources) > 0 && m.sources != nil {
+		if !m.isDaemonClient() && len(msg.sources) > 0 && m.sources != nil {
 			for _, id := range msg.sources {
 				if src := m.sources.Get(id); src != nil {
 					if u := src.User(); u.LoggedIn {
@@ -251,15 +221,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// 过期就走自动退出与冻结，不把「已登录」留在界面上。
 			return m, m.loadUsersCmd()
 		}
-		return m, nil
-
-	case coverMsg:
-		m.coverLoadingID = ""
-		if m.current != nil && msg.songID == m.current.ID && msg.err == nil {
-			m.artwork = msg.path
-			m.artworkSongID = msg.songID
-		}
-		m.publishNowPlaying()
 		return m, nil
 
 	case usersMsg:
@@ -282,7 +243,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		oldPlaylistID := m.currentPlaylistID()
-		m.recordPlaylistListChanges(msg.items)
 		m.playlists = msg.items
 		if m.pendingPlaylistID == virtualHistoryPlaylistID {
 			m.pendingPlaylistID = ""
@@ -353,7 +313,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		// r 刷新远端歌单、d 移除歌曲都会改变曲目数。侧栏计数必须跟着这次
 		// 加载结果走，否则会一直留着旧数字，直到下一次全量加载歌单。
-		m.recordPlaylistTracks(msg.playlistID, msg.items)
 		m.syncPlaylistCount(msg.playlistID, len(msg.items))
 		if msg.playlistID != m.currentPlaylistID() {
 			if m.remoteSyncProgress != nil && m.remoteSyncProgress.PlaylistID == msg.playlistID {
@@ -446,9 +405,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setError(fmt.Errorf("加入云端歌单失败（%s · %s）：%w", m.sourceName(source.ID(msg.target.Source)), msg.target.Title, msg.err))
 			return m, nil
 		}
-		if msg.count > 0 {
-			m.appendPlaylistEvent("cloud_tracks_added", store.Playlist{ID: msg.target.ID, Title: msg.target.Title, Count: msg.count})
-		}
 		suffix := ""
 		if msg.count > 1 {
 			suffix = fmt.Sprintf("（%d 首）", msg.count)
@@ -523,6 +479,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.downloadItems = msg.items
+		if msg.downloadedIDs != nil {
+			m.daemonDownloadedIDs = msg.downloadedIDs
+		}
+		if msg.hasTasks {
+			m.daemonDownloadTasks = msg.tasks
+		}
 		if m.downloadIdx >= len(m.downloadItems) {
 			m.downloadIdx = max(0, len(m.downloadItems)-1)
 		}
@@ -609,14 +571,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if duration > 0 && position > duration {
 				position = duration
 			}
-			m.withQueueChange("replace", func(c *player.Controller) {
+			m.withQueueMutation(func(c *player.Controller) {
 				c.RestoreSession(msg.songs, idx, &song, position)
 			})
 			m.queueCursor = m.queueIdx
 			m.syncSongComp(song.ID)
 			m.setActiveClip(song.ID, clip)
 			m.clearLyrics()
-			m.activitySessionRestore(song, m.position)
 			if m.position > 0 {
 				m.setNotice(fmt.Sprintf("已恢复上次进度 %s · space 继续", formatDuration(m.position)), false)
 			} else {
@@ -658,20 +619,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil // 用户已经切走，缓存起来等切回来
 		}
 		m.applyQREntry(msg.source, entry)
-		return m, pollLoginCmd(m.sources.Get(msg.source), msg.qr.Key)
+		return m, m.pollLoginForSourceCmd(msg.source, msg.qr.Key)
 
 	case qrPollMsg:
 		if msg.source != m.qrSource {
 			return m, nil // 用户已经切到别的音源，旧轮询不再续
 		}
-		src := m.sources.Get(msg.source)
 		entry := m.qrCache[msg.source]
 		if msg.err != nil {
 			m.qrStatus = "轮询失败：" + msg.err.Error()
 			if entry != nil {
 				entry.status = m.qrStatus
 			}
-			return m, pollLoginTick(src, m.qrKey())
+			return m, m.pollLoginForSourceTick(msg.source, m.qrKey())
 		}
 		m.qrStatus = msg.status.Message
 		if entry != nil {
@@ -680,9 +640,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.status.LoggedIn {
 			m.qrStatus = "登录成功"
 			label := "登录成功"
-			if src != nil {
-				label = src.Name() + " 登录成功"
-				_ = m.service().SaveAccount(src.ID(), src.Session())
+			if m.isDaemonClient() {
+				if name := m.sourceName(msg.source); name != "" {
+					label = name + " 登录成功"
+				}
+			} else if m.sources != nil {
+				if src := m.sources.Get(msg.source); src != nil {
+					label = src.Name() + " 登录成功"
+					_ = m.service().SaveAccount(src.ID(), src.Session())
+				}
 			}
 			m.setNotice(label, false)
 			m.view = viewLibrary
@@ -695,7 +661,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.qrPath = ""
 			m.qrStatus = ""
 			m.clearLikedCache()
-			cmds := []tea.Cmd{m.loadUsersCmd(), m.loadPlaylistsCmd(), m.daemonReloadAuthCmd()}
+			var cmds []tea.Cmd
+			if m.isDaemonClient() {
+				cmds = []tea.Cmd{m.daemonFetchSourcesCmd(), m.loadUsersCmd(), m.loadPlaylistsCmd()}
+			} else {
+				cmds = []tea.Cmd{m.loadUsersCmd(), m.loadPlaylistsCmd(), m.daemonReloadAuthCmd()}
+			}
 			if m.current != nil {
 				if likeCmd := m.refreshLikeStatusCmd(*m.current); likeCmd != nil {
 					cmds = append(cmds, likeCmd)
@@ -720,7 +691,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, m.startLoginCmd(msg.source)
 		}
-		return m, pollLoginTick(src, m.qrKey())
+		return m, m.pollLoginForSourceTick(msg.source, m.qrKey())
 	}
 	return m, nil
 }

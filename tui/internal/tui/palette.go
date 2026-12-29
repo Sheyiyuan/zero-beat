@@ -126,57 +126,37 @@ func (m *Model) paletteItems() []paletteItem {
 			items = append(items, paletteItem{action: palOpenSource, label: "在来源打开", desc: "在浏览器打开来源页面，或在文件管理器定位本地文件"})
 		}
 	}
-	if m.sources != nil {
-		for _, src := range m.sources.All() {
-			if b := m.browseSource(src.ID()); b != nil {
-				for _, root := range b.BrowseRoots() {
-					desc := strings.TrimSpace(root.Subtitle)
-					if desc == "" {
-						desc = "浏览公开内容"
-					}
-					ref := root.Ref
-					items = append(items, paletteItem{
-						action:    paletteAction("browse-root:" + ref.String()),
-						label:     root.Title,
-						desc:      desc,
-						browseRef: &ref,
-					})
-				}
-				if src.ID() == source.Bilibili && src.LoggedIn() {
-					colRef := source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseCollected}
-					wlRef := source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseWatchLater}
-					items = append(items,
-						paletteItem{
-							action:    paletteAction("browse-root:" + colRef.String()),
-							label:     "B 站 · 订阅的收藏夹与合集",
-							desc:      "浏览订阅的他人收藏夹与合集",
-							browseRef: &colRef,
-						},
-						paletteItem{
-							action:    paletteAction("browse-root:" + wlRef.String()),
-							label:     "B 站 · 稍后再看",
-							desc:      "浏览 B 站稍后再看列表，支持加入曲库",
-							browseRef: &wlRef,
-						},
-					)
-				}
-				if u := src.User(); u.ID != "" && u.LoggedIn {
-					items = append(items, paletteItem{
-						action: paletteAction("browse-user:" + string(src.ID())),
-						label:  src.Name() + " · 我的主页",
-						desc:   "公开内容",
-					})
-				}
-			}
-			if !src.Caps().Has(source.CapRemotePlaylists) {
-				continue
-			}
-			items = append(items, paletteItem{
-				action: paletteAction("import:" + string(src.ID())),
-				label:  "同步 " + src.Name() + " 歌单/收藏夹",
-				desc:   "按需加入并保持同步",
-			})
+	for _, root := range m.allBrowseRoots() {
+		desc := strings.TrimSpace(root.Subtitle)
+		if desc == "" {
+			desc = "浏览公开内容"
 		}
+		ref := root.Ref
+		items = append(items, paletteItem{
+			action:    paletteAction("browse-root:" + ref.String()),
+			label:     root.Title,
+			desc:      desc,
+			browseRef: &ref,
+		})
+	}
+	for _, info := range m.allSourceInfos() {
+		if m.sourceSupportsBrowse(info.ID) {
+			if u, logged := m.userFor(info.ID); logged && u.ID != "" {
+				items = append(items, paletteItem{
+					action: paletteAction("browse-user:" + string(info.ID)),
+					label:  info.Name + " · 我的主页",
+					desc:   "公开内容",
+				})
+			}
+		}
+		if !info.CapsMask.Has(source.CapRemotePlaylists) {
+			continue
+		}
+		items = append(items, paletteItem{
+			action: paletteAction("import:" + string(info.ID)),
+			label:  "同步 " + info.Name + " 歌单/收藏夹",
+			desc:   "按需加入并保持同步",
+		})
 	}
 
 	items = append(items,
@@ -355,8 +335,7 @@ func (m *Model) runPaletteAction(action paletteAction) tea.Cmd {
 		return m.openSelectedContent(contentRelated)
 	case palEditAlias:
 		if song, ok := m.actionSong(); ok {
-			m.openAliasEditor(song)
-			return nil
+			return m.openAliasEditor(song)
 		}
 		m.setNotice("当前页面没有选中的歌曲", true)
 		return nil
@@ -451,7 +430,7 @@ func (m *Model) runPaletteAction(action paletteAction) tea.Cmd {
 }
 
 func (m *Model) commitPaletteName() tea.Cmd {
-	if m.palette == nil || m.store == nil && m.palette.action != palBrowseLink {
+	if m.palette == nil || (!m.isDaemonClient() && m.store == nil && m.palette.action != palBrowseLink) {
 		m.palette = nil
 		return nil
 	}
@@ -473,6 +452,9 @@ func (m *Model) commitPaletteName() tea.Cmd {
 		if cmd, matched := m.openLink(title); matched {
 			return cmd
 		}
+		if m.isDaemonClient() {
+			return m.daemonOpenLinkCmd(title, true)
+		}
 		ref, err := source.ParseBrowseTarget(title)
 		if err != nil {
 			m.setError(err)
@@ -488,6 +470,9 @@ func (m *Model) commitPaletteName() tea.Cmd {
 		}
 		return nil
 	case palLocalOnly:
+		if m.isDaemonClient() {
+			return m.daemonCreatePlaylistCmd(title, "local", true, nil, nil, true)
+		}
 		p, err := m.service().CreateLocalOnlyPlaylist(title)
 		if err != nil {
 			m.setError(err)
@@ -498,6 +483,9 @@ func (m *Model) commitPaletteName() tea.Cmd {
 		m.setNotice("已新建仅本机歌单："+p.Title, false)
 		return m.loadLocalPlaylistsCmd()
 	case palBlank:
+		if m.isDaemonClient() {
+			return m.daemonCreatePlaylistCmd(title, "local", false, nil, nil, true)
+		}
 		p, err := m.service().CreatePlaylist(title)
 		if err != nil {
 			m.setError(err)
@@ -516,6 +504,9 @@ func (m *Model) commitPaletteName() tea.Cmd {
 		if len(refs) == 0 {
 			m.setNotice("至少选择一个要引用的歌单", true)
 			return nil
+		}
+		if m.isDaemonClient() {
+			return m.daemonCreatePlaylistCmd(title, "mixin", false, refs, nil, true)
 		}
 		p, err := m.service().CreateMixin(title, refs)
 		if err != nil {

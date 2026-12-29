@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
@@ -29,8 +30,11 @@ func daemonTrackRefParam(song store.Song) map[string]any {
 }
 
 func (m *Model) daemonSongParam(song store.Song) map[string]any {
-	song = m.ensureStored(song)
-	if song.ID != "" && m.store != nil {
+	song = store.NormalizeSong(song)
+	if song.Source != "" && song.Source != string(source.Local) && song.ExternalID() != "" {
+		return map[string]any{"track_ref": daemonTrackRefParam(song)}
+	}
+	if song.ID != "" {
 		return map[string]any{"song_id": song.ID}
 	}
 	if song.Source != "" && song.ExternalID() != "" {
@@ -86,19 +90,20 @@ func (m *Model) daemonPlayBatchOpts(action, playlistID string, songs []store.Son
 	} else {
 		ordered = append(ordered, songs...)
 	}
-	ids := make([]string, 0, len(ordered))
+	payload := make([]rpcLibrarySong, 0, len(ordered))
 	for _, s := range ordered {
-		s = m.ensureStored(s)
-		if s.ID != "" {
-			ids = append(ids, s.ID)
+		s = store.NormalizeSong(s)
+		if s.ID == "" && (s.Source == "" || s.ExternalID() == "") {
+			continue
 		}
+		payload = append(payload, rpcLibrarySongFromStore(s))
 	}
-	if len(ids) == 0 {
+	if len(payload) == 0 {
 		return nil
 	}
 	params := map[string]any{
-		"action":   action,
-		"song_ids": ids,
+		"action": action,
+		"songs":  payload,
 	}
 	if randomStart != nil {
 		params["random_start"] = *randomStart
@@ -142,6 +147,55 @@ func (m *Model) daemonCycleSleep() tea.Cmd {
 		notice = fmt.Sprintf("睡眠定时：%d 分钟后暂停", mins)
 	}
 	return m.daemonSetSetting("sleep_minutes", mins, notice)
+}
+
+type contentBrowseRef struct {
+	Source source.ID         `json:"source"`
+	Kind   source.BrowseKind `json:"kind"`
+	ID     string            `json:"id,omitempty"`
+}
+
+func publicBrowseRef(ref source.BrowseRef) *contentBrowseRef {
+	if ref.Source == "" || ref.Kind == "" {
+		return nil
+	}
+	return &contentBrowseRef{Source: ref.Source, Kind: ref.Kind, ID: ref.ID}
+}
+
+type contentBrowseEntry struct {
+	Title     string            `json:"title"`
+	Subtitle  string            `json:"subtitle,omitempty"`
+	Cover     string            `json:"cover,omitempty"`
+	BrowseRef *contentBrowseRef `json:"browse_ref,omitempty"`
+	Track     *rpcLibraryTrack  `json:"track,omitempty"`
+}
+
+type rpcLibraryTrack struct {
+	ID            string         `json:"id"`
+	Source        string         `json:"source"`
+	Title         string         `json:"title"`
+	CustomTitle   string         `json:"custom_title,omitempty"`
+	OriginalTitle string         `json:"original_title,omitempty"`
+	Artist        string         `json:"artist"`
+	Album         string         `json:"album"`
+	DurationMS    int64          `json:"duration_ms"`
+	Cover         string         `json:"cover,omitempty"`
+	PartCount     int            `json:"part_count,omitempty"`
+	TrackRef      rpcLibrarySong `json:"track_ref"`
+}
+
+type rpcLibraryPlaylist struct {
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	Kind         string `json:"kind"`
+	Source       string `json:"source,omitempty"`
+	RemoteID     string `json:"remote_id,omitempty"`
+	RootPath     string `json:"root_path,omitempty"`
+	Count        int    `json:"count"`
+	Frozen       bool   `json:"frozen"`
+	SyncExcluded bool   `json:"sync_excluded"`
+	ReadOnly     bool   `json:"read_only,omitempty"`
+	ScanStatus   string `json:"scan_status,omitempty"`
 }
 
 type daemonSearchCandidate struct {
@@ -268,6 +322,43 @@ func clampFloat(v, low, high float64) float64 {
 }
 
 // ---- Daemon 模式歌单管理树与多 P 分集 RPC 封装 ----
+
+type rpcLibrarySong struct {
+	ID         string          `json:"id,omitempty"`
+	Source     source.ID       `json:"source"`
+	ExternalID string          `json:"external_id,omitempty"`
+	RemoteID   string          `json:"remote_id,omitempty"`
+	Page       int             `json:"page"`
+	PartCount  int             `json:"part_count,omitempty"`
+	CID        rpcLibraryCID   `json:"cid,omitempty"`
+	Title      string          `json:"title,omitempty"`
+	Artist     string          `json:"artist,omitempty"`
+	Album      string          `json:"album,omitempty"`
+	DurationMS int64           `json:"duration_ms,omitempty"`
+	Cover      string          `json:"cover,omitempty"`
+	TrackRef   *rpcLibrarySong `json:"track_ref,omitempty"`
+}
+
+type rpcLibraryCID int64
+
+func (cid rpcLibraryCID) MarshalJSON() ([]byte, error) {
+	return json.Marshal(strconv.FormatInt(int64(cid), 10))
+}
+
+func (cid *rpcLibraryCID) UnmarshalJSON(data []byte) error {
+	var number json.Number
+	if err := json.Unmarshal(data, &number); err != nil {
+		return err
+	}
+	if number == "" {
+		return nil
+	}
+	value, err := number.Int64()
+	if err == nil {
+		*cid = rpcLibraryCID(value)
+	}
+	return err
+}
 
 type daemonManagedTrack struct {
 	ID            string         `json:"id"`

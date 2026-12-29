@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -77,7 +78,7 @@ func (m *Model) commitPrompt() tea.Cmd {
 	m.promptInput = ""
 	downloadID := m.pendingDownloadID
 	m.pendingDownloadID = ""
-	if m.store == nil {
+	if !m.isDaemonClient() && m.store == nil {
 		return nil
 	}
 	switch kind {
@@ -86,11 +87,15 @@ func (m *Model) commitPrompt() tea.Cmd {
 			m.setNotice("歌单名不能为空", true)
 			return nil
 		}
-		var p store.Playlist
-		var err error
 		pending := m.pendingAddSongs
 		// 有本地曲目时必须落到仅本机歌单，否则同步会把它当成可导出的条目。
 		localOnly := kind == promptNewLocalOnly || requiresLocalOnly(pending)
+		if m.isDaemonClient() {
+			m.pendingAddSongs = nil
+			return m.daemonCreatePlaylistCmd(input, "local", localOnly, nil, pending, false)
+		}
+		var p store.Playlist
+		var err error
 		switch {
 		case len(pending) > 0 && localOnly:
 			p, err = m.service().CreateLocalOnlyPlaylistWithSongs(input, pending)
@@ -146,6 +151,20 @@ func (m *Model) commitPrompt() tea.Cmd {
 			m.setNotice("歌单名不能为空", true)
 			return nil
 		}
+		if m.isDaemonClient() {
+			client := m.daemon
+			return func() tea.Msg {
+				ctx, cancel := context.WithTimeout(context.Background(), daemonRPCTimeout)
+				defer cancel()
+				_, err := client.RenamePlaylist(ctx, p.ID, input)
+				return daemonPlaylistMutatedMsg{
+					playlistID:      p.ID,
+					notice:          "已重命名歌单：" + input,
+					reloadPlaylists: true,
+					err:             err,
+				}
+			}
+		}
 		if err := m.service().RenamePlaylist(p.ID, input); err != nil {
 			m.setError(err)
 			return nil
@@ -157,6 +176,20 @@ func (m *Model) commitPrompt() tea.Cmd {
 		p, ok := m.currentPlaylist()
 		if !ok {
 			return nil
+		}
+		if m.isDaemonClient() {
+			client := m.daemon
+			return func() tea.Msg {
+				ctx, cancel := context.WithTimeout(context.Background(), daemonRPCTimeout)
+				defer cancel()
+				err := client.DeletePlaylist(ctx, p.ID)
+				return daemonPlaylistMutatedMsg{
+					notice:          "已删除歌单：" + p.Title,
+					clearSelection:  true,
+					reloadPlaylists: true,
+					err:             err,
+				}
+			}
 		}
 		if err := m.service().DeletePlaylistCompletely(p.ID); err != nil {
 			m.setError(err)
@@ -172,6 +205,20 @@ func (m *Model) commitPrompt() tea.Cmd {
 		p, ok := m.currentPlaylist()
 		if !ok {
 			return nil
+		}
+		if m.isDaemonClient() {
+			client := m.daemon
+			return func() tea.Msg {
+				ctx, cancel := context.WithTimeout(context.Background(), daemonRPCTimeout)
+				defer cancel()
+				unlocked, err := client.UnlockPlaylist(ctx, p.ID)
+				return daemonPlaylistMutatedMsg{
+					playlistID:      unlocked.ID,
+					notice:          "已解锁为本地歌单：" + unlocked.Title,
+					reloadPlaylists: true,
+					err:             err,
+				}
+			}
 		}
 		unlocked, err := m.service().UnlockPlaylist(p.ID)
 		if err != nil {

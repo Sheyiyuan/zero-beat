@@ -223,11 +223,6 @@ func (m *Model) renderSearch(h int) []string {
 		sourceName := "全部"
 		if m.searchSource != "" {
 			sourceName = m.sourceName(m.searchSource)
-			if m.sources != nil {
-				if src := m.sources.Get(m.searchSource); src != nil {
-					sourceName = src.Name()
-				}
-			}
 		}
 		meta = sourceName
 		if m.activeSearchKind() != source.SearchTracks {
@@ -497,9 +492,6 @@ func (m *Model) downloadRow(i, width int) string {
 
 func (m *Model) renderFolders(h int) []string {
 	name := m.sourceName(m.folderSource)
-	if src := m.sources.Get(m.folderSource); src != nil {
-		name = src.Name()
-	}
 	out := make([]string, 0, h)
 	header := fmt.Sprintf(" 添加 %s 歌单/收藏夹 · %d 个可添加 · s 切换音源", name, len(m.folderItems))
 	if m.folderBusy {

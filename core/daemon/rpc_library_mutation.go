@@ -242,7 +242,18 @@ func runLibraryMutation(ctx context.Context, method string, p rpcLibraryParams, 
 	var old rpcLibrarySnapshot
 	var refs []rpcLibrarySnapshot
 	var err error
-	inspectTracks := method == "library.refs.set" || method == "library.refresh" || method == "library.import_remote" || method == "library.import_browse"
+	inspectTracks := method == "library.refs.set" || method == "library.refresh" || method == "library.import_remote" || method == "library.import_browse" || method == "library.remove_song"
+
+	var initialSongs []store.Song
+	if method == "library.create" && (len(p.Songs) > 0 || len(p.SongIDs) > 0 || len(p.TrackRefs) > 0) {
+		sel := p.rpcLibrarySelection
+		sel.PlaylistID = ""
+		initialSongs, err = resolveLibrarySelection(ctx, svc, sel)
+		if err != nil {
+			return nil, nil, err
+		}
+		inspectTracks = true
+	}
 
 	switch method {
 	case "library.create":
@@ -286,6 +297,11 @@ func runLibraryMutation(ctx context.Context, method string, p rpcLibraryParams, 
 			created, err = svc.CreatePlaylist(requestedTitle)
 		}
 		id = created.ID
+		if err == nil && len(initialSongs) > 0 {
+			_, err = svc.AddSongsToPlaylist(created.ID, initialSongs)
+		}
+	case "library.remove_song":
+		err = svc.RemoveSongFromPlaylist(id, strings.TrimSpace(p.SongID))
 	case "library.rename":
 		if old.playlist.Title != requestedTitle {
 			err = svc.RenamePlaylist(id, requestedTitle)
@@ -368,6 +384,14 @@ func runLibraryMutation(ctx context.Context, method string, p rpcLibraryParams, 
 
 	if method == "library.delete" {
 		return map[string]any{"playlist_id": id, "deleted": err == nil}, changes, err
+	}
+	if method == "library.remove_song" {
+		return map[string]any{
+			"playlist_id": id,
+			"song_id":     strings.TrimSpace(p.SongID),
+			"removed":     err == nil,
+			"playlist":    libraryPlaylist(newSnapshot.playlist),
+		}, changes, err
 	}
 	return libraryPlaylist(newSnapshot.playlist), changes, err
 }

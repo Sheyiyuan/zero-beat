@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"context"
 	"fmt"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -182,36 +184,38 @@ func (m *Model) handleFolderKey(key tea.Key) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) defaultFolderSource() source.ID {
-	if m.sources == nil {
+	infos := m.allSourceInfos()
+	if len(infos) == 0 {
 		return ""
 	}
-	if src := m.sources.Get(m.folderSource); src != nil && src.LoggedIn() && src.Caps().Has(source.CapRemotePlaylists) {
+	if m.sourceLoggedIn(m.folderSource) && m.sourceCaps(m.folderSource).Has(source.CapRemotePlaylists) {
 		return m.folderSource
 	}
-	if src := m.sources.Get(m.loginSource); src != nil && src.LoggedIn() && src.Caps().Has(source.CapRemotePlaylists) {
+	if m.sourceLoggedIn(m.loginSource) && m.sourceCaps(m.loginSource).Has(source.CapRemotePlaylists) {
 		return m.loginSource
 	}
-	for _, src := range m.sources.All() {
-		if src.LoggedIn() && src.Caps().Has(source.CapRemotePlaylists) {
-			return src.ID()
+	for _, info := range infos {
+		if m.sourceLoggedIn(info.ID) && info.CapsMask.Has(source.CapRemotePlaylists) {
+			return info.ID
 		}
 	}
-	for _, src := range m.sources.All() {
-		if src.Caps().Has(source.CapRemotePlaylists) {
-			return src.ID()
+	for _, info := range infos {
+		if info.CapsMask.Has(source.CapRemotePlaylists) {
+			return info.ID
 		}
 	}
 	return ""
 }
 
 func (m *Model) switchFolderSource() tea.Cmd {
-	if m.sources == nil {
+	infos := m.allSourceInfos()
+	if len(infos) == 0 {
 		return nil
 	}
 	var ids []source.ID
-	for _, src := range m.sources.All() {
-		if src.Caps().Has(source.CapRemotePlaylists) {
-			ids = append(ids, src.ID())
+	for _, info := range infos {
+		if info.CapsMask.Has(source.CapRemotePlaylists) {
+			ids = append(ids, info.ID)
 		}
 	}
 	if len(ids) <= 1 {
@@ -232,12 +236,11 @@ func (m *Model) switchFolderSource() tea.Cmd {
 }
 
 func (m *Model) startLoadFolders(srcID source.ID) tea.Cmd {
-	if m.sources == nil {
+	if len(m.allSourceInfos()) == 0 {
 		m.setNotice("没有可用的音源", true)
 		return nil
 	}
-	src := m.sources.Get(srcID)
-	if src == nil || !src.LoggedIn() {
+	if _, ok := m.sourceInfo(srcID); !ok || !m.sourceLoggedIn(srcID) {
 		m.setNotice("请先登录 "+m.sourceName(srcID)+" 再浏览歌单", true)
 		return nil
 	}
@@ -249,12 +252,11 @@ func (m *Model) startLoadFolders(srcID source.ID) tea.Cmd {
 }
 
 func (m *Model) openFolders(srcID source.ID) tea.Cmd {
-	if m.sources == nil {
+	if len(m.allSourceInfos()) == 0 {
 		m.setNotice("没有可用的音源", true)
 		return nil
 	}
-	src := m.sources.Get(srcID)
-	if src == nil || !src.LoggedIn() {
+	if _, ok := m.sourceInfo(srcID); !ok || !m.sourceLoggedIn(srcID) {
 		m.setNotice("请先登录 "+m.sourceName(srcID)+" 再浏览歌单", true)
 		return nil
 	}
@@ -270,10 +272,29 @@ func (m *Model) addSelectedFolder() tea.Cmd {
 	if m.folderIdx < 0 || m.folderIdx >= len(m.folderItems) {
 		return nil
 	}
+	p := m.folderItems[m.folderIdx]
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			imported, err := client.ImportRemotePlaylist(ctx, p)
+			id := p.ID
+			if imported.ID != "" {
+				id = imported.ID
+			}
+			return daemonPlaylistMutatedMsg{
+				playlistID:      id,
+				notice:          "已添加歌单：" + p.Title,
+				switchToLibrary: true,
+				reloadPlaylists: true,
+				err:             err,
+			}
+		}
+	}
 	if m.store == nil {
 		return nil
 	}
-	p := m.folderItems[m.folderIdx]
 	if _, err := m.service().ImportRemotePlaylist(p); err != nil {
 		m.setError(err)
 		return nil
@@ -363,7 +384,7 @@ func (m *Model) playPlaylistAt(idx int, randomFirst bool) tea.Cmd {
 	}
 	m.setPlayingPlaylist(m.currentPlaylistID())
 	if randomFirst && m.mode == modeShuffle {
-		m.withQueueChange("replace", func(c *player.Controller) { c.LoadQueueRandom(queue) })
+		m.withQueueMutation(func(c *player.Controller) { c.LoadQueueRandom(queue) })
 		m.queueCursor = m.queueIdx
 	} else {
 		m.loadQueue(queue, idx)
@@ -420,6 +441,26 @@ func (m *Model) addCurrentToPlaylist() tea.Cmd {
 	return m.openAddSongPicker(m.songs[m.songIdx])
 }
 
+func removeSongsNotice(kind string, removed int, firstTitle string) string {
+	switch kind {
+	case "remote":
+		if removed == 1 {
+			return "已从本地缓存移除（刷新同步会恢复）：" + firstTitle
+		}
+		return fmt.Sprintf("已从本地缓存移除 %d 首（刷新同步会恢复）", removed)
+	case "mixin":
+		if removed == 1 {
+			return "已在本歌单隐藏（源歌单不变）：" + firstTitle
+		}
+		return fmt.Sprintf("已在本歌单隐藏 %d 首（源歌单不变）", removed)
+	default:
+		if removed == 1 {
+			return "已从歌单移除：" + firstTitle
+		}
+		return fmt.Sprintf("已从歌单移除：%d 首", removed)
+	}
+}
+
 func (m *Model) removeSelected() tea.Cmd {
 	songs := m.batchSongs()
 	if len(songs) == 0 {
@@ -428,6 +469,35 @@ func (m *Model) removeSelected() tea.Cmd {
 	p, ok := m.currentPlaylist()
 	if !ok {
 		return nil
+	}
+	if m.isDaemonClient() {
+		client := m.daemon
+		copied := append([]store.Song(nil), songs...)
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			removed := 0
+			var firstErr error
+			for _, raw := range copied {
+				song := store.NormalizeSong(raw)
+				if err := client.RemoveSongFromPlaylist(ctx, p.ID, song.ID); err != nil {
+					firstErr = err
+					break
+				}
+				removed++
+			}
+			notice := ""
+			if removed == len(copied) && removed > 0 {
+				notice = removeSongsNotice(p.Kind, removed, store.NormalizeSong(copied[0]).Title)
+			}
+			return daemonPlaylistMutatedMsg{
+				playlistID:     p.ID,
+				notice:         notice,
+				clearSelection: removed > 0,
+				reloadSongs:    removed > 0,
+				err:            firstErr,
+			}
+		}
 	}
 	removed := 0
 	for _, raw := range songs {
@@ -449,32 +519,21 @@ func (m *Model) removeSelected() tea.Cmd {
 		// 中途失败时保留错误提示，已移除的部分照常刷新出来。
 		return m.loadSongsCmd(false)
 	}
-	firstTitle := store.NormalizeSong(songs[0]).Title
-	switch p.Kind {
-	case "remote":
-		if removed == 1 {
-			m.setNotice("已从本地缓存移除（刷新同步会恢复）："+firstTitle, false)
-		} else {
-			m.setNotice(fmt.Sprintf("已从本地缓存移除 %d 首（刷新同步会恢复）", removed), false)
-		}
-	case "mixin":
-		if removed == 1 {
-			m.setNotice("已在本歌单隐藏（源歌单不变）："+firstTitle, false)
-		} else {
-			m.setNotice(fmt.Sprintf("已在本歌单隐藏 %d 首（源歌单不变）", removed), false)
-		}
-	default:
-		if removed == 1 {
-			m.setNotice("已从歌单移除："+firstTitle, false)
-		} else {
-			m.setNotice(fmt.Sprintf("已从歌单移除：%d 首", removed), false)
-		}
-	}
+	m.setNotice(removeSongsNotice(p.Kind, removed, store.NormalizeSong(songs[0]).Title), false)
 	return m.loadSongsCmd(false)
 }
 
 // addFolderCmd 在后台完成建歌单 + 首次扫描，避免阻塞界面。
 func (m *Model) addFolderCmd(path string) tea.Cmd {
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			playlist, scan, err := client.RunFolderTask(ctx, "add", "", path)
+			return folderAddedMsg{playlist: playlist, scan: scan, err: err}
+		}
+	}
 	svc := m.service()
 	return func() tea.Msg {
 		playlist, scan, err := svc.AddLocalFolder(path)
@@ -484,6 +543,15 @@ func (m *Model) addFolderCmd(path string) tea.Cmd {
 
 // setFolderRootCmd 更换文件夹并重扫。
 func (m *Model) setFolderRootCmd(playlistID, path string) tea.Cmd {
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			playlist, scan, err := client.RunFolderTask(ctx, "replace", playlistID, path)
+			return folderAddedMsg{playlist: playlist, scan: scan, err: err}
+		}
+	}
 	svc := m.service()
 	return func() tea.Msg {
 		scan, err := svc.SetLibraryRoot(playlistID, path)
@@ -493,6 +561,15 @@ func (m *Model) setFolderRootCmd(playlistID, path string) tea.Cmd {
 
 // rescanFolderCmd 重新扫描当前文件夹歌单。
 func (m *Model) rescanFolderCmd(playlistID string) tea.Cmd {
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			playlist, scan, err := client.RunFolderTask(ctx, "rescan", playlistID, "")
+			return folderAddedMsg{playlist: playlist, scan: scan, err: err}
+		}
+	}
 	svc := m.service()
 	return func() tea.Msg {
 		scan, err := svc.RescanLibrary(playlistID)
@@ -535,11 +612,9 @@ func (m *Model) setPlayingPlaylist(id string) {
 	if m.playingPlaylistID == id {
 		return
 	}
-	previous := m.playingPlaylistID
 	m.playingPlaylistID = id
+	if m.isDaemonClient() {
+		return
+	}
 	m.service().SavePlayingPlaylist(id)
-	m.PlaybackEvents().Append("active_playlist_changed", struct {
-		PreviousPlaylistID string `json:"previous_playlist_id"`
-		PlaylistID         string `json:"playlist_id"`
-	}{PreviousPlaylistID: previous, PlaylistID: id})
 }

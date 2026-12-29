@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -20,9 +21,9 @@ type aliasSavedMsg struct {
 }
 
 // openAliasEditor 打开「设置歌名别名」输入浮层，预填当前别名并保留原标题展示。
-func (m *Model) openAliasEditor(song store.Song) {
+func (m *Model) openAliasEditor(song store.Song) tea.Cmd {
 	song = store.NormalizeSong(song)
-	if m.store != nil && song.ID != "" {
+	if !m.isDaemonClient() && m.store != nil && song.ID != "" {
 		if stored, err := m.store.Song(song.ID); err == nil {
 			stored = store.NormalizeSong(stored)
 			if stored.Title != "" {
@@ -36,6 +37,28 @@ func (m *Model) openAliasEditor(song store.Song) {
 	m.aliasEdit = &aliasEditState{
 		song:  song,
 		input: strings.TrimSpace(song.CustomTitle),
+	}
+	if m.isDaemonClient() && song.ID != "" {
+		return m.daemonFetchAliasCmd(song.ID)
+	}
+	return nil
+}
+
+func (m *Model) daemonFetchAliasCmd(songID string) tea.Cmd {
+	client := m.daemon
+	if client == nil || strings.TrimSpace(songID) == "" {
+		return nil
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), daemonRPCTimeout)
+		defer cancel()
+		res, err := client.AliasGet(ctx, songID)
+		return daemonAliasLoadedMsg{
+			songID:        songID,
+			originalTitle: res.OriginalTitle,
+			customTitle:   res.CustomTitle,
+			err:           err,
+		}
 	}
 }
 
@@ -142,9 +165,6 @@ func (m *Model) applySongAliasChange(songID, customTitle string) tea.Cmd {
 		m.setNotice("已清除歌名别名", false)
 	}
 	if currentChanged {
-		if !m.isDaemonClient() {
-			m.publishNowPlaying()
-		}
 		return m.lyricsCmd(*m.current)
 	}
 	return nil
@@ -153,7 +173,7 @@ func (m *Model) applySongAliasChange(songID, customTitle string) tea.Cmd {
 // refreshStoredAliases 从本机存储同步当前曲目与队列的最新别名，
 // 以便外部客户端（如 MCP）通过 daemon 修改别名后立刻反映到界面。
 func (m *Model) refreshStoredAliases() {
-	if m.store == nil {
+	if m.isDaemonClient() || m.store == nil {
 		return
 	}
 	if m.current != nil && m.current.ID != "" {

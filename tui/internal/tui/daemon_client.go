@@ -363,6 +363,10 @@ type daemonSettings struct {
 	CompDB            float64 `json:"comp_db"`
 	SongCompDB        float64 `json:"song_comp_db"`
 	SleepUntil        *string `json:"sleep_until"`
+	Theme             string  `json:"theme"`
+	ThemePalette      string  `json:"theme_palette"`
+	LastAddPlaylist   string  `json:"last_add_playlist"`
+	PlayingPlaylist   string  `json:"playing_playlist"`
 }
 
 type daemonSnapshotMsg struct {
@@ -474,6 +478,11 @@ func (c *DaemonClient) FetchQueue(ctx context.Context) daemonQueueMsg {
 
 // ---- Model 构造与附着入口 ----
 
+// NewThinDaemonModel 构造纯薄客户端模型：不持有本地 SQLite、音源注册表、同步管理器或音频引擎。
+func NewThinDaemonModel(client *DaemonClient) *Model {
+	return NewDaemonModel(nil, nil, nil, client)
+}
+
 // NewDaemonModel 构造连接后台 zero daemon 的薄客户端模型。
 // 不初始化本地 audio.Engine、不启动本地 MPRIS、不获取单实例锁。
 func NewDaemonModel(sources *source.Registry, st *store.Store, syncMgr *syncpkg.Manager, client *DaemonClient) *Model {
@@ -485,9 +494,6 @@ func NewDaemonModel(sources *source.Registry, st *store.Store, syncMgr *syncpkg.
 // AttachDaemon 将现有 Model 切换到连接指定 DaemonClient 的薄客户端模式。
 func (m *Model) AttachDaemon(client *DaemonClient) {
 	m.daemon = client
-	if client != nil {
-		m.closeActivityIfAttached()
-	}
 	dir := ""
 	if client != nil {
 		dir = client.Dir()

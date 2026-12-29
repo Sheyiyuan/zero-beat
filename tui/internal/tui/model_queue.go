@@ -72,10 +72,32 @@ func (m *Model) startShuffleQueue() {
 	m.persistQueue()
 }
 
+// withQueueMutation 执行会变更队列的操作；若成员或顺序发生变化则递增 queueVersion。
+func (m *Model) withQueueMutation(update func(*player.Controller)) {
+	before := make([]string, len(m.queue))
+	for i, song := range m.queue {
+		before[i] = store.NormalizeSong(song).ID
+	}
+	m.withController(update)
+	if len(before) == len(m.queue) {
+		same := true
+		for i, song := range m.queue {
+			if before[i] != store.NormalizeSong(song).ID {
+				same = false
+				break
+			}
+		}
+		if same {
+			return
+		}
+	}
+	m.queueVersion++
+}
+
 // loadQueue 用新歌单/新搜索结果替换队列；随机模式下保存原始顺序并洗牌。
 func (m *Model) loadQueue(queue []store.Song, idx int) {
 	m.fmSource = ""
-	m.withQueueChange("replace", func(c *player.Controller) {
+	m.withQueueMutation(func(c *player.Controller) {
 		c.LoadQueue(queue, idx)
 	})
 	m.queueCursor = m.queueIdx
@@ -93,11 +115,10 @@ func (m *Model) enqueueSong(song store.Song) tea.Cmd {
 		return m.daemonRPCCmd("player.enqueue", m.daemonSongParam(song), "已加入队列："+song.Title)
 	}
 	song = m.ensureStored(song)
-	m.withQueueChange("enqueue", func(c *player.Controller) {
+	m.withQueueMutation(func(c *player.Controller) {
 		_ = c.Enqueue(song)
 	})
 	m.queueCursor = len(m.queue) - 1
-	m.activityQueueAdd("enqueue", song, m.queueCursor)
 	m.persistQueue()
 	m.setNotice("已加入队列："+song.Title, false)
 	return nil
@@ -118,10 +139,9 @@ func (m *Model) insertNext(song store.Song) tea.Cmd {
 		m.setNotice("这首歌正在播放", false)
 		return nil
 	}
-	m.withQueueChange("insert_next", func(c *player.Controller) {
+	m.withQueueMutation(func(c *player.Controller) {
 		m.queueCursor = c.InsertNext(song)
 	})
-	m.activityQueueAdd("insert_next", song, m.queueCursor)
 	m.persistQueue()
 	m.setNotice("下一首播放："+song.Title, false)
 	return nil
@@ -145,14 +165,11 @@ func (m *Model) moveQueueItem(delta int) tea.Cmd {
 		}, "")
 	}
 	oldCursor := m.queueCursor
-	m.withQueueChange("reorder", func(c *player.Controller) {
+	m.withQueueMutation(func(c *player.Controller) {
 		m.queueCursor = c.MoveItem(oldCursor, delta)
 	})
 	if m.queueCursor == oldCursor {
 		return nil
-	}
-	if m.queueCursor >= 0 && m.queueCursor < len(m.queue) {
-		m.activityQueueReorder(m.queue[m.queueCursor], oldCursor, delta, m.queueCursor)
 	}
 	m.persistQueue()
 	return nil
@@ -186,10 +203,9 @@ func (m *Model) playQueueItemNext() tea.Cmd {
 			"queue_revision": m.daemonQueueRev,
 		}, "下一首播放："+item.Title)
 	}
-	m.withQueueChange("reorder", func(c *player.Controller) {
+	m.withQueueMutation(func(c *player.Controller) {
 		m.queueCursor = c.MoveToNext(cursor)
 	})
-	m.activityQueueReorder(item, cursor, m.queueCursor-cursor, m.queueCursor)
 	m.persistQueue()
 	m.setNotice("下一首播放："+item.Title, false)
 	return nil
@@ -207,19 +223,17 @@ func (m *Model) removeQueueItem() tea.Cmd {
 		}, "已从队列移除："+removed.Title)
 	}
 	oldLen := len(m.queue)
-	oldCursor := m.queueCursor
 	var res player.RemoveResult
-	m.withQueueChange("remove", func(c *player.Controller) {
+	m.withQueueMutation(func(c *player.Controller) {
 		res, m.queueCursor = c.RemoveItem(m.queueCursor)
 	})
 	if len(m.queue) == oldLen {
 		return nil
 	}
-	m.activityQueueRemove(res.Removed, oldCursor, res.RemovingCurrent)
 
 	if res.RemovingCurrent {
 		if res.Empty {
-			m.stopPlayback("queue_empty")
+			m.stopPlayback()
 			m.clearLyrics()
 			m.queueCursor = 0
 			m.setPlayingPlaylist("")
@@ -245,12 +259,8 @@ func (m *Model) clearQueue() tea.Cmd {
 		}
 		return m.daemonRPCCmd("player.queue_clear", nil, notice)
 	}
-	beforeLen := len(m.queue)
-	m.withQueueChange("clear", func(c *player.Controller) { c.Clear() })
+	m.withQueueMutation(func(c *player.Controller) { c.Clear() })
 	m.queueCursor = 0
-	if removed := beforeLen - len(m.queue); removed > 0 {
-		m.activityQueueClear(removed)
-	}
 	m.persistQueue()
 	if m.current != nil {
 		m.setNotice("已清空队列（保留当前曲目）", false)

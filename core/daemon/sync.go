@@ -343,6 +343,14 @@ func (d *Daemon) handleFeatureInvalidation(kind string) {
 	switch kind {
 	case "library.changed":
 		d.events.Append(control.EventLibraryChanged, map[string]any{"action": "updated"})
+	case "auth.changed":
+		d.events.Append(control.EventAuthChanged, map[string]any{"action": "updated"})
+	case "lyrics.changed":
+		d.events.Append(control.EventLyricsChanged, map[string]any{"action": "updated"})
+	case "download.changed":
+		d.events.Append(control.EventDownloadChanged, map[string]any{"action": "updated"})
+	case "sync.changed":
+		d.events.Append(control.EventSyncChanged, map[string]any{"action": "updated"})
 	case "settings.changed":
 		if svc := d.session.Service(); svc != nil {
 			lf := svc.Preferences().LocalFirst
@@ -356,6 +364,14 @@ func (d *Daemon) handleFeatureInvalidation(kind string) {
 				})
 			}
 		}
+		d.events.Append(control.EventSettingsChanged, map[string]any{"action": "updated"})
+	case "all.changed":
+		d.events.Append(control.EventLibraryChanged, map[string]any{"action": "updated"})
+		d.events.Append(control.EventAuthChanged, map[string]any{"action": "updated"})
+		d.events.Append(control.EventLyricsChanged, map[string]any{"action": "updated"})
+		d.events.Append(control.EventDownloadChanged, map[string]any{"action": "updated"})
+		d.events.Append(control.EventSyncChanged, map[string]any{"action": "updated"})
+		d.events.Append(control.EventSettingsChanged, map[string]any{"action": "updated"})
 	}
 }
 

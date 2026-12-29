@@ -25,6 +25,9 @@ func (m *Model) openDownloads() tea.Cmd {
 }
 
 func (m *Model) loadDownloadsCmd() tea.Cmd {
+	if m.isDaemonClient() {
+		return m.daemonLoadDownloadsCmd()
+	}
 	svc := m.service()
 	return func() tea.Msg {
 		entries, err := svc.Downloads()
@@ -101,6 +104,13 @@ func (m *Model) handleDownloadsKey(key tea.Key) (tea.Model, tea.Cmd) {
 	case isKey(key, "x"):
 		return m, m.cancelSelectedDownload()
 	case isKey(key, "X"):
+		if m.isDaemonClient() {
+			if !m.hasActiveDaemonDownloads() {
+				m.setNotice("没有进行中的下载", false)
+				return m, nil
+			}
+			return m, m.daemonDownloadActionCmd("cancel_all", 0, "", "已取消全部下载", false, false)
+		}
 		if m.downloads == nil || m.downloads.Len() == 0 {
 			m.setNotice("没有进行中的下载", false)
 			return m, nil
@@ -146,6 +156,9 @@ func (m *Model) removeDownloadRecord(id string) tea.Cmd {
 	if id == "" {
 		return nil
 	}
+	if m.isDaemonClient() {
+		return m.daemonDownloadActionCmd("remove_record", 0, id, "已移除下载记录（文件保留）", false, true)
+	}
 	if err := m.service().DeleteDownload(id); err != nil {
 		m.setError(err)
 		return nil
@@ -156,29 +169,31 @@ func (m *Model) removeDownloadRecord(id string) tea.Cmd {
 }
 
 func (m *Model) deleteDownloadFile(id string) tea.Cmd {
+	if m.isDaemonClient() {
+		if id == "" {
+			return nil
+		}
+		stopFirst := m.current != nil && m.current.ID == id
+		return m.daemonDownloadActionCmd("delete_file", 0, id, "已删除本地文件", stopFirst, true)
+	}
 	item, ok := m.downloadByID(id)
 	if !ok {
 		return m.removeDownloadRecord(id)
 	}
-	var stopCmd tea.Cmd
 	if m.current != nil && m.current.ID == id {
-		if m.isDaemonClient() {
-			stopCmd = m.daemonRPCCmd("player.stop", nil, "")
-		} else {
-			m.stopPlayback("download_removed")
-		}
+		m.stopPlayback()
 	}
 	if err := os.Remove(item.entry.Download.Path); err != nil && !os.IsNotExist(err) {
 		m.setError(err)
-		return stopCmd
+		return nil
 	}
 	if err := m.service().DeleteDownload(id); err != nil {
 		m.setError(err)
-		return stopCmd
+		return nil
 	}
 	m.setNotice("已删除本地文件", false)
 	m.downloadsBusy = true
-	return tea.Batch(stopCmd, m.loadDownloadsCmd())
+	return m.loadDownloadsCmd()
 }
 
 // cancelSelectedDownload 取消下载页选中歌曲对应的下载任务。
@@ -187,6 +202,9 @@ func (m *Model) cancelSelectedDownload() tea.Cmd {
 	if !ok {
 		m.setNotice("没有选中项", false)
 		return nil
+	}
+	if m.isDaemonClient() {
+		return m.daemonDownloadActionCmd("cancel", 0, item.entry.Download.SongID, "已取消下载："+downloadTitle(item), false, false)
 	}
 	if m.downloads == nil || !m.downloads.CancelSong(item.entry.Download.SongID) {
 		m.setNotice("选中的歌没有进行中的下载", false)

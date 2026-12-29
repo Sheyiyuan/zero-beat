@@ -277,14 +277,11 @@ func (m *Model) enqueueSelectedSongs() tea.Cmd {
 	for _, song := range songs {
 		prepared = append(prepared, m.ensureStored(song))
 	}
-	m.withQueueChange("enqueue", func(c *player.Controller) {
+	m.withQueueMutation(func(c *player.Controller) {
 		for _, song := range prepared {
 			_ = c.Enqueue(song)
 		}
 	})
-	for i, song := range prepared {
-		m.activityQueueAdd("enqueue", song, len(m.queue)-len(prepared)+i)
-	}
 	m.queueCursor = len(m.queue) - 1
 	m.persistQueue()
 	m.setNotice(fmt.Sprintf("已加入队列：%d 首", len(prepared)), false)
@@ -318,14 +315,11 @@ func (m *Model) insertSelectedNext() tea.Cmd {
 		m.setNotice("选中的歌已经在播放", false)
 		return nil
 	}
-	m.withQueueChange("insert_next", func(c *player.Controller) {
+	m.withQueueMutation(func(c *player.Controller) {
 		for i := len(prepared) - 1; i >= 0; i-- {
 			m.queueCursor = c.InsertNext(prepared[i])
 		}
 	})
-	for _, song := range prepared {
-		m.activityQueueAdd("insert_next", song, m.queueCursor)
-	}
 	m.persistQueue()
 	m.setNotice(fmt.Sprintf("已插到下一首：%d 首", len(prepared)), false)
 	return nil

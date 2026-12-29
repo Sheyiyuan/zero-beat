@@ -262,9 +262,27 @@ func resolveThemePalette(st *store.Store) paletteID {
 // theme.toml 无效时仍然返回内置色板，错误交给调用方提示：一个颜色写错
 // 不应该让界面起不来。
 func resolveTheme(st *store.Store) (palette, error) {
-	mode := resolveThemeMode(st)
+	modeStr := string(themeAuto)
+	paletteStr := PaletteZeroRed
+	if st != nil {
+		modeStr = st.Setting(ThemeModeKey, string(themeAuto))
+		paletteStr = st.Setting(ThemePaletteKey, PaletteZeroRed)
+	}
+	return resolveThemeValues(modeStr, paletteStr)
+}
+
+// resolveThemeValues 按环境变量 > 传入值 > 默认值的优先级解析主题色板并叠加 theme.toml 覆盖。
+func resolveThemeValues(modeStr, paletteStr string) (palette, error) {
+	mode := parseTheme(modeStr)
+	if v := strings.TrimSpace(os.Getenv("ZERO_THEME")); v != "" {
+		mode = parseTheme(v)
+	}
 	resolved := mode.resolved()
-	p := resolveThemePalette(st).colors(resolved)
+	pal := parsePalette(paletteStr)
+	if v := strings.TrimSpace(os.Getenv("ZERO_THEME_PALETTE")); v != "" {
+		pal = parsePalette(v)
+	}
+	p := pal.colors(resolved)
 	path, err := config.ThemePath()
 	if err != nil {
 		return p, fmt.Errorf("定位主题配置: %w", err)

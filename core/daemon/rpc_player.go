@@ -415,8 +415,25 @@ func (d *Daemon) autoGainSupported() bool {
 func (d *Daemon) playbackSettingsFields() map[string]any {
 	st := d.session.Snapshot().Player
 	localFirst := false
+	theme := "auto"
+	themePalette := "zero-red"
+	lastAddPlaylist := ""
+	playingPlaylist := d.playingPlaylist()
 	if svc := d.session.Service(); svc != nil {
-		localFirst = svc.Preferences().LocalFirst
+		prefs := svc.Preferences()
+		localFirst = prefs.LocalFirst
+		lastAddPlaylist = svc.LastAddPlaylist()
+		if playingPlaylist == "" {
+			playingPlaylist = prefs.PlayingPlaylist
+		}
+		if db := svc.Store(); db != nil {
+			if v := strings.TrimSpace(db.Setting("theme", "")); v != "" {
+				theme = v
+			}
+			if v := strings.TrimSpace(db.Setting("theme_palette", "")); v != "" {
+				themePalette = v
+			}
+		}
 	}
 	var sleepUntil any
 	if !st.SleepUntil.IsZero() {
@@ -432,6 +449,10 @@ func (d *Daemon) playbackSettingsFields() map[string]any {
 		"comp_db":             st.CompDB,
 		"song_comp_db":        st.SongCompDB,
 		"sleep_until":         sleepUntil,
+		"theme":               theme,
+		"theme_palette":       themePalette,
+		"last_add_playlist":   lastAddPlaylist,
+		"playing_playlist":    playingPlaylist,
 	}
 }
 
@@ -517,6 +538,77 @@ func (d *Daemon) handleSettingsSet(ctx context.Context, raw json.RawMessage) (an
 			if err := features.PlaybackSetting(ctx, "sleep", value); err != nil {
 				return nil, control.Failed(err)
 			}
+		}
+	case "theme":
+		var value string
+		if json.Unmarshal(params.Value, &value) != nil {
+			return nil, control.InvalidParams("theme 必须是字符串")
+		}
+		value = strings.ToLower(strings.TrimSpace(value))
+		switch value {
+		case "auto", "dark", "light", "system":
+		default:
+			return nil, control.InvalidParams("theme 必须为 auto、dark、light 或 system")
+		}
+		st := d.session.Store()
+		if st == nil {
+			return nil, control.Failed(errors.New("没有可用的设置存储"))
+		}
+		if err := st.SetSetting("theme", value); err != nil {
+			return nil, control.Failed(err)
+		}
+		if d.events != nil {
+			d.events.Append(control.EventSettingsChanged, map[string]any{"key": "theme", "value": value})
+		}
+	case "theme_palette":
+		var value string
+		if json.Unmarshal(params.Value, &value) != nil {
+			return nil, control.InvalidParams("theme_palette 必须是字符串")
+		}
+		value = strings.ToLower(strings.TrimSpace(value))
+		switch value {
+		case "zero-red", "hanpai-blue":
+		default:
+			return nil, control.InvalidParams("theme_palette 必须为 zero-red 或 hanpai-blue")
+		}
+		st := d.session.Store()
+		if st == nil {
+			return nil, control.Failed(errors.New("没有可用的设置存储"))
+		}
+		if err := st.SetSetting("theme_palette", value); err != nil {
+			return nil, control.Failed(err)
+		}
+		if d.events != nil {
+			d.events.Append(control.EventSettingsChanged, map[string]any{"key": "theme_palette", "value": value})
+		}
+	case "last_add_playlist":
+		var value string
+		if json.Unmarshal(params.Value, &value) != nil {
+			return nil, control.InvalidParams("last_add_playlist 必须是字符串")
+		}
+		svc := d.session.Service()
+		if svc == nil {
+			return nil, control.Failed(errors.New("没有可用的设置存储"))
+		}
+		value = strings.TrimSpace(value)
+		svc.SaveLastAddPlaylist(value)
+		if d.events != nil {
+			d.events.Append(control.EventSettingsChanged, map[string]any{"key": "last_add_playlist", "value": value})
+		}
+	case "playing_playlist":
+		var value string
+		if json.Unmarshal(params.Value, &value) != nil {
+			return nil, control.InvalidParams("playing_playlist 必须是字符串")
+		}
+		svc := d.session.Service()
+		if svc == nil {
+			return nil, control.Failed(errors.New("没有可用的设置存储"))
+		}
+		value = strings.TrimSpace(value)
+		svc.SavePlayingPlaylist(value)
+		d.setPlayingPlaylist(value)
+		if d.events != nil {
+			d.events.Append(control.EventSettingsChanged, map[string]any{"key": "playing_playlist", "value": value})
 		}
 	default:
 		return nil, control.InvalidParams("未知播放设置")

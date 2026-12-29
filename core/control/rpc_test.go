@@ -73,6 +73,9 @@ func TestRPCHelloAdvertisesAvailableMethods(t *testing.T) {
 		}
 		if !slices.Contains(caps.Query, "events.subscribe") ||
 			!slices.Contains(caps.Query, MethodCoreInfo) ||
+			!slices.Contains(caps.Query, "auth.sources") ||
+			!slices.Contains(caps.Query, "auth.accounts") ||
+			!slices.Contains(caps.Query, "library.song.get") ||
 			!slices.Contains(caps.Query, "library.lyrics.get") ||
 			!slices.Contains(caps.Query, "library.tags.get") ||
 			!slices.Contains(caps.Query, "library.tags.untagged") ||
@@ -80,18 +83,42 @@ func TestRPCHelloAdvertisesAvailableMethods(t *testing.T) {
 			!slices.Contains(caps.Query, "library.alias.get") ||
 			!slices.Contains(caps.Query, "library.playlist.manage") ||
 			!slices.Contains(caps.Query, "library.video_parts") ||
+			!slices.Contains(caps.Query, "lyrics.get") ||
+			!slices.Contains(caps.Query, "lyrics.candidates") ||
+			!slices.Contains(caps.Query, "lyrics.preview") ||
+			!slices.Contains(caps.Query, "clip.get") ||
+			!slices.Contains(caps.Query, "download.list") ||
+			!slices.Contains(caps.Query, "download.tasks") ||
+			!slices.Contains(caps.Query, "sync.status") ||
+			!slices.Contains(caps.Query, "sync.conflicts") ||
+			!slices.Contains(caps.Query, "sync.conflict_version") ||
+			!slices.Contains(caps.Query, "sync.archives") ||
+			!slices.Contains(caps.Query, "sync.archive_text") ||
 			!slices.Contains(caps.Query, "search.semantic") ||
 			!slices.Contains(caps.Query, "history.recent") ||
 			!slices.Contains(caps.Query, "history.events") ||
 			!slices.Contains(caps.Query, "history.stats") ||
 			!slices.Contains(caps.Query, "player.like_status") ||
+			slices.Contains(caps.Command, "auth.login.start") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "auth.login.poll") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "auth.login.cancel") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "auth.logout") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "player.next") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "player.like") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "player.fm_trash") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "library.remove_song") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "library.tags.set") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "library.alias.set") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "library.playlist.hide") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "library.playlist.parts_mode") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "lyrics.bind") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "lyrics.unbind") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "lyrics.offset") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "clip.begin") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "clip.edit") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "download.start") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "download.action") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "sync.action") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, MethodAuthReload) != (access == AccessCommand) ||
 			slices.Contains(caps.Command, MethodCoreShutdown) != (access == AccessCommand) {
 			t.Fatalf("capabilities for %v = %+v", access, caps)
@@ -146,7 +173,15 @@ func TestRPCCoreInfoAndShutdownPermissions(t *testing.T) {
 }
 
 func TestRPCMethodTimeout(t *testing.T) {
-	for _, m := range []string{"player.fm", "player.like", "player.fm_trash", "player.like_status", "library.songs", "search.query"} {
+	for _, m := range []string{
+		"player.fm", "player.like", "player.fm_trash", "player.like_status",
+		"library.songs", "search.query",
+		"auth.accounts", "auth.login.start", "auth.login.poll",
+		"lyrics.get", "lyrics.candidates", "lyrics.bind",
+		"clip.get", "clip.edit",
+		"download.list", "download.start", "download.action",
+		"sync.status", "sync.action", "sync.conflicts",
+	} {
 		if got := methodTimeout(m); got != 20*time.Second {
 			t.Fatalf("methodTimeout(%q) = %v, want 20s", m, got)
 		}

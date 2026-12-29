@@ -9,27 +9,27 @@ import (
 
 	corecontrol "github.com/sheyiyuan/zero-beat/core/control"
 	"github.com/sheyiyuan/zero-beat/core/lyrics"
+	"github.com/sheyiyuan/zero-beat/core/media"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
-	"github.com/sheyiyuan/zero-beat/tui/internal/audio"
 )
 
 // ---- 状态同步与事件应用 ----
 
-func parseDaemonPlaybackState(s string) audio.State {
+func parseDaemonPlaybackState(s string) media.State {
 	switch s {
 	case "buffering":
-		return audio.StateBuffering
+		return media.StateBuffering
 	case "playing":
-		return audio.StatePlaying
+		return media.StatePlaying
 	case "paused":
-		return audio.StatePaused
+		return media.StatePaused
 	case "ended":
-		return audio.StateEnded
+		return media.StateEnded
 	case "failed":
-		return audio.StateFailed
+		return media.StateFailed
 	default:
-		return audio.StateIdle
+		return media.StateIdle
 	}
 }
 
@@ -101,12 +101,6 @@ func mergeDaemonSongFields(base store.Song, info *daemonSongInfo) store.Song {
 func (m *Model) resolveDaemonSong(info *daemonSongInfo) *store.Song {
 	if info == nil || info.ID == "" {
 		return nil
-	}
-	if m.store != nil {
-		if song, err := m.store.Song(info.ID); err == nil {
-			merged := mergeDaemonSongFields(song, info)
-			return &merged
-		}
 	}
 	for i := range m.queue {
 		if m.queue[i].ID == info.ID {
@@ -182,6 +176,9 @@ func (m *Model) onDaemonTrackChanged(next *store.Song) tea.Cmd {
 		return nil
 	}
 	cmds := []tea.Cmd{m.lyricsCmd(*next)}
+	if clipCmd := m.daemonLoadClipCmd(*next); clipCmd != nil {
+		cmds = append(cmds, clipCmd)
+	}
 	if likeCmd := m.refreshLikeStatusCmd(*next); likeCmd != nil {
 		cmds = append(cmds, likeCmd)
 	}
@@ -220,24 +217,9 @@ func (m *Model) applyDaemonSnapshot(msg daemonSnapshotMsg) tea.Cmd {
 	m.muted = msg.state.Muted
 	m.playingPlaylistID = msg.state.PlaylistID
 	m.fmSource = strings.TrimSpace(msg.state.FMSource)
-	m.awaitingStream = m.state == audio.StateBuffering
+	m.awaitingStream = m.state == media.StateBuffering
 
-	m.quality = parseDaemonQuality(msg.settings.Quality)
-	m.autoGain = msg.settings.AutoGain
-	if msg.settings.AutoGainSupported != nil {
-		v := *msg.settings.AutoGainSupported
-		m.daemonAutoGainSupported = &v
-	}
-	m.localFirst = msg.settings.LocalFirst
-	m.compDB = msg.settings.CompDB
-	m.songCompDB = msg.settings.SongCompDB
-	if msg.settings.SleepUntil != nil && strings.TrimSpace(*msg.settings.SleepUntil) != "" {
-		if t, err := time.Parse(time.RFC3339Nano, *msg.settings.SleepUntil); err == nil {
-			m.sleepUntil = t
-		}
-	} else {
-		m.sleepUntil = time.Time{}
-	}
+	m.applyDaemonSettings(msg.settings)
 
 	var cmds []tea.Cmd
 	if cmd := m.onDaemonTrackChanged(m.resolveDaemonSong(msg.state.Current)); cmd != nil {
@@ -312,7 +294,7 @@ func (m *Model) applyDaemonEvent(msg daemonEventMsg) tea.Cmd {
 			return nil
 		}
 		m.state = parseDaemonPlaybackState(data.State)
-		m.awaitingStream = m.state == audio.StateBuffering
+		m.awaitingStream = m.state == media.StateBuffering
 		m.position = time.Duration(maxInt64(0, data.PositionMS)) * time.Millisecond
 		if data.DurationMS >= 0 {
 			m.duration = time.Duration(data.DurationMS) * time.Millisecond
@@ -345,7 +327,7 @@ func (m *Model) applyDaemonEvent(msg daemonEventMsg) tea.Cmd {
 		}
 		if data.State != "" {
 			m.state = parseDaemonPlaybackState(data.State)
-			m.awaitingStream = m.state == audio.StateBuffering
+			m.awaitingStream = m.state == media.StateBuffering
 		}
 		cmd := m.onDaemonTrackChanged(m.resolveDaemonSong(data.Track))
 		m.syncLyricIndex()
@@ -418,7 +400,7 @@ func (m *Model) applyDaemonEvent(msg daemonEventMsg) tea.Cmd {
 			Reason  string `json:"reason"`
 		}
 		_ = json.Unmarshal(ev.Data, &data)
-		m.state = audio.StateFailed
+		m.state = media.StateFailed
 		m.awaitingStream = false
 		text := strings.TrimSpace(data.Notice)
 		if text == "" {
@@ -440,15 +422,38 @@ func (m *Model) applyDaemonEvent(msg daemonEventMsg) tea.Cmd {
 		m.setNotice("已播放到队尾", false)
 		return nil
 
-	case "library.changed":
-		prevAlias := ""
-		if m.current != nil {
-			prevAlias = m.current.CustomTitle
+	case corecontrol.EventAuthChanged:
+		m.clearLikedCache()
+		return tea.Batch(m.daemonFetchSourcesCmd(), m.loadUsersCmd())
+
+	case corecontrol.EventLyricsChanged:
+		if m.current == nil {
+			return nil
 		}
-		m.refreshStoredAliases()
+		cmds := []tea.Cmd{m.lyricsCmd(*m.current)}
+		if clipCmd := m.daemonLoadClipCmd(*m.current); clipCmd != nil {
+			cmds = append(cmds, clipCmd)
+		}
+		return tea.Batch(cmds...)
+
+	case corecontrol.EventSettingsChanged:
+		return m.daemonFetchSettingsCmd()
+
+	case corecontrol.EventDownloadChanged:
+		if m.view == viewDownloads {
+			return m.loadDownloadsCmd()
+		}
+		return m.daemonFetchDownloadTasksCmd()
+
+	case corecontrol.EventSyncChanged:
+		return m.syncStatusCmd()
+
+	case "library.changed":
 		cmds := []tea.Cmd{m.loadLocalPlaylistsCmd()}
-		if m.current != nil && m.current.CustomTitle != prevAlias {
-			cmds = append(cmds, m.lyricsCmd(*m.current))
+		if m.current != nil {
+			if aliasCmd := m.daemonFetchAliasCmd(m.current.ID); aliasCmd != nil {
+				cmds = append(cmds, aliasCmd)
+			}
 		}
 		if m.view == viewDownloads {
 			m.downloadsBusy = true
@@ -463,6 +468,50 @@ func (m *Model) applyDaemonEvent(msg daemonEventMsg) tea.Cmd {
 		return tea.Batch(cmds...)
 	}
 	return nil
+}
+
+func (m *Model) applyDaemonSettings(settings daemonSettings) {
+	m.quality = parseDaemonQuality(settings.Quality)
+	m.autoGain = settings.AutoGain
+	if settings.AutoGainSupported != nil {
+		v := *settings.AutoGainSupported
+		m.daemonAutoGainSupported = &v
+	}
+	m.localFirst = settings.LocalFirst
+	m.compDB = settings.CompDB
+	m.songCompDB = settings.SongCompDB
+	if settings.SleepUntil != nil && strings.TrimSpace(*settings.SleepUntil) != "" {
+		if t, err := time.Parse(time.RFC3339Nano, *settings.SleepUntil); err == nil {
+			m.sleepUntil = t
+		}
+	} else {
+		m.sleepUntil = time.Time{}
+	}
+	if settings.LastAddPlaylist != "" {
+		m.lastAddPlaylistID = settings.LastAddPlaylist
+	}
+	if m.playingPlaylistID == "" && settings.PlayingPlaylist != "" {
+		m.playingPlaylistID = settings.PlayingPlaylist
+	}
+	m.applyDaemonTheme(settings.Theme, settings.ThemePalette)
+}
+
+func (m *Model) applyDaemonTheme(modeStr, paletteStr string) {
+	modeStr = strings.TrimSpace(modeStr)
+	paletteStr = strings.TrimSpace(paletteStr)
+	if modeStr == "" && paletteStr == "" {
+		return
+	}
+	if modeStr == m.daemonThemeMode && paletteStr == m.daemonThemePalette {
+		return
+	}
+	m.daemonThemeMode = modeStr
+	m.daemonThemePalette = paletteStr
+	p, err := resolveThemeValues(modeStr, paletteStr)
+	applyTheme(p)
+	if err != nil {
+		m.setNotice("主题配置无效，已回退："+err.Error(), true)
+	}
 }
 
 func (m *Model) applyDaemonSettingsChanges(changes map[string]json.RawMessage) {
@@ -518,7 +567,7 @@ func (m *Model) applyDaemonSettingsChanges(changes map[string]json.RawMessage) {
 
 // daemonLivePosition 返回薄客户端按本地时钟平滑插值后的当前播放位置。
 func (m *Model) daemonLivePosition() time.Duration {
-	if m.daemonDisconnected || m.state != audio.StatePlaying || m.daemonPosAt.IsZero() {
+	if m.daemonDisconnected || m.state != media.StatePlaying || m.daemonPosAt.IsZero() {
 		return m.position
 	}
 	pos := m.daemonPosBase + time.Since(m.daemonPosAt)
@@ -535,7 +584,7 @@ func (m *Model) tickDaemonPosition() {
 	if m.daemonDisconnected {
 		return
 	}
-	if m.state == audio.StatePlaying && !m.daemonPosAt.IsZero() {
+	if m.state == media.StatePlaying && !m.daemonPosAt.IsZero() {
 		m.position = m.daemonLivePosition()
 	}
 }

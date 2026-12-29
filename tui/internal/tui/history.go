@@ -289,7 +289,7 @@ func (m *Model) resolveHistorySong(songID, title, artist, src string, durMS int6
 	if songID == "" {
 		return store.Song{}, false
 	}
-	if m.store != nil {
+	if !m.isDaemonClient() && m.store != nil {
 		if s, err := m.store.Song(songID); err == nil && s.ID != "" {
 			return store.NormalizeSong(s), true
 		}
@@ -300,7 +300,7 @@ func (m *Model) resolveHistorySong(songID, title, artist, src string, durMS int6
 		}
 	}
 	s := fallbackSongByID(songID, title, artist, src, durMS)
-	if m.store != nil {
+	if !m.isDaemonClient() && m.store != nil {
 		if custom := m.store.CustomTitle(songID); custom != "" {
 			s.CustomTitle = custom
 		}

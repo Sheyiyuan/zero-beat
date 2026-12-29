@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -375,7 +374,7 @@ func TestReadOnlyRemoteFoldersMarkedAndExcludedFromCloudTargets(t *testing.T) {
 	}
 }
 
-func TestOpenLinkBrowseRoutingFromSearchPasteAndRPC(t *testing.T) {
+func TestOpenLinkBrowseRoutingFromSearchAndPaste(t *testing.T) {
 	m, src := browseFixture()
 	src.browseFn = func(_ context.Context, r source.BrowseRef, p int) (source.BrowsePage, error) {
 		return source.BrowsePage{Title: "打开:" + r.String(), Page: p}, nil
@@ -397,18 +396,6 @@ func TestOpenLinkBrowseRoutingFromSearchPasteAndRPC(t *testing.T) {
 		t.Fatalf("粘贴稍后再看链接应直接打开 Browse: browse=%+v", m.browse)
 	}
 	m.closeBrowse()
-
-	// 3. 嵌入式 TUI RPC source.open_link 返回 kind=browse 与 browse_ref。
-	res, err := queryLibrary(context.Background(), "source.open_link", rpcLibraryParams{
-		Text: "https://www.bilibili.com/medialist/detail/ml98765",
-	}, m.service())
-	if err != nil {
-		t.Fatalf("source.open_link failed: %v", err)
-	}
-	raw, _ := json.Marshal(res)
-	if !strings.Contains(string(raw), `"kind":"browse"`) || !strings.Contains(string(raw), `"kind":"favorite"`) || !strings.Contains(string(raw), `"id":"98765"`) {
-		t.Fatalf("嵌入式 source.open_link 应返回 browse_ref: %s", raw)
-	}
 }
 
 type pagedRemoteFakeSource struct {

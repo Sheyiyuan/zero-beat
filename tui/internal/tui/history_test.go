@@ -16,7 +16,6 @@ import (
 	"github.com/sheyiyuan/zero-beat/core/daemon"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
-	"github.com/sheyiyuan/zero-beat/tui/internal/audio"
 )
 
 func openHistoryTestStore(t *testing.T) *store.Store {
@@ -477,90 +476,6 @@ func TestHistoryEventLabelFormattingCoverage(t *testing.T) {
 	}
 }
 
-func TestStandaloneActivityRecorderLifecycleAndEvents(t *testing.T) {
-	st := openHistoryTestStore(t)
-	songA := store.NormalizeSong(store.Song{
-		Source: string(source.Bilibili), BVID: "BV1standaloneA", Page: 1, Title: "独立曲A", Artist: "作者A", Duration: 180,
-	})
-	songB := store.NormalizeSong(store.Song{
-		Source: string(source.NetEase), RemoteID: "9001", Title: "独立曲B", Artist: "作者B", Duration: 200,
-	})
-	_, _ = st.UpsertSong(songA)
-	_, _ = st.UpsertSong(songB)
-
-	// 预埋上次未优雅退出的 playing 检查点，验证 Init() 自动补录硬退出中断。
-	if err := st.SaveSessionCheckpoint(store.SessionCheckpoint{
-		SessionID:     "prev-crash-sess",
-		PlayID:        "prev-crash-play",
-		SongID:        songB.ID,
-		State:         "playing",
-		PositionMS:    42000,
-		DurationMS:    200000,
-		PlayedMS:      40000,
-		UpdatedAt:     time.Now().Add(-10 * time.Minute).UnixMilli(),
-		CleanShutdown: false,
-		SongTitle:     songB.Title,
-		SongArtist:    songB.Artist,
-		SongSource:    songB.Source,
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	m := New(nil, st, nil, nil)
-	m.width, m.height = 110, 28
-	_ = m.Init()
-	if m.activity == nil {
-		t.Fatal("独立模式 Init() 应初始化 ActivityRecorder")
-	}
-
-	// 模拟播放、切单曲循环、重播、队列增删与别名设置。
-	m.queue = []store.Song{songA}
-	m.queueIdx = 0
-	m.current = &songA
-	m.state = audio.StatePlaying
-	m.position = 35 * time.Second
-	m.duration = 180 * time.Second
-	m.activityStartPlay(songA, 0, 180000)
-	m.activityMarkPlaying(songA, 180000)
-	_ = m.setMode(modeLoopOne)
-	_ = m.restartCurrentTrack()
-	_ = m.enqueueSong(songB)
-	m.queueCursor = 1
-	_ = m.removeQueueItem()
-	_ = m.service().SaveCustomTitle(songA.ID, "独立别名A")
-
-	// 打开历史视图验证 flush 后即可读到记录。
-	runCmdMessages(m, m.openHistoryView(historyTabTimeline))
-	seen := map[string]bool{}
-	for _, ev := range m.history.events {
-		seen[ev.EventType] = true
-	}
-	for _, want := range []app.ActivityEventType{
-		app.EventSessionInterrupted,
-		app.EventSessionStart,
-		app.EventPlayStart,
-		app.EventModeChange,
-		app.EventReplay,
-		app.EventQueueAdd,
-		app.EventQueueRemove,
-		app.EventAliasSet,
-	} {
-		if !seen[string(want)] {
-			t.Fatalf("独立模式时间线缺少事件 %s，实际已有 %+v", want, seen)
-		}
-	}
-
-	// shutdown 应调用 StopSession 并停止后台 goroutine，写入 clean_shutdown=true。
-	m.shutdown()
-	if m.activity != nil {
-		t.Fatal("shutdown 后 activity 应置空")
-	}
-	cp, ok, err := st.LoadSessionCheckpoint()
-	if err != nil || !ok || !cp.CleanShutdown {
-		t.Fatalf("shutdown 后检查点应为 clean_shutdown=true: ok=%v cp=%+v err=%v", ok, cp, err)
-	}
-}
-
 func TestDaemonClientHistoryRPCsAndEventRefresh(t *testing.T) {
 	dir := t.TempDir()
 	eng := newTestDaemonEngine()
@@ -619,9 +534,6 @@ func TestDaemonClientHistoryRPCsAndEventRefresh(t *testing.T) {
 	m.width, m.height = 120, 30
 	_ = m.Init()
 	t.Cleanup(m.shutdown)
-	if m.activity != nil {
-		t.Fatal("Daemon 客户端模式不应启动本地 ActivityRecorder")
-	}
 
 	// 1. 拉取 history.recent（去重 & 流水）。
 	runCmdMessages(m, m.openHistoryView(historyTabRecent))

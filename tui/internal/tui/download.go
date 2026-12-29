@@ -90,14 +90,21 @@ func (m *Model) enqueueDownloadJob(raw store.Song, verb string, job downloader.J
 		m.setNotice("这首缺少音源 ID，无法下载", true)
 		return nil
 	}
+	title := strings.TrimSpace(song.Title)
+	if title == "" {
+		title = song.ExternalID()
+	}
+	if m.isDaemonClient() {
+		if m.hasDaemonDownloadTask(song.ID) {
+			m.setNotice("已在下载队列："+title, false)
+			return nil
+		}
+		return m.daemonStartDownloadCmd("", []store.Song{song}, source.Quality(job.Quality), job.Force, "single", verb, title, 0)
+	}
 	mgr := m.downloadManager()
 	if mgr.Has(song.ID) {
 		m.setNotice("已在下载队列："+song.Title, false)
 		return nil
-	}
-	title := strings.TrimSpace(song.Title)
-	if title == "" {
-		title = song.ExternalID()
 	}
 	// 已下载且文件有效时直接跳过，避免无谓的重新解析与「已存在」提示。
 	if !job.Force {
@@ -182,6 +189,19 @@ func (m *Model) startPlaylistDownload() tea.Cmd {
 		m.setNotice("这个歌单还是空的", false)
 		return nil
 	}
+	if m.isDaemonClient() {
+		if !m.inHistoryPlaylist() {
+			if p, ok := m.currentPlaylist(); ok && p.ID != "" {
+				return m.daemonStartDownloadCmd(p.ID, nil, m.quality, false, "playlist", "", "", 0)
+			}
+		}
+		valid, skipped := filterDownloadableSongs(m.songs)
+		if len(valid) == 0 {
+			m.setNotice("没有可新增的下载任务（已在队列或缺少音源 ID）", false)
+			return nil
+		}
+		return m.daemonStartDownloadCmd("", valid, m.quality, false, "playlist", "", "", skipped)
+	}
 	mgr, added, skipped, downloaded := m.queueSongsForDownload(m.songs)
 	if added == 0 {
 		if downloaded > 0 {
@@ -201,6 +221,14 @@ func (m *Model) startSongsDownload(songs []store.Song) tea.Cmd {
 	if len(songs) == 0 {
 		m.setNotice("没有选中的歌曲", true)
 		return nil
+	}
+	if m.isDaemonClient() {
+		valid, skipped := filterDownloadableSongs(songs)
+		if len(valid) == 0 {
+			m.setNotice("没有可新增的下载任务（已在队列或缺少音源 ID）", false)
+			return nil
+		}
+		return m.daemonStartDownloadCmd("", valid, m.quality, false, "batch", "", "", skipped)
 	}
 	mgr, added, skipped, downloaded := m.queueSongsForDownload(songs)
 	if added == 0 {
@@ -246,18 +274,65 @@ func (m *Model) handleDownloadEvent(msg downloadEventMsg) (tea.Model, tea.Cmd) {
 	return m, wait
 }
 
+func filterDownloadableSongs(songs []store.Song) (valid []store.Song, skipped int) {
+	valid = make([]store.Song, 0, len(songs))
+	for _, raw := range songs {
+		song := store.NormalizeSong(raw)
+		if song.Source == "local" || song.ExternalID() == "" {
+			skipped++
+			continue
+		}
+		valid = append(valid, song)
+	}
+	return valid, skipped
+}
+
 func (m *Model) cancelDownloads() {
+	if m.isDaemonClient() {
+		return
+	}
 	if m.downloads != nil {
 		m.downloads.CancelAll()
 	}
 }
 
+func (m *Model) activeDownloadTasks() []downloader.Task {
+	if m.isDaemonClient() {
+		out := make([]downloader.Task, 0, len(m.daemonDownloadTasks))
+		for _, t := range m.daemonDownloadTasks {
+			state, ok := parseDaemonDownloadState(t.State)
+			if !ok || state == downloader.Complete {
+				continue
+			}
+			var taskErr error
+			if strings.TrimSpace(t.Error) != "" {
+				taskErr = errors.New(t.Error)
+			}
+			title := strings.TrimSpace(t.Title)
+			if title == "" && t.Song != nil {
+				title = t.Song.Title
+			}
+			out = append(out, downloader.Task{
+				ID:    t.ID,
+				Title: title,
+				State: state,
+				Done:  t.Done,
+				Total: t.Total,
+				Path:  t.Path,
+				Err:   taskErr,
+			})
+		}
+		return out
+	}
+	if m.downloads == nil {
+		return nil
+	}
+	return m.downloads.Tasks()
+}
+
 // downloadLineText 渲染底部下载进度行；失败任务优先提示（常驻直到打开下载页）。
 func (m *Model) downloadLineText() (string, bool) {
-	if m.downloads == nil {
-		return "", false
-	}
-	tasks := m.downloads.Tasks()
+	tasks := m.activeDownloadTasks()
 	if len(tasks) == 0 || m.currentViewSpec().hideDownload {
 		return "", false
 	}

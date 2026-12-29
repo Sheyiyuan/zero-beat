@@ -1,39 +1,24 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"net/url"
-	"os/exec"
-	"path/filepath"
-	"runtime"
-	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/skip2/go-qrcode"
 
 	"github.com/sheyiyuan/zero-beat/core/app"
-	"github.com/sheyiyuan/zero-beat/core/config"
 	"github.com/sheyiyuan/zero-beat/core/lyrics"
+	"github.com/sheyiyuan/zero-beat/core/media"
 	"github.com/sheyiyuan/zero-beat/core/player"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
-	"github.com/sheyiyuan/zero-beat/core/sysmedia"
-	"github.com/sheyiyuan/zero-beat/tui/internal/audio"
 )
 
 type tickMsg struct{}
 
-type engineEventMsg struct{ ev audio.Event }
-
-type sysCommandMsg struct{ cmd sysmedia.Command }
-
-type coverMsg struct {
-	songID string
-	path   string
-	err    error
-}
+type engineEventMsg struct{ ev media.Event }
 
 type usersMsg struct {
 	users   map[source.ID]source.User
@@ -100,8 +85,11 @@ type prefetchMsg struct {
 }
 
 type downloadsMsg struct {
-	items []downloadItem
-	err   error
+	items         []downloadItem
+	downloadedIDs map[string]bool
+	tasks         []daemonDownloadTask
+	hasTasks      bool
+	err           error
 }
 
 // folderAddedMsg 是一次「添加/更换文件夹 + 扫描」的结果。
@@ -146,11 +134,7 @@ type qrPollMsg struct {
 
 // service 把当前依赖装成一个不依赖 Bubble Tea 的业务服务。
 func (m *Model) service() *app.Service {
-	svc := app.New(m.sources, m.store, m.lrclib)
-	if !m.isDaemonClient() && m.activity != nil {
-		svc.SetActivityRecorder(m.activity)
-	}
-	return svc
+	return app.New(m.sources, m.store, m.lrclib)
 }
 
 func tickCmd() tea.Cmd {
@@ -158,7 +142,7 @@ func tickCmd() tea.Cmd {
 }
 
 // waitEngineCmd 把引擎事件桥接成 tea.Msg；每处理一次都要重新挂上。
-func waitEngineCmd(events <-chan audio.Event) tea.Cmd {
+func waitEngineCmd(events <-chan media.Event) tea.Cmd {
 	return func() tea.Msg {
 		ev, ok := <-events
 		if !ok {
@@ -168,21 +152,16 @@ func waitEngineCmd(events <-chan audio.Event) tea.Cmd {
 	}
 }
 
-// waitSysmediaCmd 把系统媒体面板发来的操作桥接成 tea.Msg。
-func waitSysmediaCmd(s sysmedia.Service) tea.Cmd {
-	if s == nil {
-		return nil
-	}
-	return func() tea.Msg {
-		cmd, ok := <-s.Commands()
-		if !ok {
-			return nil
-		}
-		return sysCommandMsg{cmd: cmd}
-	}
-}
-
 func (m *Model) loadUsersCmd() tea.Cmd {
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			accts, err := client.AuthAccounts(ctx, true)
+			return usersMsg{users: daemonAccountsToUsers(accts), err: err}
+		}
+	}
 	svc := m.service()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -195,6 +174,15 @@ func (m *Model) loadUsersCmd() tea.Cmd {
 // startupUsersCmd 先续期登录态再校验账号。两步必须串行：先校验会把还能
 // 续期的旧 token 直接判成过期，启动时就冻结歌单。
 func (m *Model) startupUsersCmd() tea.Cmd {
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			accts, err := client.AuthAccounts(ctx, false)
+			return usersMsg{users: daemonAccountsToUsers(accts), err: err}
+		}
+	}
 	svc := m.service()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -208,6 +196,9 @@ func (m *Model) startupUsersCmd() tea.Cmd {
 // refreshSessionsCmd 在后台给登录态续期；成功与否都不打扰用户，
 // 真正的过期判定仍由 Users 负责。
 func (m *Model) refreshSessionsCmd() tea.Cmd {
+	if m.isDaemonClient() {
+		return nil
+	}
 	svc := m.service()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -218,6 +209,19 @@ func (m *Model) refreshSessionsCmd() tea.Cmd {
 }
 
 func (m *Model) loadPlaylistsCmd() tea.Cmd {
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			items, warnText, err := client.Playlists(ctx, true)
+			var warn error
+			if warnText != "" {
+				warn = fmt.Errorf("%s", warnText)
+			}
+			return playlistsMsg{items: items, warn: warn, err: err}
+		}
+	}
 	svc := m.service()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -229,6 +233,15 @@ func (m *Model) loadPlaylistsCmd() tea.Cmd {
 
 // loadRemoteFoldersCmd 拉取一个音源的远端收藏夹/歌单，过滤掉已经加入本地的。
 func (m *Model) loadRemoteFoldersCmd(srcID source.ID) tea.Cmd {
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			items, err := client.RemotePlaylists(ctx, string(srcID), false)
+			return foldersMsg{source: srcID, items: items, err: err}
+		}
+	}
 	svc := m.service()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -240,6 +253,19 @@ func (m *Model) loadRemoteFoldersCmd(srcID source.ID) tea.Cmd {
 
 // loadLocalPlaylistsCmd 只读本地库，用于加歌/改名/删除/退出登录，避免每次都打远端接口。
 func (m *Model) loadLocalPlaylistsCmd() tea.Cmd {
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), daemonRPCTimeout)
+			defer cancel()
+			items, warnText, err := client.Playlists(ctx, false)
+			var warn error
+			if warnText != "" {
+				warn = fmt.Errorf("%s", warnText)
+			}
+			return playlistsMsg{items: items, warn: warn, err: err}
+		}
+	}
 	svc := m.service()
 	return func() tea.Msg {
 		items, warn, err := svc.LocalPlaylists()
@@ -274,6 +300,15 @@ func (m *Model) loadSongsCmdFor(p store.Playlist, force bool) tea.Cmd {
 	m.remoteSyncGen++
 	m.remoteSyncProgress = nil
 	gen := m.remoteSyncGen
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			items, err := client.PlaylistSongs(ctx, p.ID, force)
+			return songsMsg{playlistID: p.ID, items: items, syncGen: gen, err: err}
+		}
+	}
 	svc := m.service()
 	if !force && p.Count == 0 && isPagedRemoteSync(p, m.sources) {
 		return func() tea.Msg {
@@ -316,6 +351,9 @@ func (m *Model) loadSongsCmdFor(p store.Playlist, force bool) tea.Cmd {
 }
 
 func (m *Model) loadRemoteSongsPageCmd(p store.Playlist, startPage, gen int) tea.Cmd {
+	if m.isDaemonClient() {
+		return nil
+	}
 	svc := m.service()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -344,7 +382,17 @@ func (m *Model) loadRemoteSongsPageCmd(p store.Playlist, startPage, gen int) tea
 }
 
 func (m *Model) searchCmd(keyword string, page int) tea.Cmd {
-	svc, filter, kind := m.service(), m.searchSource, m.activeSearchKind()
+	filter, kind := m.searchSource, m.activeSearchKind()
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			defer cancel()
+			res, err := client.SearchQuery(ctx, keyword, filter, kind, page)
+			return daemonSearchResultToMsg(keyword, page, filter, kind, res, err)
+		}
+	}
+	svc := m.service()
 	return func() tea.Msg {
 		msg := searchMsg{keyword: keyword, page: page, source: filter, kind: kind}
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
@@ -378,16 +426,11 @@ func (m *Model) playLocalSongCmdAt(song store.Song, startAt time.Duration, retry
 }
 
 func (m *Model) playSongCmdAtMode(song store.Song, startAt time.Duration, retry int, localOnly bool) tea.Cmd {
-	if retry == 0 {
-		m.cancelPlaybackRequest("superseded")
-	} else {
-		m.releasePlaybackResolver()
-	}
+	m.releasePlaybackResolver()
 	var request int
 	m.withController(func(c *player.Controller) {
 		request, song = c.BeginPlay(song, startAt, retry)
 	})
-	m.beginPlaybackRequest(song, request, retry, true)
 	svc, quality := m.service(), m.quality
 	preferLocal := retry == 0
 	parent := m.ctx
@@ -407,6 +450,107 @@ func (m *Model) playSongCmdAtMode(song store.Song, startAt time.Duration, retry 
 		resolved, stream, err := svc.ResolveWithLocal(ctx, song, quality, preferLocal && !localOnly)
 		return streamMsg{song: resolved, stream: stream, startAt: startAt, retry: retry, request: request, err: err}
 	}
+}
+
+type playerTrackReader interface {
+	Track(context.Context, source.Ref) (source.Track, error)
+}
+
+// Keep optional metadata lookup shorter than the shared command deadline.
+const playerTrackLookupTimeout = 2 * time.Second
+
+func playerTrackDetailsReader(sources *source.Registry, song store.Song) (playerTrackReader, source.Ref) {
+	ref := app.RefFromSong(store.NormalizeSong(song))
+	if ref.ExternalID == "" || (song.Title != "" && song.Artist != "" && song.Duration > 0) {
+		return nil, ref
+	}
+	reader, _ := sources.Get(ref.Source).(playerTrackReader)
+	return reader, ref
+}
+
+func readPlayerTrackDetails(parent context.Context, reader playerTrackReader, ref source.Ref) source.Track {
+	ctx, cancel := context.WithTimeout(parent, playerTrackLookupTimeout)
+	defer cancel()
+	if ctx.Err() != nil {
+		return source.Track{}
+	}
+	// The provider may be waiting on an HTTP call which does not use ctx.
+	// Allow the caller to proceed without details when that lasts too long.
+	done := make(chan source.Track, 1)
+	go func() {
+		track, err := reader.Track(ctx, ref)
+		if err != nil {
+			track = source.Track{}
+		}
+		done <- track
+	}()
+	select {
+	case track := <-done:
+		if ctx.Err() == nil {
+			return track
+		}
+	case <-ctx.Done():
+	}
+	return source.Track{}
+}
+
+func mergeMissingTrackDetails(song store.Song, track source.Track) store.Song {
+	ref := app.RefFromSong(song)
+	if track.Key() != ref.Key() || (ref.CID > 0 && track.CID > 0 && ref.CID != track.CID) {
+		return song
+	}
+	if song.Duration > 0 {
+		track.Duration = song.Duration
+	}
+	return app.MergeResolved(song, source.Track{
+		CID: cmp.Or(song.CID, track.CID), Title: cmp.Or(song.Title, track.Title),
+		Artist: cmp.Or(song.Artist, track.Artist), Album: cmp.Or(song.Album, track.Album),
+		Duration: track.Duration, Cover: cmp.Or(song.Cover, track.Cover),
+	})
+}
+
+func playerTrackFromSong(song store.Song) source.Track {
+	return source.Track{
+		Source: source.ID(song.Source), ExternalID: song.ExternalID(), Page: song.Page,
+		CID: song.CID, Title: song.Title, Artist: song.Artist, Album: song.Album,
+		Duration: song.Duration, Cover: song.Cover,
+	}
+}
+
+func (m *Model) fillPlayerTrackDetails(song store.Song, track source.Track) store.Song {
+	persisted := song
+	if m.store != nil {
+		if stored, err := m.store.Song(song.ID); err == nil {
+			persisted = stored
+		}
+	}
+	base := mergeMissingTrackDetails(persisted, playerTrackFromSong(song))
+	updated := mergeMissingTrackDetails(base, track)
+	if updated != persisted {
+		updated = m.ensureStored(updated)
+	}
+	if updated == song {
+		return song
+	}
+	track = playerTrackFromSong(updated)
+	for i := range m.queue {
+		if m.queue[i].ID == updated.ID {
+			m.queue[i] = mergeMissingTrackDetails(m.queue[i], track)
+		}
+	}
+	for i := range m.shuffleBase {
+		if m.shuffleBase[i].ID == updated.ID {
+			m.shuffleBase[i] = mergeMissingTrackDetails(m.shuffleBase[i], track)
+		}
+	}
+	if m.current != nil && m.current.ID == updated.ID {
+		current := mergeMissingTrackDetails(*m.current, track)
+		m.current = &current
+		if m.duration == 0 && current.Duration > 0 {
+			m.duration = time.Duration(current.Duration) * time.Second
+		}
+	}
+	return updated
 }
 
 // Repair previously saved bare tracks after playback has started.
@@ -429,11 +573,31 @@ func (m *Model) playingTrackDetailsCmd(song store.Song) tea.Cmd {
 }
 
 func (m *Model) lyricsCmd(song store.Song) tea.Cmd {
-	svc := m.service()
 	song = store.NormalizeSong(song)
 	m.lyricSelection = nil
 	m.lyricGen++
 	gen := m.lyricGen
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			res, err := client.Lyrics(ctx, song, false)
+			return lyricMsg{
+				songID:    song.ID,
+				lines:     res.Lines,
+				offsetMS:  res.OffsetMS,
+				source:    res.Source,
+				offsetKey: res.OffsetKey,
+				bound:     res.Bound,
+				degraded:  res.Degraded,
+				warning:   res.Warning,
+				gen:       gen,
+				err:       err,
+			}
+		}
+	}
+	svc := m.service()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -464,6 +628,15 @@ func (m *Model) restoreQueueCmd() tea.Cmd {
 }
 
 func (m *Model) startLoginCmd(srcID source.ID) tea.Cmd {
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			res, err := client.AuthLoginStart(ctx, string(srcID), "qr")
+			return qrMsg{source: srcID, qr: &source.QRCode{Key: res.Key, URL: res.URL}, err: err}
+		}
+	}
 	svc := m.service()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -471,6 +644,30 @@ func (m *Model) startLoginCmd(srcID source.ID) tea.Cmd {
 		qr, err := svc.StartLogin(ctx, srcID)
 		return qrMsg{source: srcID, qr: &qr, err: err}
 	}
+}
+
+func (m *Model) pollLoginForSourceCmd(srcID source.ID, key string) tea.Cmd {
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg { return daemonPollLoginOnce(client, srcID, key) }
+	}
+	if m.sources == nil {
+		return pollLoginCmd(nil, key)
+	}
+	return pollLoginCmd(m.sources.Get(srcID), key)
+}
+
+func (m *Model) pollLoginForSourceTick(srcID source.ID, key string) tea.Cmd {
+	if m.isDaemonClient() {
+		client := m.daemon
+		return tea.Tick(2*time.Second, func(time.Time) tea.Msg {
+			return daemonPollLoginOnce(client, srcID, key)
+		})
+	}
+	if m.sources == nil {
+		return pollLoginTick(nil, key)
+	}
+	return pollLoginTick(m.sources.Get(srcID), key)
 }
 
 func pollLoginCmd(src source.Source, key string) tea.Cmd {
@@ -495,107 +692,4 @@ func pollOnce(src source.Source, key string) tea.Msg {
 	defer cancel()
 	status, err := app.New(nil, nil, nil).PollLogin(ctx, src, key)
 	return qrPollMsg{source: src.ID(), status: status, err: err}
-}
-
-// stripTracking 去掉登录链接里的跟踪参数，让二维码在矮终端里也放得下。
-// 扫码只依赖 qrcode_key，这些参数仅用于网页端埋点。
-func stripTracking(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return raw
-	}
-	q := u.Query()
-	for _, key := range []string{"source", "spm_id_from", "from_spmid", "from_source", "chainId"} {
-		q.Del(key)
-	}
-	u.RawQuery = q.Encode()
-	return u.String()
-}
-
-// renderQR 把登录链接渲染成终端二维码。
-//
-// 与 musicfox 一样使用半块字符：白色模块画亮块、黑色模块留空，
-// 对深色终端是正确极性（不是反色）；只留 1 模块静区，比库默认的 4 模块更小。
-// 终端太矮时登录页会给「v 打开二维码图片」的 PNG 兜底。
-func renderQR(content string) string {
-	if strings.TrimSpace(content) == "" {
-		return ""
-	}
-	qr, err := qrcode.New(content, qrcode.Low)
-	if err != nil {
-		return ""
-	}
-	qr.DisableBorder = true
-	bits := qr.Bitmap()
-	if len(bits) == 0 {
-		return ""
-	}
-	const quiet = 1
-	size := len(bits) + quiet*2
-	at := func(x, y int) bool {
-		x -= quiet
-		y -= quiet
-		if x < 0 || y < 0 || y >= len(bits) || x >= len(bits[y]) {
-			return false
-		}
-		return bits[y][x]
-	}
-
-	var out strings.Builder
-	for y := 0; y < size; y += 2 {
-		for x := 0; x < size; x++ {
-			out.WriteRune(qrHalfBlock(at(x, y), at(x, y+1)))
-		}
-		out.WriteByte('\n')
-	}
-	return out.String()
-}
-
-// writeQRCodePNG 把二维码写成图片，终端太矮时按 v 用系统查看器打开。
-func writeQRCodePNG(content string, srcID source.ID) string {
-	dir, err := config.CacheDir()
-	if err != nil {
-		return ""
-	}
-	name := "login-qr.png"
-	if srcID != "" {
-		name = "login-qr-" + string(srcID) + ".png"
-	}
-	path := filepath.Join(dir, name)
-	if err := qrcode.WriteFile(content, qrcode.Medium, 256, path); err != nil {
-		return ""
-	}
-	return path
-}
-
-func openLocalFile(path string) error {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("open", path)
-	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", path)
-	default:
-		cmd = exec.Command("xdg-open", path)
-	}
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("打开失败：%w", err)
-	}
-	go func() { _ = cmd.Wait() }()
-	return nil
-}
-
-// qrHalfBlock 与 musicfox/qrterminal 的默认映射一致：
-// 白模块画亮块，黑模块留空；top/bottom 为 true 表示黑模块。
-func qrHalfBlock(topBlack, bottomBlack bool) rune {
-	switch {
-	case topBlack && bottomBlack:
-		return ' '
-	case topBlack && !bottomBlack:
-		return '▄'
-	case !topBlack && bottomBlack:
-		return '▀'
-	default:
-		return '█'
-	}
 }

@@ -9,9 +9,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/sheyiyuan/zero-beat/core/app"
 	"github.com/sheyiyuan/zero-beat/core/lyrics"
+	"github.com/sheyiyuan/zero-beat/core/media"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
-	"github.com/sheyiyuan/zero-beat/tui/internal/audio"
 )
 
 type fakeSource struct {
@@ -302,10 +302,24 @@ func TestResolveDispatchesToSource(t *testing.T) {
 	}
 }
 
+type testTrackDetailsSource struct {
+	*fakeSource
+	details func(context.Context, source.Ref) (source.Track, error)
+}
+
+func (s testTrackDetailsSource) Track(ctx context.Context, ref source.Ref) (source.Track, error) {
+	return s.details(ctx, ref)
+}
+
 func TestRestoredTrackRepairsMetadataAfterPlaybackStarts(t *testing.T) {
-	m := testLibraryRPCModel(t)
+	st, err := store.Open(filepath.Join(t.TempDir(), "library.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	m := &Model{store: st, ctx: t.Context()}
 	bare := source.Track{Source: source.NetEase, ExternalID: "34", Page: 1}
-	m.sources = source.NewRegistry(playerRPCMetadataSource{
+	m.sources = source.NewRegistry(testTrackDetailsSource{
 		fakeSource: &fakeSource{id: source.NetEase, resolved: source.Resolved{
 			Track: bare, Stream: source.Stream{URL: "test"},
 		}},
@@ -322,7 +336,7 @@ func TestRestoredTrackRepairsMetadataAfterPlaybackStarts(t *testing.T) {
 	}
 	m.Update(queueRestoredMsg{songs: []store.Song{song}, position: 5 * time.Second})
 	_, afterStart := m.Update(m.playSongCmdAt(*m.current, m.position, 0)())
-	if m.state != audio.StatePlaying || m.current == nil || m.current.Title != "" || m.position != 5*time.Second {
+	if m.state != media.StatePlaying || m.current == nil || m.current.Title != "" || m.position != 5*time.Second {
 		t.Fatalf("should resume immediately at the saved position: %+v", m.playerState())
 	}
 	for _, command := range afterStart().(tea.BatchMsg) {

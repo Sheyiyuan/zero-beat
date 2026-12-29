@@ -380,11 +380,6 @@ func (m *Model) handleFeedbackMsg(msg tea.Msg) (tea.Cmd, bool) {
 			return m.sessionCheckCmd(msg.err), true
 		}
 		m.setSongLiked(msg.song, msg.liked)
-		if !m.isDaemonClient() && m.activity != nil {
-			m.activity.RecordLibraryEvent(app.EventTrackLike, msg.song, "", map[string]any{
-				"liked": msg.liked,
-			})
-		}
 		label := "已红心喜欢：" + msg.song.DisplayTitle()
 		if !msg.liked {
 			label = "已取消红心：" + msg.song.DisplayTitle()
@@ -411,15 +406,8 @@ func (m *Model) handleFeedbackMsg(msg tea.Msg) (tea.Cmd, bool) {
 }
 
 func (m *Model) finishDirectFMTrash(msg fmTrashMsg) tea.Cmd {
-	if m.activity != nil {
-		m.activity.RecordLibraryEvent(app.EventFMTrash, msg.song, m.playingPlaylistID, map[string]any{
-			"fm_source": m.fmSource,
-			"skip":      msg.skip,
-		})
-	}
 	isCurrent := m.isCurrentSong(msg.song)
 	if msg.skip && isCurrent {
-		m.activitySkip("next", "fm_trash")
 		removeIdx := -1
 		if m.queueIdx >= 0 && m.queueIdx < len(m.queue) && m.queue[m.queueIdx].ID == msg.song.ID {
 			removeIdx = m.queueIdx
@@ -434,7 +422,7 @@ func (m *Model) finishDirectFMTrash(msg fmTrashMsg) tea.Cmd {
 		if removeIdx >= 0 {
 			wasAtEnd := removeIdx >= len(m.queue)-1
 			var res player.RemoveResult
-			m.withQueueChange("remove", func(c *player.Controller) {
+			m.withQueueMutation(func(c *player.Controller) {
 				res, m.queueCursor = c.RemoveItem(removeIdx)
 			})
 			if !res.Empty && !wasAtEnd {
@@ -444,14 +432,14 @@ func (m *Model) finishDirectFMTrash(msg fmTrashMsg) tea.Cmd {
 			}
 			if m.fmSource != "" {
 				fmSrc := source.ID(m.fmSource)
-				m.stopPlayback("fm_trash")
+				m.stopPlayback()
 				m.clearLyrics()
 				m.persistQueue()
 				m.setFeedbackNotice("已移出私人漫游并跳过", false)
 				return m.startPersonalFMIn(fmSrc, false)
 			}
 			if res.Empty || m.mode == modeOrdered {
-				m.stopPlayback("queue_empty")
+				m.stopPlayback()
 				m.clearLyrics()
 				m.persistQueue()
 				m.setFeedbackNotice("已移出私人漫游并跳过", false)
@@ -465,12 +453,12 @@ func (m *Model) finishDirectFMTrash(msg fmTrashMsg) tea.Cmd {
 		}
 		if m.fmSource != "" {
 			fmSrc := source.ID(m.fmSource)
-			m.stopPlayback("fm_trash")
+			m.stopPlayback()
 			m.clearLyrics()
 			m.setFeedbackNotice("已移出私人漫游并跳过", false)
 			return m.startPersonalFMIn(fmSrc, false)
 		}
-		m.stopPlayback("fm_trash")
+		m.stopPlayback()
 		m.clearLyrics()
 		m.setFeedbackNotice("已移出私人漫游并跳过", false)
 		return nil
@@ -481,7 +469,7 @@ func (m *Model) finishDirectFMTrash(msg fmTrashMsg) tea.Cmd {
 		for i := len(m.queue) - 1; i >= 0; i-- {
 			if m.queue[i].ID == msg.song.ID && i != m.queueIdx {
 				idx := i
-				m.withQueueChange("remove", func(c *player.Controller) {
+				m.withQueueMutation(func(c *player.Controller) {
 					_, m.queueCursor = c.RemoveItem(idx)
 				})
 				removedAny = true

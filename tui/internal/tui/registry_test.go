@@ -15,10 +15,10 @@ import (
 	"github.com/sheyiyuan/zero-beat/core/app"
 	corecontrol "github.com/sheyiyuan/zero-beat/core/control"
 	"github.com/sheyiyuan/zero-beat/core/lyrics"
+	"github.com/sheyiyuan/zero-beat/core/media"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
 	syncpkg "github.com/sheyiyuan/zero-beat/core/sync"
-	"github.com/sheyiyuan/zero-beat/tui/internal/audio"
 	"github.com/sheyiyuan/zero-beat/tui/internal/keymap"
 )
 
@@ -461,7 +461,7 @@ func TestDaemonMetadataEventsAndBypassFixes(t *testing.T) {
 		Type: corecontrol.EventPlaybackFailed,
 		Data: json.RawMessage(`{"notice":"拉流超时"}`),
 	}})
-	if !m.note.isErr || !strings.Contains(m.note.text, "拉流超时") || m.state != audio.StateFailed {
+	if !m.note.isErr || !strings.Contains(m.note.text, "拉流超时") || m.state != media.StateFailed {
 		t.Fatalf("playback.failed 未正确提示: state=%v note=%+v", m.state, m.note)
 	}
 	_ = m.applyDaemonEvent(daemonEventMsg{event: corecontrol.Event{
@@ -490,14 +490,17 @@ func TestDaemonMetadataEventsAndBypassFixes(t *testing.T) {
 		t.Fatal("Daemon 模式下命令面板应显示「自动响度均衡：不可用」")
 	}
 
-	// 4. library.changed 在下载页触发刷新 & 别名变化重拉歌词。
+	// 4. library.changed 在下载页触发刷新 & 异步拉取别名变化重拉歌词。
 	m.current = resolved
 	m.view = viewDownloads
 	m.downloadsBusy = false
-	_ = st.SetCustomTitle(resolved.ID, "外部修改别名")
 	cmd := m.applyDaemonEvent(daemonEventMsg{event: corecontrol.Event{Type: "library.changed"}})
-	if cmd == nil || !m.downloadsBusy || m.current.CustomTitle != "外部修改别名" {
-		t.Fatalf("library.changed 未刷新下载页或同步别名: cmd=%v busy=%v cur=%+v", cmd != nil, m.downloadsBusy, m.current)
+	if cmd == nil || !m.downloadsBusy {
+		t.Fatalf("library.changed 未刷新下载页: cmd=%v busy=%v", cmd != nil, m.downloadsBusy)
+	}
+	_, aliasCmd := m.Update(daemonAliasLoadedMsg{songID: resolved.ID, customTitle: "外部修改别名"})
+	if aliasCmd == nil || m.current.CustomTitle != "外部修改别名" {
+		t.Fatalf("daemonAliasLoadedMsg 未同步别名或触发歌词刷新: cmd=%v cur=%+v", aliasCmd != nil, m.current)
 	}
 
 	// 5. 相关推荐 Enter 在 Daemon 模式不覆写本地队列。
@@ -515,16 +518,20 @@ func TestDaemonMetadataEventsAndBypassFixes(t *testing.T) {
 	}
 
 	// 6. clipPosition 在 Daemon 模式走 daemonLivePosition，saveClip 返回重播命令。
-	m.state = audio.StatePlaying
+	m.state = media.StatePlaying
 	m.duration = 60 * time.Second
 	m.daemonPosBase = 10 * time.Second
 	m.daemonPosAt = time.Now().Add(-2 * time.Second)
 	if pos := m.clipPosition(); pos < 11*time.Second {
 		t.Fatalf("Daemon 模式 clipPosition 应走平滑插值位置，实际 %v", pos)
 	}
-	m.clip = &clipState{songID: m.current.ID, startMS: 5000, endMS: 20000}
-	if clipCmd := m.saveClip(); clipCmd == nil || !strings.Contains(m.note.text, "已保存片段") {
-		t.Fatalf("Daemon 模式保存片段应发 player.play 命令: cmd=%v note=%+v", clipCmd != nil, m.note)
+	m.clip = &clipState{songID: m.current.ID, token: "1", startMS: 5000, endMS: 20000}
+	if clipCmd := m.saveClip(); clipCmd == nil || !m.clip.busy {
+		t.Fatalf("Daemon 模式保存片段应发 clip.edit 命令: cmd=%v clip=%+v", clipCmd != nil, m.clip)
+	}
+	m.Update(daemonClipSavedMsg{songID: m.current.ID, clip: store.Clip{StartMS: 5000, EndMS: 20000}, action: "save"})
+	if m.clip != nil || !strings.Contains(m.note.text, "已保存片段") || m.activeClip().StartMS != 5000 {
+		t.Fatalf("Daemon 模式保存片段回调异常: clip=%+v note=%+v active=%+v", m.clip, m.note, m.activeClip())
 	}
 }
 
@@ -542,11 +549,11 @@ func TestKeymapPlayPauseMenusAndMouseUpgrades(t *testing.T) {
 	m := fixtureModel()
 	m.keys = km
 	m.width, m.height = 100, 30
-	m.state = audio.StatePlaying
+	m.state = media.StatePlaying
 	m.engine = nil
 	// 空格不再触发暂停，F9 触发。
 	_, _ = m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeySpace, Text: " "}))
-	if m.state != audio.StatePlaying {
+	if m.state != media.StatePlaying {
 		t.Fatal("重绑 play_pause=F9 后空格不应再触发暂停")
 	}
 
@@ -557,16 +564,15 @@ func TestKeymapPlayPauseMenusAndMouseUpgrades(t *testing.T) {
 		t.Fatalf("静音提示应使用 firstKey(Mute)=m，实际 %q", m.note.text)
 	}
 
-	// 3. 下载页按 a（加入歌单）与 e（下一首），队列页按 E（入队末尾），controlSnapshot 支持下载页。
+	// 3. 下载页按 a（加入歌单）与 e（下一首），队列页按 E（入队末尾），selectedViewSong 支持下载页。
 	m = fixtureModel()
 	m.width, m.height = 100, 30
 	m.view = viewDownloads
 	dlSong := store.NormalizeSong(store.Song{Source: "bilibili", BVID: "BV1dlonly99", Page: 1, Title: "下载曲目"})
 	m.downloadItems = []downloadItem{{entry: store.DownloadEntry{Download: store.Download{SongID: dlSong.ID}, Song: dlSong}}}
 	m.downloadIdx = 0
-	snap := m.controlSnapshot()
-	if snap.Selected == nil || snap.Selected.ID != dlSong.ID {
-		t.Fatalf("controlSnapshot 在下载页应返回选中曲目: %+v", snap.Selected)
+	if sel, ok := m.selectedViewSong(); !ok || sel.ID != dlSong.ID {
+		t.Fatalf("selectedViewSong 在下载页应返回选中曲目: ok=%v sel=%+v", ok, sel)
 	}
 	_, _ = m.Update(keyPress("a", 'a'))
 	if m.picker == nil {

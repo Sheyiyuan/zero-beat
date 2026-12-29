@@ -90,12 +90,21 @@ func (m *Model) openLyricBind() tea.Cmd {
 }
 
 func (m *Model) searchLyricCandidatesCmd(song store.Song, query, filter string) tea.Cmd {
-	svc := m.service()
 	state := m.lyricBind
 	if state != nil {
 		state.busy = true
 		state.err = ""
 	}
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			cands, err := client.LyricCandidates(ctx, song, query, filter)
+			return lyricCandidatesMsg{songID: song.ID, query: query, filter: filter, candidates: cands, err: err}
+		}
+	}
+	svc := m.service()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -105,11 +114,20 @@ func (m *Model) searchLyricCandidatesCmd(song store.Song, query, filter string) 
 }
 
 func (m *Model) previewLyricBindingCmd(song store.Song, cand app.LyricCandidate) tea.Cmd {
-	svc := m.service()
 	if m.lyricBind != nil {
 		m.lyricBind.busy = true
 		m.lyricBind.err = ""
 	}
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			preview, err := client.PreviewLyrics(ctx, song, cand)
+			return lyricPreviewMsg{songID: song.ID, cand: cand, preview: preview, err: err}
+		}
+	}
+	svc := m.service()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -119,11 +137,21 @@ func (m *Model) previewLyricBindingCmd(song store.Song, cand app.LyricCandidate)
 }
 
 func (m *Model) bindLyricsCmd(song store.Song, cand app.LyricCandidate) tea.Cmd {
-	svc := m.service()
 	if m.lyricBind != nil {
 		m.lyricBind.busy = true
 		m.lyricBind.err = ""
 	}
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			_, err := client.BindLyrics(ctx, song, cand)
+			label := candidateLabel(cand)
+			return lyricBindDoneMsg{songID: song.ID, label: label, cleared: false, err: err}
+		}
+	}
+	svc := m.service()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -134,6 +162,15 @@ func (m *Model) bindLyricsCmd(song store.Song, cand app.LyricCandidate) tea.Cmd 
 }
 
 func (m *Model) clearLyricBindingCmd(song store.Song) tea.Cmd {
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			err := client.UnbindLyrics(ctx, song)
+			return lyricBindDoneMsg{songID: song.ID, cleared: true, err: err}
+		}
+	}
 	svc := m.service()
 	return func() tea.Msg {
 		err := svc.ClearLyricBinding(song.ID)
@@ -142,6 +179,15 @@ func (m *Model) clearLyricBindingCmd(song store.Song) tea.Cmd {
 }
 
 func (m *Model) localSongsCmd() tea.Cmd {
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			songs, err := client.LocalSongs(ctx)
+			return bindLocalSongsMsg{songs: songs, err: err}
+		}
+	}
 	svc := m.service()
 	return func() tea.Msg {
 		songs, err := svc.LocalSongs()
@@ -428,7 +474,7 @@ func (m *Model) candidateFromInput(input string) (app.LyricCandidate, string) {
 			ExternalID: fmt.Sprintf("%d", id), Page: 1, Mark: "netease"}, ""
 	}
 	// 其余输入交给各音源的 TargetParser：网易云网页链接等由适配器解析。
-	if m.sources != nil {
+	if !m.isDaemonClient() && m.sources != nil {
 		if ref, matched, err := m.sources.ParseTarget(target, 0); matched {
 			if err != nil {
 				return app.LyricCandidate{}, err.Error()
@@ -446,6 +492,17 @@ func (m *Model) candidateFromInput(input string) (app.LyricCandidate, string) {
 					Mark:       string(ref.Source),
 				}, ""
 			}
+		}
+	}
+	if m.isDaemonClient() {
+		if id, ok := parseNetEaseSongURL(target); ok {
+			return app.LyricCandidate{
+				Kind:       store.BindingKindSource,
+				Source:     source.NetEase,
+				ExternalID: id,
+				Page:       1,
+				Mark:       string(source.NetEase),
+			}, ""
 		}
 	}
 	return app.LyricCandidate{}, "无法识别的输入：支持网易云链接/ID、lrclib:ID 或本地路径"

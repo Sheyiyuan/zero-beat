@@ -120,9 +120,8 @@ func (m *Model) browsePaletteAction(action paletteAction) (tea.Cmd, bool) {
 	}
 	if strings.HasPrefix(raw, "browse-user:") {
 		id := source.ID(strings.TrimPrefix(raw, "browse-user:"))
-		s := m.sources.Get(id)
-		if s != nil {
-			return m.openBrowse(source.BrowseRef{Source: id, Kind: source.BrowseUser, ID: s.User().ID}), true
+		if u, ok := m.userFor(id); ok && u.ID != "" {
+			return m.openBrowse(source.BrowseRef{Source: id, Kind: source.BrowseUser, ID: u.ID}), true
 		}
 	}
 	return nil, false

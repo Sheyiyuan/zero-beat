@@ -126,19 +126,7 @@ func searchKindLabel(kind source.SearchKind) string {
 }
 
 func (m *Model) supportsTypedSearch() bool {
-	if m.sources == nil {
-		return false
-	}
-	if m.searchSource != "" {
-		_, ok := m.sources.Get(m.searchSource).(source.TypedSearcher)
-		return ok
-	}
-	for _, src := range m.sources.All() {
-		if _, ok := src.(source.TypedSearcher); ok {
-			return true
-		}
-	}
-	return false
+	return m.sourceSupportsTypedSearch(m.searchSource)
 }
 
 func (m *Model) cycleSearchKind() tea.Cmd {
@@ -326,13 +314,14 @@ func (m *Model) insertNextLocalResult(idx int) tea.Cmd {
 
 // cycleSearchSource 在「全部 / 各音源」之间切换搜索范围。
 func (m *Model) cycleSearchSource() tea.Cmd {
-	if m.sources == nil {
+	infos := m.allSourceInfos()
+	if len(infos) == 0 {
 		return nil
 	}
 	order := []source.ID{""}
-	for _, src := range m.sources.All() {
-		if src.Caps().Has(source.CapSearch) {
-			order = append(order, src.ID())
+	for _, info := range infos {
+		if info.CapsMask.Has(source.CapSearch) {
+			order = append(order, info.ID)
 		}
 	}
 	idx := 0
@@ -424,6 +413,10 @@ func (m *Model) handleSearchInput(key tea.Key) (tea.Model, tea.Cmd) {
 				m.searchBusy = false
 				return m, cmd
 			}
+			if m.isDaemonClient() && looksLikeSourceLink(keyword) {
+				m.searchBusy = true
+				return m, m.daemonOpenLinkCmd(keyword, false)
+			}
 			m.searchBusy = true
 			return m, m.searchCmd(keyword, 1)
 		}
@@ -489,7 +482,7 @@ func (m *Model) playSearchResult(idx int) tea.Cmd {
 			return m.daemonPlaySong(song, 0)
 		}
 		song = m.ensureStored(song)
-		m.withQueueChange("enqueue", func(c *player.Controller) {
+		m.withQueueMutation(func(c *player.Controller) {
 			c.SetIndex(c.Enqueue(song))
 		})
 		m.queueCursor = m.queueIdx
@@ -504,7 +497,7 @@ func (m *Model) playSearchResult(idx int) tea.Cmd {
 		return m.daemonPlaySong(m.searchResultSong(idx), 0)
 	}
 	song := m.ensureStored(m.searchResultSong(idx))
-	m.withQueueChange("enqueue", func(c *player.Controller) {
+	m.withQueueMutation(func(c *player.Controller) {
 		// Enqueue 返回追加位置；不要读 m.queue（闭包执行时它还是旧长度）。
 		c.SetIndex(c.Enqueue(song))
 	})

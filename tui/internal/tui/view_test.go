@@ -11,9 +11,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sheyiyuan/zero-beat/core/lyrics"
+	"github.com/sheyiyuan/zero-beat/core/media"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
-	"github.com/sheyiyuan/zero-beat/tui/internal/audio"
 )
 
 func fixtureModel() *Model {
@@ -28,7 +28,7 @@ func fixtureModel() *Model {
 		view:        viewLibrary,
 		volume:      0.8,
 		mode:        modeListLoop,
-		state:       audio.StatePlaying,
+		state:       media.StatePlaying,
 		loginSource: source.Bilibili,
 		sources: source.NewRegistry(
 			&fakeSource{id: source.Bilibili, name: "Bilibili", mark: "B", lyricName: "B 站字幕"},
@@ -1069,7 +1069,7 @@ func TestAdvanceRewindSyncQueueCursor(t *testing.T) {
 	m.queueCursor = 0
 	current := m.queue[0]
 	m.current = &current
-	m.state = audio.StatePlaying
+	m.state = media.StatePlaying
 
 	_ = m.advance()
 	if m.queueIdx != 1 || m.queueCursor != 1 {

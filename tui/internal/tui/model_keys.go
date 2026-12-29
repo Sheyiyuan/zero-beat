@@ -118,8 +118,7 @@ func (m *Model) handleKey(key tea.Key) (tea.Model, tea.Cmd) {
 		return m, nil
 	case m.match(keymap.EditAlias, key):
 		if song, ok := m.actionSong(); ok {
-			m.openAliasEditor(song)
-			return m, nil
+			return m, m.openAliasEditor(song)
 		}
 		m.setNotice("当前页面没有选中的歌曲", true)
 		return m, nil

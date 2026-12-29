@@ -1,12 +1,20 @@
 package tui
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"net/url"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/skip2/go-qrcode"
 
+	"github.com/sheyiyuan/zero-beat/core/config"
 	"github.com/sheyiyuan/zero-beat/core/source"
 )
 
@@ -64,14 +72,28 @@ func (m *Model) applyQREntry(srcID source.ID, entry *qrCacheEntry) {
 }
 
 func (m *Model) ensureLoginQR() tea.Cmd {
-	if m.sources == nil {
-		m.setNotice("没有可用的登录源", true)
-		return nil
+	if m.loginSource == "" {
+		if ids := m.accountSourceIDs(); len(ids) > 0 {
+			m.loginSource = ids[0]
+		}
 	}
-	src := m.sources.Get(m.loginSource)
-	if src == nil {
-		m.setNotice("未知登录源", true)
-		return nil
+	if m.isDaemonClient() {
+		if len(m.accountSourceIDs()) == 0 {
+			return m.daemonFetchSourcesCmd()
+		}
+		if _, ok := m.sourceInfo(m.loginSource); !ok {
+			m.setNotice("未知登录源", true)
+			return nil
+		}
+	} else {
+		if m.sources == nil {
+			m.setNotice("没有可用的登录源", true)
+			return nil
+		}
+		if m.sources.Get(m.loginSource) == nil {
+			m.setNotice("未知登录源", true)
+			return nil
+		}
 	}
 	if _, ok := m.userFor(m.loginSource); ok {
 		if m.qrCache != nil {
@@ -98,7 +120,7 @@ func (m *Model) ensureLoginQR() tea.Cmd {
 		if same {
 			return nil
 		}
-		return pollLoginCmd(src, entry.qr.Key)
+		return m.pollLoginForSourceCmd(m.loginSource, entry.qr.Key)
 	}
 	if entry != nil && entry.fetching {
 		m.qrSource = m.loginSource
@@ -144,6 +166,12 @@ func (m *Model) userFor(srcID source.ID) (source.User, bool) {
 			return u, true
 		}
 	}
+	if m.isDaemonClient() {
+		if info, ok := m.sourceInfo(srcID); ok && info.LoggedIn {
+			return source.User{ID: info.UserID, Name: info.Username, LoggedIn: true}, true
+		}
+		return source.User{}, false
+	}
 	if m.sources != nil {
 		if src := m.sources.Get(srcID); src != nil && src.LoggedIn() {
 			return src.User(), true
@@ -153,27 +181,11 @@ func (m *Model) userFor(srcID source.ID) (source.User, bool) {
 }
 
 func (m *Model) accountSummary() string {
-	var ids []source.ID
-	if m.sources != nil {
-		// 本地源没有登录态，不出现在账户摘要里。
-		ids = m.sources.AccountIDs()
-	}
+	ids := m.accountSourceIDs()
 	parts := make([]string, 0, len(ids))
 	for _, id := range ids {
 		name := m.sourceName(id)
-		var src source.Source
-		if m.sources != nil {
-			src = m.sources.Get(id)
-			if src != nil {
-				name = src.Name()
-			}
-		}
-		u, known := m.users[id]
-		logged := u.LoggedIn
-		if !known && src != nil {
-			logged = src.LoggedIn()
-			u = src.User()
-		}
+		u, logged := m.userFor(id)
 		if !logged {
 			parts = append(parts, name+" 未登录")
 			continue
@@ -190,8 +202,21 @@ func (m *Model) accountSummary() string {
 // logout 退出指定音源：清除 cookie 与账号，并冻结它的远端歌单镜像。
 // 冻结只停止刷新，歌单、缓存曲目与混合歌单引用都保留；重新登录后自动解冻。
 func (m *Model) logout(srcID source.ID) tea.Cmd {
+	if m.isDaemonClient() {
+		client := m.daemon
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), daemonRPCTimeout)
+			defer cancel()
+			err := client.AuthLogout(ctx, string(srcID))
+			return daemonLogoutDoneMsg{source: srcID, err: err}
+		}
+	}
 	src := m.sources.Get(srcID)
 	m.service().Logout(srcID)
+	return m.finishLogout(srcID, src != nil)
+}
+
+func (m *Model) finishLogout(srcID source.ID, hasName bool) tea.Cmd {
 	if m.users != nil {
 		delete(m.users, srcID)
 	}
@@ -210,10 +235,13 @@ func (m *Model) logout(srcID source.ID) tea.Cmd {
 	m.songs = nil
 	m.songIdx = 0
 	label := "已退出登录，远端歌单已冻结；本地歌单与队列保留"
-	if src != nil {
-		label = src.Name() + " 已退出登录，远端歌单已冻结；本地歌单与队列保留"
+	if name := m.sourceName(srcID); hasName && name != "" {
+		label = name + " 已退出登录，远端歌单已冻结；本地歌单与队列保留"
 	}
 	m.setNotice(label, false)
+	if m.isDaemonClient() {
+		return tea.Batch(m.daemonFetchSourcesCmd(), m.loadUsersCmd(), m.loadLocalPlaylistsCmd(), m.ensureLoginQR())
+	}
 	return tea.Batch(m.loadUsersCmd(), m.loadLocalPlaylistsCmd(), m.ensureLoginQR(), m.daemonReloadAuthCmd())
 }
 
@@ -235,7 +263,9 @@ func (m *Model) handleExpiredSessions(ids []source.ID) tea.Cmd {
 	names := make([]string, 0, len(ids))
 	for _, id := range ids {
 		names = append(names, m.sourceName(id))
-		m.service().Logout(id)
+		if !m.isDaemonClient() {
+			m.service().Logout(id)
+		}
 		delete(m.users, id)
 		delete(m.qrCache, id)
 		m.clearLikedCache()
@@ -250,11 +280,15 @@ func (m *Model) handleExpiredSessions(ids []source.ID) tea.Cmd {
 	}
 	m.setWarn(strings.Join(names, "、") + " 登录已过期，已自动退出并冻结远端歌单；重新登录后自动恢复")
 	var cmds []tea.Cmd
-	if cmd := m.daemonReloadAuthCmd(); cmd != nil {
-		cmds = append(cmds, cmd)
-	}
-	if m.store != nil {
-		cmds = append(cmds, m.loadLocalPlaylistsCmd())
+	if m.isDaemonClient() {
+		cmds = append(cmds, m.daemonFetchSourcesCmd(), m.loadLocalPlaylistsCmd())
+	} else {
+		if cmd := m.daemonReloadAuthCmd(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+		if m.store != nil {
+			cmds = append(cmds, m.loadLocalPlaylistsCmd())
+		}
 	}
 	if m.view == viewLogin {
 		if _, ok := m.userFor(m.loginSource); !ok {
@@ -266,10 +300,7 @@ func (m *Model) handleExpiredSessions(ids []source.ID) tea.Cmd {
 
 // switchLoginSource 在登录页按上下键/ s 切换音源；优先复用缓存，没有才拉取。
 func (m *Model) switchLoginSource(delta int) tea.Cmd {
-	if m.sources == nil {
-		return nil
-	}
-	ids := m.sources.AccountIDs()
+	ids := m.accountSourceIDs()
 	if len(ids) == 0 {
 		return nil
 	}
@@ -286,8 +317,117 @@ func (m *Model) switchLoginSource(delta int) tea.Cmd {
 }
 
 func (m *Model) loginAppName(id source.ID) string {
+	if m.isDaemonClient() {
+		if info, ok := m.sourceInfo(id); ok && strings.TrimSpace(info.LoginAppName) != "" {
+			return info.LoginAppName
+		}
+		return "手机 App"
+	}
 	if m.sources != nil {
 		return m.sources.LoginAppName(id)
 	}
 	return "手机 App"
+}
+
+// stripTracking 去掉登录链接里的跟踪参数，让二维码在矮终端里也放得下。
+// 扫码只依赖 qrcode_key，这些参数仅用于网页端埋点。
+func stripTracking(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	q := u.Query()
+	for _, key := range []string{"source", "spm_id_from", "from_spmid", "from_source", "chainId"} {
+		q.Del(key)
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// renderQR 把登录链接渲染成终端二维码。
+//
+// 与 musicfox 一样使用半块字符：白色模块画亮块、黑色模块留空，
+// 对深色终端是正确极性（不是反色）；只留 1 模块静区，比库默认的 4 模块更小。
+// 终端太矮时登录页会给「v 打开二维码图片」的 PNG 兜底。
+func renderQR(content string) string {
+	if strings.TrimSpace(content) == "" {
+		return ""
+	}
+	qr, err := qrcode.New(content, qrcode.Low)
+	if err != nil {
+		return ""
+	}
+	qr.DisableBorder = true
+	bits := qr.Bitmap()
+	if len(bits) == 0 {
+		return ""
+	}
+	const quiet = 1
+	size := len(bits) + quiet*2
+	at := func(x, y int) bool {
+		x -= quiet
+		y -= quiet
+		if x < 0 || y < 0 || y >= len(bits) || x >= len(bits[y]) {
+			return false
+		}
+		return bits[y][x]
+	}
+
+	var out strings.Builder
+	for y := 0; y < size; y += 2 {
+		for x := 0; x < size; x++ {
+			out.WriteRune(qrHalfBlock(at(x, y), at(x, y+1)))
+		}
+		out.WriteByte('\n')
+	}
+	return out.String()
+}
+
+// writeQRCodePNG 把二维码写成图片，终端太矮时按 v 用系统查看器打开。
+func writeQRCodePNG(content string, srcID source.ID) string {
+	dir, err := config.CacheDir()
+	if err != nil {
+		return ""
+	}
+	name := "login-qr.png"
+	if srcID != "" {
+		name = "login-qr-" + string(srcID) + ".png"
+	}
+	path := filepath.Join(dir, name)
+	if err := qrcode.WriteFile(content, qrcode.Medium, 256, path); err != nil {
+		return ""
+	}
+	return path
+}
+
+func openLocalFile(path string) error {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", path)
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", path)
+	default:
+		cmd = exec.Command("xdg-open", path)
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("打开失败：%w", err)
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
+// qrHalfBlock 与 musicfox/qrterminal 的默认映射一致：
+// 白模块画亮块，黑模块留空；top/bottom 为 true 表示黑模块。
+func qrHalfBlock(topBlack, bottomBlack bool) rune {
+	switch {
+	case topBlack && bottomBlack:
+		return ' '
+	case topBlack && !bottomBlack:
+		return '▄'
+	case !topBlack && bottomBlack:
+		return '▀'
+	default:
+		return '█'
+	}
 }

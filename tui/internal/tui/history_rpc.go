@@ -302,14 +302,10 @@ func (m *Model) loadHistoryCmd(silent bool) tea.Cmd {
 		}
 	}
 	st := m.store
-	rec := m.activity
 	return func() tea.Msg {
 		msg := historyLoadedMsg{gen: gen, tab: tab, dedupe: dedupe}
 		if st == nil {
 			return msg
-		}
-		if rec != nil {
-			rec.Flush()
 		}
 		switch tab {
 		case historyTabTimeline:

@@ -22,11 +22,17 @@ type syncStatusMsg struct {
 	status          syncpkg.Status
 	localOnly       int
 	localAnnotation int
+	archiveDir      string
+	busy            bool
+	latestWork      *daemonSyncWork
+	fromDaemon      bool
+	err             error
 }
 
 type syncConflictsMsg struct {
-	index syncpkg.ConflictIndex
-	err   error
+	index   syncpkg.ConflictIndex
+	choices map[string]syncpkg.Choice
+	err     error
 }
 
 type syncResultMsg struct {
@@ -92,6 +98,10 @@ func waitSyncCmd(m *syncpkg.Manager) tea.Cmd {
 		}
 		return syncEventMsg{ev: ev}
 	}
+}
+
+func (m *Model) syncAvailable() bool {
+	return m.isDaemonClient() || m.syncMgr != nil
 }
 
 func (m *Model) syncConfigured() bool { return m.syncStatus.Configured }
@@ -187,7 +197,7 @@ func (m *Model) handleSyncKey(key tea.Key) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) runSyncRow(row syncRow) tea.Cmd {
-	if m.syncMgr == nil {
+	if !m.syncAvailable() {
 		m.setNotice("同步不可用", true)
 		return nil
 	}
@@ -224,6 +234,9 @@ func (m *Model) runSyncRow(row syncRow) tea.Cmd {
 			return nil
 		}
 		m.syncBusy = true
+		if m.isDaemonClient() {
+			return m.daemonSyncActionCmd("now", daemonSyncActionInput{Action: "now"}, false)
+		}
 		m.syncMgr.SyncNow()
 	case syncActConflicts:
 		return m.loadConflictsCmd()
@@ -234,6 +247,9 @@ func (m *Model) runSyncRow(row syncRow) tea.Cmd {
 			m.syncInput = m.syncStatus.Remote
 			m.setNotice("当前地址无法自动转换，请手动填写 SSH 或 HTTPS 地址", true)
 			return nil
+		}
+		if m.isDaemonClient() {
+			return m.daemonSyncActionCmd("mode", daemonSyncActionInput{Action: "mode"}, true)
 		}
 		mgr := m.syncMgr
 		branch := m.syncStatus.Branch
@@ -260,7 +276,16 @@ func (m *Model) runSyncRow(row syncRow) tea.Cmd {
 	case syncActAccounts:
 		return m.toggleSyncAccountsCmd()
 	case syncActArchive:
-		path := m.syncMgr.Client().ArchiveDir()
+		path := ""
+		if m.isDaemonClient() {
+			path = m.daemonSyncArchiveDir
+		} else {
+			path = m.syncMgr.Client().ArchiveDir()
+		}
+		if path == "" {
+			m.setNotice("同步归档目录不可用", true)
+			return nil
+		}
 		if err := openLocalFile(path); err != nil {
 			m.setError(err)
 		} else {
@@ -317,6 +342,12 @@ func (m *Model) commitSyncEdit() tea.Cmd {
 	case "token":
 		m.syncEdit = ""
 		m.syncInput = ""
+		if m.isDaemonClient() {
+			return m.daemonSyncActionCmd("token", daemonSyncActionInput{
+				Action: "token",
+				Token:  value,
+			}, true)
+		}
 		mgr := m.syncMgr
 		return func() tea.Msg {
 			err := mgr.Client().SetToken(value)
@@ -339,6 +370,14 @@ func (m *Model) commitSyncEdit() tea.Cmd {
 		}
 		m.syncEdit = ""
 		m.syncInput = ""
+		if m.isDaemonClient() {
+			return m.daemonSyncActionCmd("configure", daemonSyncActionInput{
+				Action: "configure",
+				Remote: remote,
+				Branch: branch,
+				Auto:   m.syncStatus.Auto,
+			}, true)
+		}
 		mgr := m.syncMgr
 		return func() tea.Msg {
 			err := mgr.Client().Configure(remote, branch, mgr.Status().Auto)
@@ -363,13 +402,22 @@ func (m *Model) initSyncCmd() tea.Cmd {
 		m.setNotice("先输入同步口令", true)
 		return nil
 	}
-	mgr := m.syncMgr
 	remote := m.syncStatus.Remote
 	branch := m.syncStatus.Branch
 	auto := m.syncStatus.Auto
 	pass := m.syncPass
 	m.syncPass = ""
 	m.syncBusy = true
+	if m.isDaemonClient() {
+		return m.daemonSyncActionCmd("init", daemonSyncActionInput{
+			Action:     "init",
+			Remote:     remote,
+			Branch:     branch,
+			Auto:       auto,
+			Passphrase: pass,
+		}, false)
+	}
+	mgr := m.syncMgr
 	return func() tea.Msg {
 		out, err := mgr.Client().Init(context.Background(), remote, branch, auto, pass)
 		return syncResultMsg{kind: "init", joined: out.Joined, reusedKey: out.ReusedKey, result: out.Synced, err: err}
@@ -381,10 +429,16 @@ func (m *Model) rotateSyncCmd() tea.Cmd {
 		m.setNotice("先输入新口令", true)
 		return nil
 	}
-	mgr := m.syncMgr
 	pass := m.syncPass
 	m.syncPass = ""
 	m.syncBusy = true
+	if m.isDaemonClient() {
+		return m.daemonSyncActionCmd("rotate", daemonSyncActionInput{
+			Action:     "rotate",
+			Passphrase: pass,
+		}, false)
+	}
+	mgr := m.syncMgr
 	return func() tea.Msg {
 		res, err := mgr.Client().SetPassphrase(context.Background(), pass)
 		return syncResultMsg{kind: "rotate", result: res, err: err}
@@ -392,6 +446,9 @@ func (m *Model) rotateSyncCmd() tea.Cmd {
 }
 
 func (m *Model) forgetSyncKeyCmd() tea.Cmd {
+	if m.isDaemonClient() {
+		return m.daemonSyncActionCmd("forget", daemonSyncActionInput{Action: "forget"}, true)
+	}
 	mgr := m.syncMgr
 	return func() tea.Msg {
 		err := mgr.Client().ForgetKey()
@@ -400,8 +457,14 @@ func (m *Model) forgetSyncKeyCmd() tea.Cmd {
 }
 
 func (m *Model) toggleSyncAutoCmd() tea.Cmd {
-	mgr := m.syncMgr
 	auto := !m.syncStatus.Auto
+	if m.isDaemonClient() {
+		return m.daemonSyncActionCmd("auto", daemonSyncActionInput{
+			Action: "auto",
+			Auto:   auto,
+		}, true)
+	}
+	mgr := m.syncMgr
 	return func() tea.Msg {
 		err := mgr.Client().SetAuto(auto)
 		return syncResultMsg{kind: "auto", err: err}
@@ -409,9 +472,15 @@ func (m *Model) toggleSyncAutoCmd() tea.Cmd {
 }
 
 func (m *Model) toggleSyncAccountsCmd() tea.Cmd {
-	mgr := m.syncMgr
 	enabled := !m.syncStatus.SyncAccounts
 	m.syncPass, m.syncInput = "", ""
+	if m.isDaemonClient() {
+		return m.daemonSyncActionCmd("accounts", daemonSyncActionInput{
+			Action:   "accounts",
+			Accounts: enabled,
+		}, true)
+	}
+	mgr := m.syncMgr
 	return func() tea.Msg {
 		err := mgr.Client().SetSyncAccounts(enabled)
 		return syncResultMsg{kind: "accounts", err: err}
@@ -419,6 +488,9 @@ func (m *Model) toggleSyncAccountsCmd() tea.Cmd {
 }
 
 func (m *Model) syncStatusCmd() tea.Cmd {
+	if m.isDaemonClient() {
+		return m.daemonSyncStatusCmd()
+	}
 	mgr := m.syncMgr
 	if mgr == nil {
 		return nil
@@ -430,6 +502,10 @@ func (m *Model) syncStatusCmd() tea.Cmd {
 }
 
 func (m *Model) testSyncConnectionCmd() tea.Cmd {
+	if m.isDaemonClient() {
+		m.syncBusy = true
+		return m.daemonSyncActionCmd("test", daemonSyncActionInput{Action: "probe"}, false)
+	}
 	mgr := m.syncMgr
 	return func() tea.Msg {
 		joined, err := mgr.Client().Probe(context.Background())
@@ -438,13 +514,19 @@ func (m *Model) testSyncConnectionCmd() tea.Cmd {
 }
 
 func (m *Model) discardSyncConflictCmd() tea.Cmd {
-	mgr := m.syncMgr
 	txid := m.syncStatus.ConflictTx
 	if txid == "" {
 		m.setNotice("没有待处理的冲突", false)
 		return nil
 	}
 	m.syncBusy = true
+	if m.isDaemonClient() {
+		return m.daemonSyncActionCmd("discard", daemonSyncActionInput{
+			Action: "discard",
+			TxID:   txid,
+		}, false)
+	}
+	mgr := m.syncMgr
 	return func() tea.Msg {
 		if err := mgr.Client().DiscardConflict(context.Background(), txid); err != nil {
 			return syncResultMsg{kind: "discard", err: err}
@@ -575,6 +657,9 @@ func (m *Model) handleSyncEvent(ev syncpkg.Event) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) applySessionsCmd() tea.Cmd {
+	if m.isDaemonClient() {
+		return tea.Batch(m.daemonFetchSourcesCmd(), m.loadUsersCmd())
+	}
 	svc := m.service()
 	return func() tea.Msg {
 		return sessionsAppliedMsg{sources: svc.ApplyStoredSessions()}
@@ -600,7 +685,7 @@ func (m *Model) reloadKeymap() {
 
 // syncStatusText 返回状态行右侧的同步摘要；未配置时不占位。
 func (m *Model) syncStatusText() string {
-	if m.syncMgr == nil {
+	if !m.syncAvailable() {
 		return ""
 	}
 	status := m.syncStatus
@@ -621,7 +706,7 @@ func (m *Model) syncStatusLineVisible() bool {
 // notifySyncIfChanged 用一个进程内计数器观察歌单/登录态变化，
 // 变化后交给 Manager 做 debounce 推送。
 func (m *Model) notifySyncIfChanged() {
-	if m.syncMgr == nil {
+	if m.isDaemonClient() || m.syncMgr == nil {
 		return
 	}
 	rev := app.LibraryRevision()

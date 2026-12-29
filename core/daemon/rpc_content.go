@@ -24,6 +24,7 @@ type contentRPCParams struct {
 	Sort           string            `json:"sort"`
 	AuthorsOnly    bool              `json:"authors_only"`
 	CommentID      string            `json:"comment_id"`
+	RootID         string            `json:"root_id"`
 	Compact        bool              `json:"compact"`
 	IncludeReplies *bool             `json:"include_replies"`
 }
@@ -352,20 +353,30 @@ func (d *Daemon) handleTrackContentRPC(ctx context.Context, req control.Invocati
 		}
 		var result source.CommentPage
 		var qErr error
-		if rootID := strings.TrimSpace(params.CommentID); rootID != "" {
-			reader, ok := src.(source.CommentReplyReader)
-			if !ok {
+		rootID := strings.TrimSpace(params.RootID)
+		if rootID == "" {
+			rootID = strings.TrimSpace(params.CommentID)
+		}
+		if rootID != "" {
+			if _, ok := src.(source.CommentReplyReader); !ok {
 				req.Respond(nil, contentRPCUnsupported("此曲目来源不支持楼中楼"))
 				return
 			}
-			result, qErr = reader.CommentReplies(ctx, ref, rootID, page)
+			if features := d.session.Features(); features != nil {
+				result, qErr = features.CommentReplies(ctx, ref, rootID, page)
+			} else {
+				result, qErr = src.(source.CommentReplyReader).CommentReplies(ctx, ref, rootID, page)
+			}
 		} else {
-			reader, ok := src.(source.CommentReader)
-			if !ok {
+			if _, ok := src.(source.CommentReader); !ok {
 				req.Respond(nil, contentRPCUnsupported("此曲目来源不支持评论"))
 				return
 			}
-			result, qErr = reader.Comments(ctx, ref, page)
+			if features := d.session.Features(); features != nil {
+				result, qErr = features.Comments(ctx, ref, page)
+			} else {
+				result, qErr = src.(source.CommentReader).Comments(ctx, ref, page)
+			}
 		}
 		if qErr != nil {
 			req.Respond(nil, contentRPCError(qErr))

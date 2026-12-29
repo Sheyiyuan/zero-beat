@@ -340,11 +340,9 @@ func (m *Model) runMenuAction(menu menuState, item menuItem) (tea.Model, tea.Cmd
 		return m, m.openVideoParts(menu.song)
 	case actEditAlias:
 		if menu.kind == menuLyrics && m.current != nil {
-			m.openAliasEditor(*m.current)
-			return m, nil
+			return m, m.openAliasEditor(*m.current)
 		}
-		m.openAliasEditor(menu.song)
-		return m, nil
+		return m, m.openAliasEditor(menu.song)
 	case actTagsFilter:
 		return m, m.openTagsFilter(false)
 	case actTrackTags:

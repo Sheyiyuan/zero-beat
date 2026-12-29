@@ -14,9 +14,9 @@ import (
 
 	corecontrol "github.com/sheyiyuan/zero-beat/core/control"
 	"github.com/sheyiyuan/zero-beat/core/daemon"
+	"github.com/sheyiyuan/zero-beat/core/media"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
-	"github.com/sheyiyuan/zero-beat/tui/internal/audio"
 )
 
 type controllableTestDaemon struct {
@@ -240,7 +240,7 @@ func TestDaemonDisconnectSmartUnexpectedFreezesAndBlocksInput(t *testing.T) {
 	m, client := attachTestTUI(t, dir, st, reg)
 	m.width, m.height = 100, 30
 	waitDaemonModelCondition(t, m, client, 2*time.Second, func() bool {
-		return m.state == audio.StatePlaying && m.current != nil && m.current.ID == s1.ID
+		return m.state == media.StatePlaying && m.current != nil && m.current.ID == s1.ID
 	})
 
 	// Simulate abrupt core loss (Close without core.shutdown).
@@ -386,7 +386,7 @@ func TestDaemonDisconnectModalReconnectAndQuit(t *testing.T) {
 	m, client := attachTestTUI(t, dir, st, reg)
 	m.width, m.height = 100, 30
 	waitDaemonModelCondition(t, m, client, 2*time.Second, func() bool {
-		return m.current != nil && m.current.ID == s1.ID && m.state == audio.StatePlaying
+		return m.current != nil && m.current.ID == s1.ID && m.state == media.StatePlaying
 	})
 
 	// Abruptly stop daemon #1 to trigger frozen modal.

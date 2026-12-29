@@ -7,10 +7,10 @@ import (
 
 	"github.com/sheyiyuan/zero-beat/core/app"
 	"github.com/sheyiyuan/zero-beat/core/lyrics"
+	"github.com/sheyiyuan/zero-beat/core/media"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
 	syncpkg "github.com/sheyiyuan/zero-beat/core/sync"
-	"github.com/sheyiyuan/zero-beat/tui/internal/audio"
 )
 
 // RenderDemo 用示例数据渲染一帧界面，供 `zero demo` 与文档截图使用。
@@ -42,7 +42,7 @@ func RenderDemo(name string, width, height int) string {
 		volume:      0.76,
 		compDB:      2,
 		mode:        modeListLoop,
-		state:       audio.StatePlaying,
+		state:       media.StatePlaying,
 		position:    84 * time.Second,
 		duration:    287 * time.Second,
 		loginSource: source.Bilibili,
