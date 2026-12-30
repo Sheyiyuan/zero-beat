@@ -30,6 +30,11 @@ val hasReleaseSigning = !releaseKeystorePath.isNullOrEmpty() &&
     !releaseKeyAlias.isNullOrEmpty() &&
     !releaseKeyPassword.isNullOrEmpty()
 
+val debugAbiEnv = System.getenv("ZERO_ANDROID_DEBUG_ABI")?.trim()?.ifEmpty { null }
+if (debugAbiEnv != null && debugAbiEnv !in setOf("arm64-v8a", "x86_64")) {
+    throw GradleException("Unsupported ZERO_ANDROID_DEBUG_ABI: $debugAbiEnv")
+}
+
 android {
     namespace = "dev.sheyiyuan.zero_beat_gui"
     compileSdk = flutter.compileSdkVersion
@@ -47,7 +52,7 @@ android {
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 24
         // Flutter's target-platform flag does not filter JNI libraries contributed
-        // by plugins. This delivery contains an arm64 core and remux backend.
+        // by plugins. Keep arm64 as the default for all variants.
         ndk {
             abiFilters.clear()
             abiFilters.add("arm64-v8a")
@@ -81,16 +86,16 @@ android {
     }
 
     buildTypes {
-        configureEach {
-            ndk.abiFilters.clear()
-            ndk.abiFilters.add("arm64-v8a")
-        }
         debug {
+            ndk.abiFilters.clear()
+            ndk.abiFilters.add(debugAbiEnv ?: "arm64-v8a")
             // 与正式签名包共存，便于日常 ./zb debug run 热重载而不覆盖正式版数据。
             applicationIdSuffix = ".debug"
             manifestPlaceholders["appLabel"] = "零拍 Dev"
         }
         release {
+            ndk.abiFilters.clear()
+            ndk.abiFilters.add("arm64-v8a")
             // 优先使用固定 release 签名（通过环境变量或未入库的 android/key.properties 注入）；
             // 未配置时回退 debug 签名，方便本地开发快速验证。
             signingConfig = if (hasReleaseSigning) {
@@ -98,6 +103,16 @@ android {
             } else {
                 signingConfigs.getByName("debug")
             }
+        }
+    }
+}
+
+// AGP merges default and build type filters. Drop the inherited arm64 JNI
+// libraries when packaging an x86_64 debug APK.
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        if (debugAbiEnv == "x86_64") {
+            variant.packaging.jniLibs.excludes.add("**/arm64-v8a/*.so")
         }
     }
 }

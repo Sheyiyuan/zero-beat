@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Zero Beat · DevBench 调试工作台</title>
+  <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/tokens.css">
+  <link rel="stylesheet" href="/static/layout.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <button class="drawer-toggle ghost" data-drawer="navigation" data-icon="menu" aria-label="工作区" aria-controls="navigation"></button>
+    <h1><img src="/static/logo.svg" width="20" height="20" alt="">Zero Beat<span>·</span><span>DevBench 调试工作台</span></h1>
+    <div class="statuses">
+      <span id="sse" class="pill">SSE: 连接中</span>
+      <span id="proxyStatus" class="pill">代理 :19791</span>
+      <span id="mediaStatus" class="pill">媒体 :19793</span>
+      <span id="daemon" class="pill">Daemon: 离线</span>
+    </div>
+    <button class="drawer-toggle ghost" data-drawer="faults" data-icon="sliders" aria-label="故障注入" aria-controls="faults"></button>
+  </header>
+
+  <div class="workspace">
+    <div id="shade" hidden></div>
+    <aside id="navigation" aria-label="工作区">
+      <h2 class="bar" data-icon="panels">工作区</h2>
+      <nav role="tablist" aria-label="工作区" aria-orientation="vertical">
+        <button id="nav-timeline" role="tab" aria-controls="timeline" aria-selected="true" data-icon="pulse">
+          时间线<span class="count" id="eventCount">0</span>
+        </button>
+        <button id="nav-shots" role="tab" aria-controls="shots" aria-selected="false" data-icon="images">
+          视觉连拍<span class="count" id="shotCount">0</span>
+        </button>
+        <button id="nav-media" role="tab" aria-controls="media" aria-selected="false" data-icon="music">
+          离线媒体<span class="count" id="trackCount">0</span>
+        </button>
+        <button id="nav-snapshots" role="tab" aria-controls="snapshots" aria-selected="false" data-icon="history">
+          快照回滚<span class="count" id="snapshotCount">0</span>
+        </button>
+        <button id="nav-rpc" role="tab" aria-controls="rpc" aria-selected="false" data-icon="terminal">Daemon RPC</button>
+      </nav>
+      <section class="device">
+        <h2 data-icon="device">模拟器目标<span id="deviceState" class="status">未启动</span></h2>
+        <div id="deviceName" class="mono truncate">暂无设备</div>
+        <span class="tag linen" id="physical" hidden></span>
+        <div class="segmented" id="deviceTheme" role="group" aria-label="设备主题">
+          <button data-value="light" data-icon="sun" disabled>浅色</button>
+          <button data-value="dark" data-icon="moon" disabled>深色</button>
+        </div>
+        <div class="row">
+          <button id="capture" data-icon="camera" disabled>单帧截屏</button>
+          <button id="refreshDevice" data-icon="refresh">刷新</button>
+        </div>
+      </section>
+    </aside>
+
+    <main>
+      <section id="timeline" role="tabpanel" aria-labelledby="nav-timeline">
+        <div class="bar tools">
+          <button id="filter" data-icon="filter" popovertarget="kinds">筛选</button>
+          <label class="search grow" data-icon="search">
+            <input id="search" type="search" placeholder="搜索事件、trace、载荷" aria-label="搜索事件">
+          </label>
+          <div class="segmented" id="order" role="group" aria-label="事件排序">
+            <button data-value="asc" aria-pressed="false">正序</button>
+            <button data-value="desc" aria-pressed="true">倒序</button>
+          </div>
+          <span class="divider"></span>
+          <button id="quickProbe" data-icon="send" class="primary">探针测试</button>
+          <button id="refreshEvents" data-icon="refresh" class="ghost">刷新</button>
+          <button id="clearEvents" data-icon="trash" class="ghost">清空</button>
+        </div>
+        <div id="kinds" popover>
+          <div class="row"><h3>事件类型</h3><button id="resetKinds" class="ghost push">重置</button></div>
+          <div id="kindOptions"></div>
+        </div>
+        <div class="split grow">
+          <div class="log">
+            <div class="columns">
+              <span>序号</span><span>时间</span><span>类型</span><span>摘要</span><span>追踪 ID</span>
+            </div>
+            <div id="events" class="scroll grow" hidden></div>
+            <div id="noEvents" class="empty grow">
+              <svg class="signal" viewBox="0 0 176 64" aria-hidden="true">
+                <defs>
+                  <pattern id="grid" width="12" height="12" patternUnits="userSpaceOnUse">
+                    <path d="M0 12V0H12" stroke="var(--border)" stroke-width="1"/>
+                  </pattern>
+                </defs>
+                <rect width="176" height="64" fill="url(#grid)" stroke="none"/>
+                <path d="M2 36h39l5-8 7 14 6-6h10l9-25 12 42 8-24 5 7h21" stroke="var(--accent)"/>
+                <circle cx="127" cy="36" r="3" fill="var(--accent)" stroke="none"/>
+                <path d="M134 36h40" stroke="var(--ink-muted)" stroke-dasharray="2 5"/>
+              </svg>
+              <strong id="waiting">等待事件</strong>
+              <button class="ghost" id="emptyAction" data-icon="play">发送探针</button>
+            </div>
+          </div>
+          <section class="inspector">
+            <div class="bar">
+              <h2 data-icon="braces">事件详情</h2><span id="selectedSeq" class="mono muted"></span>
+              <button id="byTrace" class="ghost push" data-icon="link" disabled>按 trace 过滤</button>
+              <button id="copyEvent" class="ghost" data-icon="copy" disabled>复制 JSON</button>
+            </div>
+            <pre id="payload" class="grow scroll" hidden></pre>
+            <div id="noSelection" class="empty grow" data-icon="inspect">选择事件</div>
+          </section>
+        </div>
+      </section>
+
+      <section id="shots" role="tabpanel" aria-labelledby="nav-shots" hidden>
+        <form class="bar tools" id="shotForm">
+          <input id="testFile" class="mono grow" aria-label="测试文件" value="integration_test/visual_smoke_test.dart" required>
+          <div class="segmented" id="shotTheme" role="group" aria-label="连拍主题">
+            <button type="button" data-value="light">浅色</button>
+            <button type="button" data-value="dark">深色</button>
+            <button type="button" data-value="both" aria-pressed="true">双主题</button>
+          </div>
+          <label><input id="headless" type="checkbox" checked>无头模式</label>
+          <button class="primary" data-icon="camera">开始连拍</button>
+          <button type="button" id="refreshShots" data-icon="refresh" class="ghost">刷新</button>
+        </form>
+        <div id="runs" class="grow scroll"></div>
+      </section>
+
+      <section id="media" role="tabpanel" aria-labelledby="nav-media" hidden>
+        <div class="bar">
+          <h2 data-icon="music">Media Fixture</h2><span id="mediaBase" class="mono truncate"></span>
+          <button id="reloadMedia" class="push ghost" data-icon="refresh">重新拉取清单</button>
+        </div>
+        <div class="split grow">
+          <div class="scroll" id="tracks"></div>
+          <section class="inspector">
+            <div class="bar">
+              <h2 data-icon="lyrics">歌词</h2><span id="lyricTitle" class="mono truncate"></span>
+              <div class="segmented push" id="format" role="group" aria-label="歌词格式">
+                <button data-value="lrc" aria-pressed="true">LRC</button>
+                <button data-value="yrc" aria-pressed="false">YRC</button>
+              </div>
+            </div>
+            <pre class="grow scroll" id="lyrics"></pre>
+          </section>
+        </div>
+      </section>
+
+      <section id="snapshots" role="tabpanel" aria-labelledby="nav-snapshots" hidden>
+        <form class="bar tools" id="snapshotForm">
+          <input id="reason" class="grow" placeholder="备注" aria-label="备注">
+          <button class="primary" data-icon="plus">创建快照</button>
+          <span id="target" class="tag mauve truncate"></span>
+          <button type="button" id="refreshSnapshots" class="ghost" data-icon="refresh">刷新</button>
+        </form>
+        <div class="grow scroll" id="history"></div>
+      </section>
+
+      <section id="rpc" role="tabpanel" aria-labelledby="nav-rpc" hidden>
+        <div class="methods scroll"><h2 class="bar" data-icon="terminal">常用方法</h2><div id="methods"></div></div>
+        <div class="grow rpc-main">
+          <form id="rpcForm">
+            <label>方法<input id="method" class="mono grow" value="core.info" required></label>
+            <label class="params">参数<textarea class="mono grow" aria-label="JSON 参数" id="params" spellcheck="false">{}</textarea></label>
+            <div class="row">
+              <label><input id="isolated" type="checkbox">隔离环境</label>
+              <button class="primary push" data-icon="send">发送 RPC</button>
+            </div>
+          </form>
+          <section class="grow inspector">
+            <div class="bar">
+              <h2 data-icon="braces">响应结果</h2><span id="latency" class="tag cyan" hidden></span>
+              <button id="copyRPC" class="ghost push" data-icon="copy" disabled>复制</button>
+            </div>
+            <pre id="output" class="grow scroll"></pre>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <aside id="faults" aria-label="故障注入与模拟">
+      <div class="bar"><h2 data-icon="bolt">故障注入与模拟</h2><span id="ruleCount" class="count push">0</span></div>
+      <div class="grow scroll">
+        <div id="presets"></div>
+        <section id="custom" hidden><h3>自定义规则</h3><div id="rules"></div></section>
+        <section class="dry">
+          <div class="row">
+            <h2 data-icon="layers">Dry-Run 响应队列</h2><span id="queued" class="count push">队列 0</span>
+          </div>
+          <form id="enqueue">
+            <div class="row">
+              <label>状态码<input id="statusCode" class="mono" type="number" min="200" max="599" required value="200"></label>
+              <button class="push" data-icon="plus">入队</button>
+            </div>
+            <textarea id="stub" spellcheck="false" class="mono" aria-label="JSON 响应体" required>{"code":0,"data":{"mock":true}}</textarea>
+          </form>
+          <div id="queue"></div>
+          <button class="ghost" data-icon="trash" id="clearQueue" disabled>清空队列</button>
+        </section>
+      </div>
+      <div class="fault-footer">
+        <button id="clearRules" class="danger ghost" data-icon="trash" disabled>清空全部规则</button>
+      </div>
+    </aside>
+  </div>
+
+  <footer>
+    <div class="row commands">
+      <select id="avd" aria-label="模拟器"><option value="">暂无 AVD</option></select>
+      <button id="start" class="ghost" data-icon="play" disabled>启动模拟器</button>
+      <button id="startHeadless" class="ghost" data-icon="terminal" disabled>无头启动</button>
+      <button id="stop" class="danger ghost" data-icon="stop" disabled>停止托管</button>
+      <span class="divider"></span>
+      <button class="ghost" id="ports" data-icon="network" popovertarget="endpoints">端口与端点</button>
+    </div>
+    <div class="segmented push" id="mode" role="group" aria-label="代理模式">
+      <button data-value="passthrough" aria-pressed="true">透传</button>
+      <button data-value="dry-run" aria-pressed="false">Dry-Run 模拟</button>
+    </div>
+  </footer>
+  <div id="endpoints" popover>
+    <h3>端口与端点</h3>
+    <dl>
+      <dt>Control</dt><dd id="controlPort"></dd>
+      <dt>Proxy</dt><dd id="proxyPort"></dd>
+      <dt>Media</dt><dd id="mediaPort"></dd>
+      <dt>MCP</dt><dd class="row">/mcp<button data-icon="copy" class="ghost push" id="copyMcp">复制地址</button></dd>
+      <dt>SSE</dt><dd>/api/timeline/stream</dd>
+      <dt>快照目录</dt><dd id="directory"></dd>
+    </dl>
+  </div>
+  <dialog id="lightbox" aria-labelledby="caption">
+    <div class="bar"><h2 id="caption" class="truncate"></h2><button class="ghost close push" aria-label="关闭" data-icon="close"></button></div>
+    <img id="full" alt="">
+    <div class="bar mono" id="metadata"></div>
+  </dialog>
+  <dialog id="confirm" aria-labelledby="confirmTitle">
+    <h2 id="confirmTitle" data-icon="alert">确认回滚</h2>
+    <p>将恢复快照 <code id="rollbackId"></code>，覆盖当前数据。回滚前会自动创建 pre-rollback 安全备份。</p>
+    <div class="row">
+      <button class="push close" autofocus>取消</button>
+      <button class="destructive" data-icon="history" id="rollback">确认回滚</button>
+    </div>
+  </dialog>
+  <div id="toasts" role="status" aria-live="polite"></div>
+</body>
+</html>
