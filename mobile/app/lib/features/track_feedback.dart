@@ -9,6 +9,7 @@ import '../app/semantics_ids.dart';
 import '../app/theme.dart';
 import '../core/developer_log.dart';
 import '../shared/playback.dart';
+import '../shared/zero_toast.dart';
 import 'session.dart';
 
 /// Whether [song] supports NetEase heart-like feedback (regular NetEase tracks
@@ -113,13 +114,13 @@ bool isTrackLikedNow(WidgetRef ref, Song song) {
   return ref.read(trackLikeStatusProvider(song.id)).valueOrNull?.liked ?? false;
 }
 
-void _showFeedbackSnack(BuildContext context, String message) {
+void _showFeedbackSnack(
+  BuildContext context,
+  String message, {
+  ZeroToastTone tone = ZeroToastTone.info,
+}) {
   if (!context.mounted) return;
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  if (messenger == null) return;
-  messenger
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(message)));
+  showZeroToast(context, message, tone: tone);
 }
 
 /// Toggles heart-like state for [song] with duplicate-tap protection,
@@ -162,7 +163,7 @@ Future<void> toggleTrackLike(
     final message = errorText(error);
     DeveloperLog.instance.warning('播放', '红心操作失败：$message');
     if (context.mounted) {
-      _showFeedbackSnack(context, message);
+      _showFeedbackSnack(context, message, tone: ZeroToastTone.error);
     }
   } finally {
     guard.pendingLikes.remove(song.id);
@@ -204,7 +205,7 @@ Future<bool> trashFmTrackAction(
     final message = errorText(error);
     DeveloperLog.instance.warning('播放', '私人漫游不喜欢失败：$message');
     if (context.mounted) {
-      _showFeedbackSnack(context, message);
+      _showFeedbackSnack(context, message, tone: ZeroToastTone.error);
     }
     return false;
   } finally {

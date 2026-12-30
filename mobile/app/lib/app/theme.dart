@@ -25,7 +25,7 @@ class ZeroPalette {
 
   /// Floating chrome (mini player) that sits above the canvas.
   Color get raised =>
-      _dark ? scheme.surfaceContainerHigh : scheme.surfaceContainerLowest;
+      _dark ? scheme.surfaceContainer : scheme.surfaceContainerLowest;
   Color get text => scheme.onSurface;
   Color get muted => scheme.onSurfaceVariant;
   Color get line => scheme.outlineVariant;
@@ -295,26 +295,21 @@ ThemeData buildZeroTheme({
     iconTheme: IconThemeData(color: scheme.onSurfaceVariant),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      elevation: brightness == Brightness.dark ? 0 : 2,
-      insetPadding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-      shape: StadiumBorder(
-        side: brightness == Brightness.dark
-            ? BorderSide(color: scheme.outlineVariant)
-            : BorderSide.none,
-      ),
-      backgroundColor: brightness == Brightness.dark
-          ? scheme.surfaceContainerHigh
-          : scheme.inverseSurface,
+      elevation: dark ? 4 : 3,
+      insetPadding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      backgroundColor: dark
+          ? const Color(0xFFEAEAEF)
+          : const Color(0xFF1E1E22),
       contentTextStyle: TextStyle(
-        color: brightness == Brightness.dark
-            ? scheme.onSurface
-            : scheme.onInverseSurface,
-        fontSize: 14,
+        color: dark ? const Color(0xFF141418) : const Color(0xFFF5F5F7),
+        fontSize: 13,
         height: 1.35,
+        fontWeight: FontWeight.w500,
       ),
-      actionTextColor: brightness == Brightness.dark
-          ? scheme.primary
-          : scheme.inversePrimary,
+      actionTextColor: dark
+          ? const Color(0xFFB82952)
+          : const Color(0xFFFF8FA8),
     ),
   );
 }

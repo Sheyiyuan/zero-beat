@@ -25,13 +25,14 @@ import '../features/track_tags_sheet.dart';
 import '../features/video_parts_sheet.dart';
 import '../platform/system_volume.dart';
 import 'cover_art.dart';
+import 'cover_tint.dart';
 import 'playback.dart';
-import 'progress_ring.dart';
 import 'queue_panel.dart';
 import 'seek_bar.dart';
 import 'song_tile.dart';
 import 'swipe_to_skip.dart';
 import 'track_swipe_card.dart';
+import 'zero_toast.dart';
 
 part 'player_controls.dart';
 part 'player_volume_control.dart';
@@ -65,7 +66,7 @@ class _CompactNotice extends ConsumerWidget {
       key: buffering ? Key('buffering-label') : Key('player-notice'),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: TextStyle(color: context.zero.warning, fontSize: 12),
+      style: TextStyle(color: context.zero.warning, fontSize: 11.5, height: 1.2),
     );
   }
 }
@@ -74,8 +75,8 @@ class PlayerBar extends ConsumerStatefulWidget {
   const PlayerBar({this.onOpen, this.onQueue, super.key});
 
   /// Total vertical footprint of the floating mini-player card including its
-  /// outer top/bottom margins (64 card + 8 top + 10 bottom).
-  static const double floatingHeight = 82;
+  /// outer top/bottom margins (56 card + 6 top + 10 bottom).
+  static const double floatingHeight = 72;
 
   final VoidCallback? onOpen;
   final VoidCallback? onQueue;
@@ -116,10 +117,23 @@ class _PlayerBarState extends ConsumerState<PlayerBar> {
     if (!hasTrack) {
       return const SizedBox.shrink();
     }
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final cover = snapshot.current?.cover.trim() ?? '';
+    final extractedSeed = cover.isEmpty
+        ? null
+        : (cachedCoverSeed(cover) ??
+              ref.watch(coverSeedColorProvider(cover)).value);
+    final tint = CoverTintPalette.fromSeed(
+      extractedSeed ?? scheme.primary,
+      brightness: theme.brightness,
+      scheme: scheme,
+    );
     final clip = ref.watch(displayedClipProvider);
     final transport = ref.read(transportProvider);
     final buffering = snapshot.state == PlaybackStatus.valueBuffering;
     final notice = _inlineNotice(view);
+    final hasStatus = buffering || notice.isNotEmpty;
     final openStatus = buffering
         ? '缓冲中'
         : notice.isNotEmpty
@@ -147,29 +161,41 @@ class _PlayerBarState extends ConsumerState<PlayerBar> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
         children: [
           Text(
             trackTitle,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 14,
+              fontSize: 13.5,
+              height: 1.25,
               fontWeight: FontWeight.w600,
-              color: context.zero.text,
+              color: tint.titleColor,
             ),
           ),
-          if (clip != null)
+          if (hasStatus)
+            const _CompactNotice()
+          else if (clip != null)
             LiveClipSubtitle(
               clipStartMs: clip.startMs,
               clipEndMs: clip.endMs,
-              style: TextStyle(color: context.zero.accent, fontSize: 12),
+              style: TextStyle(
+                color: tint.progressFill,
+                fontSize: 11.5,
+                height: 1.2,
+              ),
             )
           else if (trackArtist.isNotEmpty)
             Text(
               trackArtist,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: context.zero.muted, fontSize: 12),
+              style: TextStyle(
+                color: tint.subtitleColor,
+                fontSize: 11.5,
+                height: 1.2,
+              ),
             ),
         ],
       );
@@ -184,123 +210,133 @@ class _PlayerBarState extends ConsumerState<PlayerBar> {
         const CustomSemanticsAction(label: '下一首'): transport.next,
       },
       child: PlayerCard(
+        surfaceColor: tint.surface,
         child: SizedBox(
-          height: 64,
-          child: Row(
+          height: 56,
+          child: Stack(
             children: [
-              Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onVerticalDragStart: _onVerticalDragStart,
-                  onVerticalDragUpdate: _onVerticalDragUpdate,
-                  onVerticalDragEnd: _onVerticalDragEnd,
-                  onVerticalDragCancel: _onVerticalDragCancel,
-                  child: SwipeToSkip(
-                    key: const Key('player-bar-swipe'),
-                    exposeSemanticsActions: false,
-                    onNext: transport.next,
-                    onPrevious: transport.previous,
-                    travelExtent: 200,
-                    builder: (context, frame) {
-                      final magnitude = frame.magnitude;
-                      // The old track drifts out with the finger and fades; the
-                      // new one arrives from the side the swipe was heading
-                      // towards.
-                      final follow =
-                          frame.progress * 56 -
-                          frame.switchDirection * 56 * (1 - frame.entrance);
-                      final opacity = ((1 - magnitude) * frame.entrance).clamp(
-                        0.0,
-                        1.0,
-                      );
-                      return Semantics(
-                        identifier: SemanticsIds.playerOpen,
-                        container: true,
-                        button: true,
-                        enabled: widget.onOpen != null,
-                        label: openLabel(frame.current),
-                        value: openStatus,
-                        hint: widget.onOpen == null ? null : '打开正在播放',
-                        onTap: widget.onOpen,
-                        excludeSemantics: true,
-                        child: InkWell(
-                          key: const Key('open-player'),
-                          excludeFromSemantics: true,
-                          onTap: widget.onOpen,
-                          child: ClipRect(
-                            child: Transform.translate(
-                              offset: Offset(follow, 0),
-                              child: Opacity(
-                                opacity: opacity,
-                                child: Row(
-                                  key: const Key('player-bar-track'),
-                                  children: [
-                                    const SizedBox(width: 10),
-                                    CoverArt(
-                                      cover: frame.current?.cover ?? '',
-                                      size: 44,
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
+              Positioned.fill(
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onVerticalDragStart: _onVerticalDragStart,
+                        onVerticalDragUpdate: _onVerticalDragUpdate,
+                        onVerticalDragEnd: _onVerticalDragEnd,
+                        onVerticalDragCancel: _onVerticalDragCancel,
+                        child: SwipeToSkip(
+                          key: const Key('player-bar-swipe'),
+                          exposeSemanticsActions: false,
+                          onNext: transport.next,
+                          onPrevious: transport.previous,
+                          travelExtent: 200,
+                          builder: (context, frame) {
+                            final magnitude = frame.magnitude;
+                            // The old track drifts out with the finger and fades; the
+                            // new one arrives from the side the swipe was heading
+                            // towards.
+                            final follow =
+                                frame.progress * 56 -
+                                frame.switchDirection * 56 * (1 - frame.entrance);
+                            final opacity = ((1 - magnitude) * frame.entrance)
+                                .clamp(0.0, 1.0);
+                            return Semantics(
+                              identifier: SemanticsIds.playerOpen,
+                              container: true,
+                              button: true,
+                              enabled: widget.onOpen != null,
+                              label: openLabel(frame.current),
+                              value: openStatus,
+                              hint: widget.onOpen == null ? null : '打开正在播放',
+                              onTap: widget.onOpen,
+                              excludeSemantics: true,
+                              child: InkWell(
+                                key: const Key('open-player'),
+                                excludeFromSemantics: true,
+                                onTap: widget.onOpen,
+                                child: ClipRect(
+                                  child: Transform.translate(
+                                    offset: Offset(follow, 0),
+                                    child: Opacity(
+                                      opacity: opacity,
+                                      child: Row(
+                                        key: const Key('player-bar-track'),
                                         children: [
-                                          titleFor(frame.current),
-                                          const _CompactNotice(),
+                                          const SizedBox(width: 8),
+                                          CoverArt(
+                                            cover: frame.current?.cover ?? '',
+                                            size: 40,
+                                            radius: 8,
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: titleFor(frame.current),
+                                          ),
                                         ],
                                       ),
                                     ),
-                                  ],
+                                  ),
                                 ),
                               ),
-                            ),
-                          ),
+                            );
+                          },
                         ),
-                      );
-                    },
+                      ),
+                    ),
+                    RestartButton(
+                      key: const Key('player-bar-restart'),
+                      iconSize: 18,
+                      color: tint.subtitleColor,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 40,
+                        height: 42,
+                      ),
+                      padding: EdgeInsets.zero,
+                    ),
+                    PlayPauseButton(
+                      size: 42,
+                      iconSize: 22,
+                      color: tint.titleColor,
+                    ),
+                    MergeSemantics(
+                      child: Semantics(
+                        identifier: SemanticsIds.playerQueue,
+                        child: IconButton(
+                          key: const Key('queue-button'),
+                          tooltip: '队列',
+                          iconSize: 20,
+                          color: tint.subtitleColor,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 40,
+                            height: 42,
+                          ),
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size(40, 42),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: widget.onQueue,
+                          icon: const Icon(AppIcons.queue),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                ),
+              ),
+              Positioned(
+                left: 10,
+                right: 10,
+                bottom: 2,
+                child: IgnorePointer(
+                  child: _MiniPlayerProgressBar(
+                    key: const Key('player-bar-progress'),
+                    trackColor: tint.progressTrack,
+                    fillColor: tint.progressFill,
                   ),
                 ),
               ),
-              RestartButton(
-                key: const Key('player-bar-restart'),
-                iconSize: 18,
-                color: context.zero.muted,
-                constraints: const BoxConstraints.tightFor(
-                  width: 40,
-                  height: 44,
-                ),
-                padding: EdgeInsets.zero,
-              ),
-              const ProgressRingPlayButton(
-                size: 44,
-                strokeWidth: 2.2,
-                iconSize: 22,
-              ),
-              MergeSemantics(
-                child: Semantics(
-                  identifier: SemanticsIds.playerQueue,
-                  child: IconButton(
-                    key: const Key('queue-button'),
-                    tooltip: '队列',
-                    iconSize: 20,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 40,
-                      height: 44,
-                    ),
-                    style: IconButton.styleFrom(
-                      minimumSize: const Size(40, 44),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    onPressed: widget.onQueue,
-                    icon: const Icon(AppIcons.queue),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 4),
             ],
           ),
         ),
@@ -309,48 +345,103 @@ class _PlayerBarState extends ConsumerState<PlayerBar> {
   }
 }
 
-/// Rounded surface for the docked now-playing bar.
+class _MiniPlayerProgressBar extends ConsumerWidget {
+  const _MiniPlayerProgressBar({
+    required this.trackColor,
+    required this.fillColor,
+    super.key,
+  });
+
+  final Color trackColor;
+  final Color fillColor;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final clock = ref.watch(playbackClockProvider);
+    final duration = clock.durationMs;
+    final progress = duration > 0
+        ? (clock.positionMs / duration).clamp(0.0, 1.0)
+        : null;
+    return ExcludeSemantics(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(1.1),
+        child: SizedBox(
+          height: 2.2,
+          width: double.infinity,
+          child: progress == null
+              ? const SizedBox.shrink()
+              : Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ColoredBox(color: trackColor),
+                    FractionallySizedBox(
+                      key: const Key('player-bar-progress-fill'),
+                      alignment: Alignment.centerLeft,
+                      widthFactor: progress,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: fillColor,
+                          borderRadius: BorderRadius.circular(1.1),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Borderless album-tinted rounded surface for the docked mini-player bar.
 class PlayerCard extends StatelessWidget {
-  const PlayerCard({required this.child, super.key});
+  const PlayerCard({required this.child, this.surfaceColor, super.key});
 
   final Widget child;
+  final Color? surfaceColor;
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final scheme = theme.colorScheme;
+    final surface =
+        surfaceColor ??
+        CoverTintPalette.fromSeed(
+          scheme.primary,
+          brightness: theme.brightness,
+          scheme: scheme,
+        ).surface;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-      child: DecoratedBox(
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(22),
+          color: surface,
+          borderRadius: BorderRadius.circular(12),
           boxShadow: dark
               ? [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.42),
-                    blurRadius: 16,
+                    color: Colors.black.withValues(alpha: 0.30),
+                    blurRadius: 12,
                     offset: const Offset(0, 4),
                   ),
                 ]
               : [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.10),
-                    blurRadius: 18,
-                    offset: const Offset(0, 4),
-                  ),
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.04),
-                    blurRadius: 2,
+                    color: Colors.black.withValues(alpha: 0.06),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
                   ),
                 ],
         ),
         child: Material(
-          color: context.zero.raised,
+          type: MaterialType.transparency,
           elevation: 0,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(22),
-            side: dark
-                ? BorderSide(color: context.zero.line.withValues(alpha: 0.5))
-                : BorderSide.none,
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide.none,
           ),
           clipBehavior: Clip.antiAlias,
           child: child,

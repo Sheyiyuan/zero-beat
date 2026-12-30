@@ -7,10 +7,12 @@ import '../core/startup_appearance.dart';
 import '../features/session.dart';
 import '../features/settings_page.dart';
 import '../mobile/mobile_shell.dart';
+import '../platform/background_error_notifier.dart';
 import '../platform/floating_lyrics.dart';
 import '../platform/haptics.dart';
 import '../platform/mobile_prefs.dart';
 import '../shared/player_bar.dart';
+import '../shared/zero_toast.dart';
 import 'developer_log_collectors.dart';
 import 'providers.dart';
 import 'semantics_ids.dart';
@@ -48,7 +50,9 @@ class ZeroBeatApp extends ConsumerWidget {
           child: _ConnectionGate(child: child!),
         );
         return DeveloperLogCollectors(
-          child: PlaybackErrorToast(child: gated),
+          child: ZeroBannerHost(
+            child: PlaybackErrorToast(child: gated),
+          ),
         );
       },
       home: const _LibraryRefreshOnResume(child: MobileShell()),
@@ -93,11 +97,10 @@ class _LibraryRefreshOnResumeState
           ref.read(mobilePrefsProvider.notifier).setDesktopLyricsLocked(locked),
     );
     final lifecycle = WidgetsBinding.instance.lifecycleState;
-    unawaited(
-      bridge.setAppInForeground(
-        lifecycle == null || lifecycle == AppLifecycleState.resumed,
-      ),
-    );
+    final inForeground =
+        lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    BackgroundErrorNotifier.instance.setForeground(inForeground);
+    unawaited(bridge.setAppInForeground(inForeground));
   }
 
   @override
@@ -109,11 +112,9 @@ class _LibraryRefreshOnResumeState
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    unawaited(
-      FloatingLyricsBridge.instance.setAppInForeground(
-        state == AppLifecycleState.resumed,
-      ),
-    );
+    final inForeground = state == AppLifecycleState.resumed;
+    BackgroundErrorNotifier.instance.setForeground(inForeground);
+    unawaited(FloatingLyricsBridge.instance.setAppInForeground(inForeground));
     if (state != AppLifecycleState.resumed) {
       _backgroundedAt ??= DateTime.now();
       return;

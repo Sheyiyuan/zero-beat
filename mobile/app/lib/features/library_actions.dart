@@ -12,6 +12,7 @@ import '../app/providers.dart';
 import '../app/theme.dart';
 import '../platform/storage.dart';
 import '../shared/song_tile.dart';
+import '../shared/zero_toast.dart';
 import 'accounts_page.dart';
 import 'cloud_playlist_actions.dart';
 import 'folder_scan.dart';
@@ -223,9 +224,7 @@ Future<void> playPlaylist(
   final library = ref.read(libraryProvider);
   final viewing = library.selectedPlaylistId == playlist.id;
   if (viewing && library.loaded && library.total == 0) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('歌单里还没有曲目')));
+    showZeroToast(context, '歌单里还没有曲目');
     return;
   }
   final loaded = songs ?? (viewing ? library.songs : const <Song>[]);
@@ -278,11 +277,11 @@ Future<void> refreshLibraryNow(BuildContext context, WidgetRef ref) {
     if (failed.isNotEmpty && context.mounted) {
       final preview = failed.take(2).join('、');
       final suffix = failed.length > 2 ? ' 等 ${failed.length} 个歌单' : '';
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text('部分云端歌单刷新失败：$preview$suffix')),
-        );
+      showZeroToast(
+        context,
+        '部分云端歌单刷新失败：$preview$suffix',
+        tone: ZeroToastTone.warning,
+      );
     }
   }, source: '刷新曲库');
 }

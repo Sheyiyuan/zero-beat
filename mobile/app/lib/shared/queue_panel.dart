@@ -10,6 +10,7 @@ import '../app/icons.dart';
 import '../app/providers.dart';
 import '../app/semantics_ids.dart';
 import '../app/theme.dart';
+import 'zero_toast.dart';
 import '../features/navigation.dart';
 import '../features/session.dart';
 import '../features/song_actions.dart';
@@ -236,25 +237,22 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
         final message = error is FormatException
             ? error.message
             : errorText(error);
-        messenger
-          ?..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(message)));
+        showZeroToast(context, message, tone: ZeroToastTone.error);
       }
       return false;
     }
-    messenger
-      ?..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: const Text('已从队列移除'),
-          action: SnackBarAction(
-            label: '撤销',
-            onPressed: () {
-              unawaited(_undoRemove(api, song, itemIndex, messenger));
-            },
-          ),
+    if (mounted && messenger != null) {
+      showZeroToast(
+        context,
+        '已从队列移除',
+        action: SnackBarAction(
+          label: '撤销',
+          onPressed: () {
+            unawaited(_undoRemove(api, song, itemIndex, messenger));
+          },
         ),
       );
+    }
     return true;
   }
 
@@ -280,9 +278,13 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
       final message = error is FormatException
           ? error.message
           : errorText(error);
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(message)));
+      if (mounted) {
+        showZeroToast(context, message, tone: ZeroToastTone.error);
+      } else {
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(message)));
+      }
     }
   }
 

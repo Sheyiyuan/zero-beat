@@ -4,7 +4,6 @@ import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_gui/app/icons.dart';
 import 'package:zero_beat_gui/shared/playback.dart';
 import 'package:zero_beat_gui/shared/player_bar.dart';
-import 'package:zero_beat_gui/shared/progress_ring.dart';
 import 'package:zero_beat_gui/shared/queue_panel.dart';
 
 import 'support/fake_core.dart';
@@ -17,7 +16,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('compact player bar draws progress around play/pause', (
+  testWidgets('compact player bar draws inner bottom hairline progress bar', (
     tester,
   ) async {
     final song = sampleSong();
@@ -38,24 +37,28 @@ void main() {
     );
 
     final bar = find.byType(PlayerBar);
-    final ringFinder = find.descendant(
+    final progressFinder = find.descendant(
       of: bar,
-      matching: find.byKey(const Key('play-progress-ring')),
+      matching: find.byKey(const Key('player-bar-progress')),
+    );
+    final fillFinder = find.descendant(
+      of: progressFinder,
+      matching: find.byKey(const Key('player-bar-progress-fill')),
     );
     final buttonFinder = find.descendant(
       of: bar,
       matching: find.byKey(const Key('play-pause')),
     );
-    expect(ringFinder, findsOneWidget);
+    expect(progressFinder, findsOneWidget);
+    expect(fillFinder, findsOneWidget);
     expect(buttonFinder, findsOneWidget);
+    expect(find.byKey(const Key('play-progress-ring')), findsNothing);
     expect(
-      tester.widget<PlayProgressRing>(ringFinder).progress,
+      tester.widget<FractionallySizedBox>(fillFinder).widthFactor,
       closeTo(0.25, 0.0001),
     );
-    // The compact bar gives play/pause a 44dp touch target wrapped in the ring.
-    expect(tester.getSize(ringFinder), const Size(44, 44));
-    expect(tester.getSize(buttonFinder), const Size(44, 44));
-    expect(tester.getCenter(buttonFinder), tester.getCenter(ringFinder));
+    expect(tester.getSize(progressFinder).height, closeTo(2.2, 0.01));
+    expect(tester.getSize(buttonFinder), const Size(42, 42));
     expect(find.byTooltip('暂停'), findsOneWidget);
     final play = tester.getCenter(buttonFinder);
     final restart = tester.getCenter(
@@ -64,15 +67,11 @@ void main() {
     final queue = tester.getCenter(find.byKey(const Key('queue-button')));
     expect(restart.dx, lessThan(play.dx));
     expect(play.dx, lessThan(queue.dx));
-    expect(tester.getSize(bar).height, 82);
+    expect(tester.getSize(bar).height, 72);
 
     api.emit(playerView(current: song, durationMs: 0, positionMs: 0));
     await tester.pumpAndSettle();
-    expect(tester.widget<PlayProgressRing>(ringFinder).progress, isNull);
-    expect(
-      find.descendant(of: ringFinder, matching: find.byType(CustomPaint)),
-      findsNothing,
-    );
+    expect(fillFinder, findsNothing);
 
     api.emit(
       playerView(
@@ -85,7 +84,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(
-      tester.widget<PlayProgressRing>(ringFinder).progress,
+      tester.widget<FractionallySizedBox>(fillFinder).widthFactor,
       closeTo(0.5, 0.0001),
     );
     expect(find.byIcon(AppIcons.play), findsOneWidget);
@@ -513,10 +512,9 @@ void main() {
           )
           .first,
     );
-    expect(
-      (cardMaterial.shape! as RoundedRectangleBorder).borderRadius,
-      BorderRadius.circular(22),
-    );
+    final cardShape = cardMaterial.shape! as RoundedRectangleBorder;
+    expect(cardShape.borderRadius, BorderRadius.circular(12));
+    expect(cardShape.side, BorderSide.none);
 
     final swipe = find.byKey(const Key('player-bar-swipe'));
     final track = find.byKey(const Key('player-bar-track'));

@@ -10,6 +10,7 @@ import '../core/interruption_policy.dart';
 import '../core/audio_focus.dart';
 import '../shared/cover_art.dart';
 import '../shared/playback.dart';
+import 'background_error_notifier.dart';
 import 'floating_lyrics.dart';
 import 'mobile_prefs.dart';
 
@@ -22,9 +23,11 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
     ValueListenable<bool>? lockscreenLyrics,
     ValueListenable<bool>? desktopLyrics,
     FloatingLyricsBridge? floatingLyrics,
+    BackgroundErrorNotifier? errorNotifier,
   }) : _lockscreenLyricsListenable = lockscreenLyrics,
        _desktopLyricsListenable = desktopLyrics,
-       _floatingLyrics = floatingLyrics {
+       _floatingLyrics = floatingLyrics,
+       _errorNotifier = errorNotifier ?? BackgroundErrorNotifier.instance {
     if (lockscreenLyrics != null) {
       _lockscreenLyricsEnabled = lockscreenLyrics.value;
       lockscreenLyrics.addListener(_onLockscreenLyricsPreferenceChanged);
@@ -83,6 +86,7 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
   final ValueListenable<bool>? _lockscreenLyricsListenable;
   final ValueListenable<bool>? _desktopLyricsListenable;
   final FloatingLyricsBridge? _floatingLyrics;
+  final BackgroundErrorNotifier _errorNotifier;
   bool _lockscreenLyricsEnabled = true;
   bool _desktopLyricsEnabled = false;
 
@@ -302,12 +306,37 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
     );
   }
 
+  static String? _stoppedErrorSubtitle(PlayerView view) {
+    final state = view.snapshot.state;
+    if (state == PlaybackStatus.valuePlaying ||
+        state == PlaybackStatus.valueBuffering) {
+      return null;
+    }
+    if (view.noticeLevel != 'error') return null;
+    var text = BackgroundErrorNotifier.normalizeErrorMessage(view.notice);
+    if (text.isEmpty) return null;
+    for (final prefix in const ['播放失败：', '播放失败:']) {
+      if (text.startsWith(prefix)) {
+        text = text.substring(prefix.length).trim();
+        break;
+      }
+    }
+    if (text.isEmpty) return null;
+    const maxChars = 40;
+    final runes = text.runes.toList(growable: false);
+    if (runes.length <= maxChars) return text;
+    return '${String.fromCharCodes(runes.take(maxChars - 1))}…';
+  }
+
   void _emitMediaItem(Song song, PlayerView view, int positionMs) {
+    final stoppedError = _stoppedErrorSubtitle(view);
     final playing = view.snapshot.state == PlaybackStatus.valuePlaying;
     final lyric = (_lockscreenLyricsEnabled && playing && _lyricsSongId == song.id)
         ? _lyricLineAt(positionMs)
         : '';
-    final artist = lyric.isNotEmpty ? lyric : song.artist;
+    final artist = stoppedError != null
+        ? '播放失败：$stoppedError'
+        : (lyric.isNotEmpty ? lyric : song.artist);
     final title = songDisplayTitle(song);
     final durationMs = view.snapshot.durationMs;
     if (_publishedSongId == song.id &&
@@ -370,6 +399,8 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
 
   void publish(PlayerView view) {
     _view = view;
+    _errorNotifier.onPlayerView(view);
+    final stoppedError = _stoppedErrorSubtitle(view);
     final song = view.snapshot.current;
     if (song != null) {
       if (_needsLyrics && _lyricsSongId != song.id) {
@@ -429,6 +460,7 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
             ? AudioProcessingState.buffering
             : AudioProcessingState.ready,
         playing: keepForeground,
+        errorMessage: stoppedError,
         updatePosition: Duration(milliseconds: view.snapshot.positionMs),
         speed: actuallyPlaying ? 1 : 0,
       ),
@@ -442,6 +474,7 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
       playbackState.value.copyWith(
         playing: true,
         processingState: AudioProcessingState.buffering,
+        errorMessage: null,
         speed: 0,
       ),
     );
@@ -596,6 +629,7 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
       _onDesktopLyricsPreferenceChanged,
     );
     _emitFloatingLyric(null, null, 0);
+    _errorNotifier.cancel();
     await _states?.cancel();
     await _positions?.cancel();
     await _changes?.cancel();

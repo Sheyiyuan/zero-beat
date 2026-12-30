@@ -271,15 +271,27 @@ void main() {
       expect(api.calls.last.$2, {'speed': 1.0});
       expect(find.byKey(const Key('speed-reset-button')), findsNothing);
 
-      // Failure shows concise error SnackBar and keeps previous speed.
+      // Failure shows concise top error banner and keeps previous speed.
       api.failNextSpeed = true;
       await tester.tap(find.byKey(const ValueKey('speed-preset-2.0x')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('引擎暂不支持倍速'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('zero-top-banner')),
+          matching: find.textContaining('引擎暂不支持倍速'),
+        ),
+        findsOneWidget,
+      );
       expect(
         find.descendant(of: pill, matching: find.text('1.0x')),
         findsOneWidget,
       );
+      // Dismiss top banner so it does not cover the top-right header menu.
+      await tester.drag(
+        find.byKey(const Key('zero-top-banner')),
+        const Offset(0, -120),
+      );
+      await tester.pumpAndSettle();
 
       // Close sheet and verify More menu also exposes '播放倍速'.
       await tester.binding.handlePopRoute();

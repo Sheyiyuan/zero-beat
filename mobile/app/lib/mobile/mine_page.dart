@@ -20,6 +20,7 @@ import '../features/sync_page.dart';
 import '../features/version_page.dart';
 import '../shared/account_status.dart';
 import '../shared/playback.dart';
+import '../shared/zero_toast.dart';
 
 enum _StatusTone { normal, warning, danger }
 
@@ -143,8 +144,10 @@ class _MinePageState extends ConsumerState<MinePage> {
     ]);
     final errors = results.whereType<Object>().toList();
     if (errors.isNotEmpty && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('刷新失败：${errorText(errors.first)}')),
+      showZeroToast(
+        context,
+        '刷新失败：${errorText(errors.first)}',
+        tone: ZeroToastTone.error,
       );
     }
   }

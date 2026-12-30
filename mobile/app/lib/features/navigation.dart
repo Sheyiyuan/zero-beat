@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../app/chrome.dart';
 import '../core/developer_log.dart';
 import '../shared/player_bar.dart';
+import '../shared/zero_toast.dart';
 import '../shared/playback.dart';
 import '../shared/queue_panel.dart';
 import '../mobile/full_player_page.dart';
@@ -119,17 +120,13 @@ Future<void> perform(
   try {
     await operation();
     if (context.mounted && success != null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(success)));
+      showZeroToast(context, success);
     }
   } catch (error) {
     final message = error is FormatException ? error.message : errorText(error);
     DeveloperLog.instance.warning(source, message);
     if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      showZeroToast(context, message, tone: ZeroToastTone.error);
     }
   }
 }

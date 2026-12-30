@@ -18,6 +18,7 @@ import '../app/semantics_ids.dart';
 import '../app/theme.dart';
 import '../platform/mobile_prefs.dart';
 import '../shared/playback.dart';
+import '../shared/zero_toast.dart';
 import 'navigation.dart';
 import 'playback_clip.dart';
 import 'session.dart';
@@ -490,9 +491,7 @@ class _LyricsViewState extends ConsumerState<_LyricsView>
     if (buffer.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: buffer.join('\n')));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已复制 ${sorted.length} 句歌词')),
-    );
+    showZeroToast(context, '已复制 ${sorted.length} 句歌词');
     _exitSelection(restoreFollowing: true);
   }
 
@@ -525,8 +524,10 @@ class _LyricsViewState extends ConsumerState<_LyricsView>
             ref.read(playbackClockProvider).positionMs,
             forceReveal: true,
           );
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('歌词校时失败：${errorText(error)}')),
+          showZeroToast(
+            context,
+            '歌词校时失败：${errorText(error)}',
+            tone: ZeroToastTone.error,
           );
         }
       }

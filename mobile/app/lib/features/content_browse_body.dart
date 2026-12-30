@@ -109,9 +109,7 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
         await api.importBrowse(widget.ref, title: effectiveTitle);
         await ref.read(libraryProvider.notifier).refresh();
         if (mounted) {
-          ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(SnackBar(content: Text('已将「$effectiveTitle」加入曲库')));
+          showZeroToast(context, '已将「$effectiveTitle」加入曲库');
         }
       });
     } finally {
@@ -131,20 +129,20 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
             final message = result.failed.isEmpty
                 ? '已将 ${result.succeeded.length} 首加入播放队列'
                 : '已加入 ${result.succeeded.length} 首，失败 ${result.failed.length} 首：${result.failed.first.error}';
-            ScaffoldMessenger.of(context)
-              ..hideCurrentSnackBar()
-              ..showSnackBar(SnackBar(content: Text(message)));
+            showZeroToast(
+              context,
+              message,
+              tone: result.failed.isEmpty
+                  ? ZeroToastTone.info
+                  : ZeroToastTone.warning,
+            );
           }
         } else {
           for (final song in songs) {
             await api.enqueue(song);
           }
           if (mounted) {
-            ScaffoldMessenger.of(context)
-              ..hideCurrentSnackBar()
-              ..showSnackBar(
-                SnackBar(content: Text('已将 ${songs.length} 首加入播放队列')),
-              );
+            showZeroToast(context, '已将 ${songs.length} 首加入播放队列');
           }
         }
       });
@@ -163,9 +161,7 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
             .read(coreApiProvider)
             .startFm(source: widget.ref.source.value);
         if (mounted) {
-          ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(const SnackBar(content: Text('已开启私人漫游')));
+          showZeroToast(context, '已开启私人漫游');
         }
       });
     } finally {

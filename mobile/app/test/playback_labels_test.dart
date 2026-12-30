@@ -87,7 +87,14 @@ void main() {
       ),
       findsNothing,
     );
-    expect(find.widgetWithText(SnackBar, failure), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('zero-top-banner')),
+        matching: find.text(failure),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(SnackBar), findsNothing);
   });
 
   testWidgets('a restored paused snapshot does not show a playing icon', (

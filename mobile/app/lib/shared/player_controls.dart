@@ -5,6 +5,7 @@ class PlayPauseButton extends ConsumerWidget {
     this.size = 48,
     this.iconSize,
     this.filled = false,
+    this.color,
     super.key,
   });
 
@@ -13,12 +14,13 @@ class PlayPauseButton extends ConsumerWidget {
   final double size;
   final double? iconSize;
   final bool filled;
+  final Color? color;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final playing = isPlaying(ref.watch(playerProvider));
     final label = playing ? '暂停' : '播放';
-    final icon = Icon(playing ? AppIcons.pause : AppIcons.play);
+    final icon = Icon(playing ? AppIcons.pause : AppIcons.play, color: color);
     final constraints = BoxConstraints.tightFor(width: size, height: size);
     final minSize = Size(size, size);
     void toggle() => ref.read(transportProvider).toggle();
@@ -57,6 +59,7 @@ class PlayPauseButton extends ConsumerWidget {
           constraints: constraints,
           padding: EdgeInsets.zero,
           iconSize: iconSize ?? size * 0.55,
+          color: color,
           style: IconButton.styleFrom(
             minimumSize: minSize,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -64,46 +67,6 @@ class PlayPauseButton extends ConsumerWidget {
           onPressed: toggle,
           icon: icon,
         ),
-      ),
-    );
-  }
-}
-
-/// Play/pause control wrapped in a progress ring.
-///
-/// Used by the bottom [PlayerBar] to show position/duration at a glance. The
-/// ring is painted behind the button inside the same square, so it does not
-/// shift layout or squeeze the neighbouring restart/queue controls.
-class ProgressRingPlayButton extends ConsumerWidget {
-  const ProgressRingPlayButton({
-    this.size = 44,
-    this.strokeWidth = 2.2,
-    this.iconSize,
-    super.key,
-  });
-
-  final double size;
-  final double strokeWidth;
-  final double? iconSize;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final clock = ref.watch(playbackClockProvider);
-    final duration = clock.durationMs;
-    final progress = duration > 0 ? clock.positionMs / duration : null;
-    return SizedBox.square(
-      dimension: size,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          PlayProgressRing(
-            key: const Key('play-progress-ring'),
-            progress: progress,
-            size: size,
-            strokeWidth: strokeWidth,
-          ),
-          PlayPauseButton(size: size, iconSize: iconSize),
-        ],
       ),
     );
   }
@@ -185,15 +148,18 @@ class _PlaybackErrorToastState extends ConsumerState<PlaybackErrorToast> {
     }
     if (notice == _lastHostNotice) return;
     _lastHostNotice = notice;
-    _show(notice);
+    _show(notice, ZeroToastTone.warning);
   }
 
-  void _show(String text) {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text)));
+  void _show(String text, ZeroToastTone tone) {
+    final snapshot = ref.read(playerProvider).snapshot;
+    final hasTrack = snapshot.current != null || snapshot.queue.isNotEmpty;
+    showZeroToast(
+      context,
+      text,
+      tone: tone,
+      bottomOffset: hasTrack ? PlayerBar.floatingHeight : 0,
+    );
   }
 
   @override
@@ -203,7 +169,7 @@ class _PlaybackErrorToastState extends ConsumerState<PlaybackErrorToast> {
       if (previous?.notice == next.notice && previous?.noticeLevel == 'error') {
         return;
       }
-      _show(next.notice);
+      _show(next.notice, ZeroToastTone.error);
     });
     _attach(ref.watch(playbackHostProvider));
     return widget.child;

@@ -7,6 +7,7 @@ import '../app/icons.dart';
 import '../app/providers.dart';
 import '../app/theme.dart';
 import '../shared/playback.dart';
+import '../shared/zero_toast.dart';
 import 'library_actions.dart';
 import 'navigation.dart';
 import 'session.dart';
@@ -94,9 +95,7 @@ Future<void> renameCloudPlaylistFlow(
       .renamePlaylist(playlist.id, nextTitle, syncCloud: true);
   if (!context.mounted) return;
   ref.read(libraryProvider.notifier).reload();
-  ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(const SnackBar(content: Text('已同步重命名云端歌单')));
+  showZeroToast(context, '已同步重命名云端歌单');
 }
 
 /// Confirms deleting a remote playlist with safe mirror-only removal as default
@@ -174,9 +173,7 @@ Future<void> removeSongFromCloudPlaylistFlow(
   if (!context.mounted) return;
   await ref.read(libraryProvider.notifier).refresh();
   if (!context.mounted) return;
-  ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(const SnackBar(content: Text('已从云端歌单移除')));
+  showZeroToast(context, '已从云端歌单移除');
 }
 
 class _CreatePlaylistDialog extends StatefulWidget {

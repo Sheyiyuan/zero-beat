@@ -75,6 +75,18 @@ class MainActivity : AudioServiceActivity() {
                         result = result,
                     )
                 }
+                "showPlaybackErrorNotification" -> {
+                    PlaybackErrorNotificationController.show(
+                        context = applicationContext,
+                        title = call.argument<String>("title"),
+                        message = call.argument<String>("message"),
+                    )
+                    result.success(null)
+                }
+                "cancelPlaybackErrorNotification" -> {
+                    PlaybackErrorNotificationController.cancel(applicationContext)
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }

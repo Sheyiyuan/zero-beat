@@ -15,6 +15,7 @@ import '../core/developer_log.dart';
 import '../shared/brand_mark.dart';
 import '../shared/cover_art.dart';
 import '../shared/playback.dart';
+import '../shared/zero_toast.dart';
 import 'navigation.dart';
 import 'session.dart';
 import 'song_actions.dart';
@@ -43,12 +44,7 @@ Future<void> openAuthors(
   if (_openingAuthors) return;
   _openingAuthors = true;
   final messenger = ScaffoldMessenger.maybeOf(context);
-  messenger?.showSnackBar(
-    const SnackBar(
-      content: Text('正在读取作者信息…'),
-      duration: Duration(seconds: 2),
-    ),
-  );
+  showZeroToast(context, '正在读取作者信息…', duration: const Duration(seconds: 2));
   try {
     await perform(context, () async {
       final profiles = await api.profiles(
@@ -58,10 +54,9 @@ Future<void> openAuthors(
       messenger?.hideCurrentSnackBar();
       if (!context.mounted) return;
       if (profiles.entries.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(authorsOnly ? '没有可用的作者主页' : '没有可用的作者、分 P 或合集信息'),
-          ),
+        showZeroToast(
+          context,
+          authorsOnly ? '没有可用的作者主页' : '没有可用的作者、分 P 或合集信息',
         );
         return;
       }

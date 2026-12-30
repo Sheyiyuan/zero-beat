@@ -272,8 +272,10 @@ class _ClipEditorState extends ConsumerState<ClipEditor> {
     }
     final parsed = _parseTimeInput(value);
     if (parsed == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('时间格式无效，请输入如 1:23.5 或 83.5')),
+      showZeroToast(
+        context,
+        '时间格式无效，请输入如 1:23.5 或 83.5',
+        tone: ZeroToastTone.warning,
       );
       return;
     }

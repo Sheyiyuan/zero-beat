@@ -8,6 +8,7 @@ import '../app/providers.dart';
 import '../app/semantics_ids.dart';
 import '../app/theme.dart';
 import '../shared/playback.dart';
+import '../shared/zero_toast.dart';
 import 'session.dart';
 
 const double kMinPlaybackSpeed = 0.5;
@@ -155,14 +156,11 @@ class _PlaybackSpeedSheetState extends ConsumerState<PlaybackSpeedSheet> {
     } catch (error) {
       if (!mounted || seq != _requestSeq) return;
       setState(() => _draftSpeed = null);
-      final messenger = ScaffoldMessenger.maybeOf(context);
-      if (messenger != null) {
-        messenger
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(content: Text('倍速设置失败：${errorText(error)}')),
-          );
-      }
+      showZeroToast(
+        context,
+        '倍速设置失败：${errorText(error)}',
+        tone: ZeroToastTone.error,
+      );
     }
   }
 

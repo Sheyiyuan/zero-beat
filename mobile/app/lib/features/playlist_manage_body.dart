@@ -11,6 +11,7 @@ import '../app/providers.dart';
 import '../app/theme.dart';
 import '../shared/cover_art.dart';
 import '../shared/playback.dart';
+import '../shared/zero_toast.dart';
 import '../shared/song_tile.dart';
 import 'navigation.dart';
 import 'session.dart';
@@ -119,11 +120,11 @@ class _PlaylistManageBodyState extends ConsumerState<PlaylistManageBody> {
       await _loadView(silent: true);
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text('加载分 P 失败：${errorText(error)}')),
-        );
+      showZeroToast(
+        context,
+        '加载分 P 失败：${errorText(error)}',
+        tone: ZeroToastTone.error,
+      );
     } finally {
       if (mounted) setState(() => _loadingParts.remove(key));
     }
