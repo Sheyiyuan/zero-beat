@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Pre-commit formatting and whitespace guard for zero-beat.
+# Enable via: make install-hooks (sets git config core.hooksPath .githooks)
+
+# 1. Catch conflict markers and broken whitespace in staged changes.
+if ! git diff --cached --check; then
+  echo "pre-commit: staged diff contains whitespace errors or conflict markers." >&2
+  exit 1
+fi
+
+# 2. Check staged Go files against gofmt (reads exact staged blob to handle partial staging).
+mapfile -d '' -t staged_go < <(git diff --cached --name-only -z --diff-filter=ACM -- '*.go')
+
+if (( ${#staged_go[@]} > 0 )); then
+  if ! command -v gofmt >/dev/null 2>&1; then
+    echo "pre-commit: gofmt not found in PATH; install Go or bypass with --no-verify." >&2
+    exit 1
+  fi
+
+  unformatted=()
+  for file in "${staged_go[@]}"; do
+    # Compare staged index content against gofmt output.
+    if ! diff -q <(git show ":$file") <(git show ":$file" | gofmt) >/dev/null 2>&1; then
+      unformatted+=("$file")
+    fi
+  done
+
+  if (( ${#unformatted[@]} > 0 )); then
+    echo "pre-commit: the following staged Go files are not gofmt-formatted:" >&2
+    printf '  %s\n' "${unformatted[@]}" >&2
+    echo "" >&2
+    echo "Run 'gofmt -w ${unformatted[*]}' (or 'make fmt') and re-stage them." >&2
+    exit 1
+  fi
+fi

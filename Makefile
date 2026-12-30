@@ -22,7 +22,7 @@ SITE := site
 
 MOBILE_GO := $(MOBILE)/rpc $(MOBILE)/runtime $(MOBILE)/wire $(MOBILE)/cmd $(MOBILE)/tool
 
-.PHONY: all help version build run demo test vet fmt fmt-check tidy \
+.PHONY: all help version build run demo test vet fmt fmt-check install-hooks tidy \
 	check check-deps check-docs check-site \
 	check-mobile-bindings check-mobile mobile-lib-host mobile-android \
 	site-install site-sync site-build site-dev \
@@ -42,6 +42,7 @@ help:
 		'  make demo                  打印一帧示例界面' \
 		'  make test / vet            只跑 core/tui 测试 / go vet' \
 		'  make fmt / fmt-check       格式化 / 检查格式' \
+		'  make install-hooks         启用仓库 .githooks（commit 前自动检查 gofmt 与空白）' \
 		'  make tidy                  整理根目录 go.mod/go.sum' \
 		'  make check-deps            四平台 core 依赖边界与编译' \
 		'  make check-docs            Markdown 链接 + 空白检查' \
@@ -81,6 +82,11 @@ fmt:
 fmt-check:
 	@files="$$(gofmt -l $(CORE) $(TUI) $(MOBILE_GO))" || exit 1; \
 	if [ -n "$$files" ]; then echo "$$files"; exit 1; fi
+
+install-hooks:
+	$(GIT) config core.hooksPath .githooks
+	@chmod +x .githooks/pre-commit
+	@echo "✓ 已启用仓库 Git hooks (.githooks/pre-commit)"
 
 tidy:
 	$(GO) mod tidy
