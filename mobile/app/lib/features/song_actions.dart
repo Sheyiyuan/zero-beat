@@ -12,6 +12,7 @@ import '../app/icons.dart';
 import '../app/providers.dart';
 import '../app/theme.dart';
 import '../shared/playback.dart';
+import '../shared/zero_toast.dart';
 import 'cloud_playlist_actions.dart';
 import 'content_pages.dart';
 import 'library_actions.dart';
@@ -56,7 +57,7 @@ List<SongAction> songActionsFor(
     const SongAction(id: 'like', label: '红心喜欢', icon: AppIcons.heart),
   const SongAction(id: 'save', label: '加入歌单', icon: AppIcons.addToPlaylist),
   const SongAction(id: 'alias', label: '修改歌名别名', icon: AppIcons.edit),
-  const SongAction(id: 'tags', label: 'AI 标签与摘要', icon: AppIcons.tags),
+  const SongAction(id: 'tags', label: '标签与摘要', icon: AppIcons.tags),
   const SongAction(id: 'lyrics', label: '歌词与来源', icon: AppIcons.lyrics),
   if (song.source.value != 'local') ...[
     const SongAction(id: 'comments', label: '查看评论', icon: AppIcons.comments),
@@ -127,7 +128,7 @@ List<_SongActionGroup> _currentPlayingGroups(
       items: [
         const SongAction(id: 'speed', label: '播放倍速', icon: AppIcons.speed),
         const SongAction(id: 'alias', label: '修改歌名别名', icon: AppIcons.edit),
-        const SongAction(id: 'tags', label: 'AI 标签与摘要', icon: AppIcons.tags),
+        const SongAction(id: 'tags', label: '标签与摘要', icon: AppIcons.tags),
         const SongAction(id: 'clip', label: '片段编辑', icon: AppIcons.clip),
         const SongAction(id: 'restart', label: '从头播放', icon: AppIcons.restart),
         if (remote)
@@ -179,18 +180,10 @@ Future<void> runSongAction(
       if (context.mounted) showBatchResult(context, result);
     case 'next':
       await api.insertNext(song);
-      if (context.mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(const SnackBar(content: Text('已设为下一首播放')));
-      }
+      if (context.mounted) showZeroToast(context, '已设为下一首播放');
     case 'enqueue':
       await api.enqueue(song);
-      if (context.mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(const SnackBar(content: Text('已加入播放队列')));
-      }
+      if (context.mounted) showZeroToast(context, '已加入播放队列');
     case 'save':
       await addSongs(context, api, [song]);
     case 'like':
@@ -214,13 +207,7 @@ Future<void> runSongAction(
       await api.setCustomTitle(song.id, nextTitle);
       if (context.mounted) {
         ref.read(libraryProvider.notifier).reload();
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(
-              content: Text(nextTitle.isEmpty ? '已恢复原歌名' : '已更新歌名别名'),
-            ),
-          );
+        showZeroToast(context, nextTitle.isEmpty ? '已恢复原歌名' : '已更新歌名别名');
       }
     case 'tags':
       if (context.mounted) {
@@ -275,11 +262,7 @@ Future<void> runSongAction(
       );
       if (context.mounted) {
         ref.read(libraryProvider.notifier).refresh();
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            const SnackBar(content: Text('已本地隐藏，可在歌单管理视图中恢复')),
-          );
+        showZeroToast(context, '已本地隐藏，可在歌单管理视图中恢复');
       }
     case 'cloud_remove':
       if (playlistId == null || playlistId.isEmpty) return;

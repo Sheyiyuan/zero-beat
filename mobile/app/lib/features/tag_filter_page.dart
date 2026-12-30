@@ -22,7 +22,7 @@ part 'tag_filter_widgets.dart';
 Future<void> openTagFilterPage(
   BuildContext context, {
   String playlistId = '',
-  String title = 'AI 标签筛选',
+  String title = '标签筛选',
   List<String> initialTags = const <String>[],
   String initialQuery = '',
 }) {
@@ -294,7 +294,7 @@ class _TagFilterBodyState extends ConsumerState<TagFilterBody> {
     String playlistId,
   ) async {
     if (_hasActiveFilters) {
-      throw UnsupportedError('当前核心不支持 AI 标签筛选');
+      throw UnsupportedError('当前核心不支持标签筛选');
     }
     final songs = await api.localSearch(query, playlistId: playlistId);
     final items = [
@@ -363,7 +363,7 @@ class _TagFilterBodyState extends ConsumerState<TagFilterBody> {
               controller: _controller,
               textInputAction: TextInputAction.search,
               decoration: InputDecoration(
-                hintText: '搜索歌名、歌手、标签、AI 摘要或歌词',
+                hintText: '搜索歌名、歌手、标签、摘要或歌词',
                 prefixIcon: const Icon(AppIcons.search, size: 20),
                 suffixIcon: _controller.text.isEmpty
                     ? null
@@ -454,8 +454,8 @@ class _TagFilterBodyState extends ConsumerState<TagFilterBody> {
     final headerSummary = activeCount > 0
         ? '已选 $activeCount 项筛选'
         : facets != null && facets.taggedCount > 0
-        ? 'AI 标签 · 已标注 ${facets.taggedCount}/${facets.totalCount} 首'
-        : 'AI 标签筛选';
+        ? '标签 · 已标注 ${facets.taggedCount}/${facets.totalCount} 首'
+        : '标签筛选';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -636,7 +636,7 @@ class _TagFilterBodyState extends ConsumerState<TagFilterBody> {
               ),
               const SizedBox(height: 10),
               Text(
-                noTagsYet ? '暂无 AI 语义标签' : '输入关键词或选择标签筛选',
+                noTagsYet ? '暂无标签' : '输入关键词或选择标签筛选',
                 key: const Key('tag-filter-idle'),
                 style: TextStyle(
                   fontSize: 15,
@@ -647,7 +647,7 @@ class _TagFilterBodyState extends ConsumerState<TagFilterBody> {
               const SizedBox(height: 6),
               Text(
                 noTagsYet
-                    ? '当前曲库暂未标注 AI 标签，仍可直接按歌名、歌手或歌词搜索。'
+                    ? '当前曲库暂未标注标签，仍可直接按歌名、歌手或歌词搜索。'
                     : '支持组合多个标签、能量等级、纯音乐/人声与歌词关键词。',
                 textAlign: TextAlign.center,
                 style: TextStyle(

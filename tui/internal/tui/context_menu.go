@@ -131,7 +131,7 @@ func (m *Model) openSongMenu(zone hitZone, x, y int) (tea.Model, tea.Cmd) {
 		{label: "加入歌单", hint: m.firstKey(keymap.AddPlaylist), act: actAddPlaylist},
 		{label: "下载", hint: m.firstKey(keymap.DownloadSelected), act: actDownload},
 		{label: "设置歌名别名", hint: m.firstKey(keymap.EditAlias), act: actEditAlias},
-		{label: "查看 AI 标签与摘要", act: actTrackTags},
+		{label: "查看标签与摘要", act: actTrackTags},
 	}
 	inBrowseFM := zone.target == hitDiscoverRow && m.discover != nil && m.discover.ref.Kind == source.BrowseFM
 	items = append(items, m.feedbackMenuItems(song, inBrowseFM)...)
@@ -177,7 +177,7 @@ func (m *Model) openBrowseSongMenu(song store.Song, idx, x, y int, _ bool) (tea.
 		{label: "加入歌单", hint: m.firstKey(keymap.AddPlaylist), act: actAddPlaylist},
 		{label: "下载", hint: m.firstKey(keymap.DownloadSelected), act: actDownload},
 		{label: "设置歌名别名", hint: m.firstKey(keymap.EditAlias), act: actEditAlias},
-		{label: "查看 AI 标签与摘要", act: actTrackTags},
+		{label: "查看标签与摘要", act: actTrackTags},
 	}
 	items = append(items, m.feedbackMenuItems(song, m.browse != nil && m.browse.ref.Kind == source.BrowseFM)...)
 	items = append(items, m.contentMenuItems(song)...)
@@ -299,7 +299,7 @@ func (m *Model) openPlaylistListMenu(x, y int) (tea.Model, tea.Cmd) {
 		}
 	}
 	items = append(items,
-		menuItem{label: "AI 标签筛选…", hint: "ctrl+t", act: actTagsFilter},
+		menuItem{label: "标签筛选…", hint: "ctrl+t", act: actTagsFilter},
 		menuItem{label: "添加本地文件夹…", act: actAddFolder},
 		menuItem{label: "新建 / 导入歌单…", hint: m.firstKey(keymap.New), act: actOpenPalette},
 	)
@@ -356,7 +356,7 @@ func (m *Model) openLyricsMenu(line int, x, y int) {
 	if m.current != nil {
 		items = append(items,
 			menuItem{label: "设置歌名别名", hint: m.firstKey(keymap.EditAlias), act: actEditAlias},
-			menuItem{label: "查看 AI 标签与摘要", act: actTrackTags},
+			menuItem{label: "查看标签与摘要", act: actTrackTags},
 		)
 		items = append(items, m.feedbackMenuItems(*m.current, false)...)
 		items = append(items, m.contentMenuItems(*m.current)...)

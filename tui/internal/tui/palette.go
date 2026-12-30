@@ -103,8 +103,8 @@ func (m *Model) paletteItems() []paletteItem {
 		{action: palProfiles, label: "当前播放的作者主页", desc: "多位作者先选择，只有一位直接进入"},
 		{action: palSelectedProfiles, label: "选中歌曲的歌手 / 用户主页", desc: "浏览选中歌曲的关联主页、分 P 或合集"},
 		{action: palEditAlias, label: "设置歌名别名", desc: "为选中或当前播放曲目设置/清除自定义歌名"},
-		{action: palTagsFilter, label: "AI 标签筛选", desc: "按 AI 语义标签、能量等级与纯音乐筛选曲库（ctrl+t / #）"},
-		{action: palTrackTags, label: "查看当前曲目 AI 标签与摘要", desc: "查看选中或正在播放曲目的 AI 标签、摘要与属性"},
+		{action: palTagsFilter, label: "标签筛选", desc: "按标签、能量等级与纯音乐筛选曲库（ctrl+t / #）"},
+		{action: palTrackTags, label: "查看当前曲目标签与摘要", desc: "查看选中或正在播放曲目的标签、摘要与属性"},
 		{action: palHistory, label: "打开播放记录与听歌统计", desc: "切到曲库「最近播放」，查看播放流水、操作时间线与听歌统计"},
 		{action: palBrowseLink, label: "打开主页 / 电台 / 合集链接", desc: "粘贴网易云歌手、电台或 B 站空间、合集、收藏夹、稍后再看、视频链接"},
 	}

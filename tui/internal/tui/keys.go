@@ -170,7 +170,7 @@ func (m *Model) helpLines(width int) []string {
 	add(m.helpKeys(keymap.CommentAuthor), "评论区：打开屏幕顶部评论的作者主页")
 	section("其它")
 	add(m.helpKeys(keymap.LocalSearch), "本地语义搜索当前歌单（支持歌名、标签、摘要与缓存歌词）；r 切到本地全部")
-	add("ctrl+t / #", "打开 AI 标签筛选（曲库/本地搜索）；本地搜索下 ctrl+x 清空筛选")
+	add("ctrl+t / #", "打开标签筛选（曲库/本地搜索）；本地搜索下 ctrl+x 清空筛选")
 	add(m.helpKeys(keymap.Search), "搜索音源")
 	add(m.helpKeys(keymap.Source), "音源搜索换源；登录页切换登录源")
 	add("ctrl+g", "音源搜索切换类型：歌曲 / 播客 / 声音")

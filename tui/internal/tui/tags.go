@@ -167,7 +167,7 @@ func (m *Model) openTagsFilter(scopeToCurrentPlaylist bool) tea.Cmd {
 func (m *Model) openTrackTags(song store.Song) tea.Cmd {
 	norm := store.NormalizeSong(song)
 	if norm.ID == "" {
-		m.setNotice("当前曲目缺少有效标识，无法查看 AI 标签", true)
+		m.setNotice("当前曲目缺少有效标识，无法查看标签", true)
 		return nil
 	}
 	m.trackTagsGen++
@@ -216,7 +216,7 @@ func (m *Model) clearTagFilter() tea.Cmd {
 		return nil
 	}
 	m.tagFilter.clear()
-	m.setNotice("已清空 AI 标签筛选", false)
+	m.setNotice("已清空标签筛选", false)
 	if m.view == viewSearch && m.searchMode != searchSource {
 		return m.runLocalSearch()
 	}

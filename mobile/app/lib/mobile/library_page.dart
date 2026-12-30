@@ -412,7 +412,7 @@ class _LibraryQuickEntries extends ConsumerWidget {
               cardKey: const Key('library-tags-entry'),
               semanticId: SemanticsIds.libraryTags,
               icon: AppIcons.tags,
-              title: 'AI 标签筛选',
+              title: '标签筛选',
               subtitle: tagsSubtitle,
               onTap: () => openTagFilterPage(context),
             ),

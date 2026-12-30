@@ -178,7 +178,7 @@ func TestSemanticSearchInViewSearch(t *testing.T) {
 	}
 
 	rendered := ansi.Strip(strings.Join(m.renderSearch(14), "\n"))
-	for _, want := range []string{"#深夜", "AI 标签：", "#治愈", "歌词命中：", "微风轻吹", "温柔慢节奏女声"} {
+	for _, want := range []string{"#深夜", "标签：", "#治愈", "歌词命中：", "微风轻吹", "温柔慢节奏女声"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("搜索视图应渲染 %q，实际：\n%s", want, rendered)
 		}
@@ -223,7 +223,7 @@ func TestTagsFilterOverlayWorkflowAndEmptyState(t *testing.T) {
 	mEmpty.playlists = nil
 	runCmdMessages(mEmpty, mEmpty.openTagsFilter(false))
 	emptyText := ansi.Strip(strings.Join(mEmpty.tagsFilterLines(), "\n"))
-	if !strings.Contains(emptyText, "暂无 AI 语义标签，可通过 MCP 为曲库打标") {
+	if !strings.Contains(emptyText, "暂无标签，可通过 MCP 为曲库打标") {
 		t.Fatalf("无标签曲库应渲染空态引导:\n%s", emptyText)
 	}
 
@@ -350,7 +350,7 @@ func TestTrackTagsDetailOverlayAndJumpToSearch(t *testing.T) {
 	}
 
 	detailText := ansi.Strip(strings.Join(m.trackTagsLines(), "\n"))
-	for _, want := range []string{"AI 标签与摘要", "雨后长街", "人声", "低能量", "温柔慢节奏女声", "#深夜", "#治愈", "更新于"} {
+	for _, want := range []string{"标签与摘要", "雨后长街", "人声", "低能量", "温柔慢节奏女声", "#深夜", "#治愈", "更新于"} {
 		if !strings.Contains(detailText, want) {
 			t.Fatalf("单曲标签详情浮层缺少 %q，实际：\n%s", want, detailText)
 		}
@@ -405,7 +405,7 @@ func TestTrackTagsDetailOverlayAndJumpToSearch(t *testing.T) {
 	// 4. 未打标曲目空态提示。
 	runCmdMessages(m, m.openTrackTags(fx.songD))
 	untaggedText := ansi.Strip(strings.Join(m.trackTagsLines(), "\n"))
-	if !strings.Contains(untaggedText, "该曲目暂无 AI 语义标签") {
+	if !strings.Contains(untaggedText, "该曲目暂无标签") {
 		t.Fatalf("未打标曲目应展示空态说明:\n%s", untaggedText)
 	}
 }

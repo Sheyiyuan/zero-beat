@@ -215,7 +215,7 @@ func (m *Model) renderSearch(h int) []string {
 				input = "输入关键词搜索音源（s 切换音源）"
 			}
 		} else if !m.searchEditing && m.tagFilter.active() {
-			input = "（按 AI 标签筛选中，按 / 追加关键词）"
+			input = "（按标签筛选中，按 / 追加关键词）"
 		} else if m.searchMode == searchLocalAll {
 			input = "输入关键词搜索本地全部（r 切换当前歌单，ctrl+t 标签筛选）"
 		} else {
@@ -377,7 +377,7 @@ func (m *Model) renderSearch(h int) []string {
 			out = append(out, st.dim.Render(" ctrl+t 调整标签筛选 · ctrl+x 清空筛选 · r 切换当前歌单/本地全部"))
 			return out
 		}
-		out = append(out, st.dim.Render(" 按 / 输入关键词，enter 搜索本地歌曲，ctrl+t / # 打开 AI 标签筛选"))
+		out = append(out, st.dim.Render(" 按 / 输入关键词，enter 搜索本地歌曲，ctrl+t / # 打开标签筛选"))
 		out = append(out, st.dim.Render(" r 切换当前歌单/本地全部；enter 播放，a 加入歌单"))
 		return out
 	}

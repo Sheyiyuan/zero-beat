@@ -440,7 +440,7 @@ class _SearchBoxState extends ConsumerState<SearchBox> {
                             size: 14,
                             color: context.zero.accent,
                           ),
-                          label: const Text('按 AI 标签筛选'),
+                          label: const Text('按标签筛选'),
                           onPressed: () => openTagFilterPage(
                             context,
                             initialQuery: _keyword.text.trim(),

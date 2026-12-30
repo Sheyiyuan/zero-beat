@@ -195,7 +195,7 @@ class TrackTagsSheet extends ConsumerWidget {
                     ),
                     const SizedBox(width: 10),
                     Text(
-                      '正在读取 AI 标签…',
+                      '正在读取标签…',
                       style: TextStyle(color: context.zero.muted, fontSize: 13),
                     ),
                   ],
@@ -207,7 +207,7 @@ class TrackTagsSheet extends ConsumerWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      '读取 AI 标签失败：${errorText(error)}',
+                      '读取标签失败：${errorText(error)}',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: context.zero.danger, fontSize: 13),
                     ),
@@ -304,7 +304,7 @@ class _TrackTagsEmptyState extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Text(
-            '暂无 AI 语义标签',
+            '暂无标签',
             key: const Key('track-tags-empty'),
             style: TextStyle(
               fontSize: 15,
@@ -419,7 +419,7 @@ class _TrackTagsBody extends StatelessWidget {
         ],
         if (summary.isNotEmpty) ...[
           Text(
-            'AI 摘要',
+            '摘要',
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w600,

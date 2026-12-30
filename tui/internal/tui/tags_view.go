@@ -47,7 +47,7 @@ func (m *Model) renderSearchFilterBar(width int) string {
 		return ""
 	}
 	if !m.tagFilter.active() {
-		hint := " AI 标签筛选：ctrl+t / #（支持标签、能量、纯音乐与歌词语义检索）"
+		hint := " 标签筛选：ctrl+t / #（支持标签、能量、纯音乐与歌词语义检索）"
 		return padRight(st.dim.Render(truncate(hint, width)), width)
 	}
 	parts := make([]string, 0, len(m.tagFilter.Tags)+3)
@@ -109,7 +109,7 @@ func (m *Model) searchSemanticFooterLines(width, bodyH int) []string {
 		metaParts = append(metaParts, instrumentalLabel(hit.Instrumental))
 	}
 	if len(metaParts) > 0 {
-		text := " AI 标签：" + strings.Join(metaParts, " · ")
+		text := " 标签：" + strings.Join(metaParts, " · ")
 		lines = append(lines, padRight(st.accent.Render(truncate(text, width)), width))
 	}
 
@@ -160,13 +160,13 @@ func (m *Model) tagsFilterLayout() (lines []string, listStart int, maxRows int) 
 	}
 	inner := max(16, width-2)
 
-	title := "AI 标签筛选 · 全部曲库"
+	title := "标签筛选 · 全部曲库"
 	if f.playlistID != "" {
 		name := strings.TrimSpace(f.playlistTitle)
 		if name == "" {
 			name = "当前歌单"
 		}
-		title = "AI 标签筛选 · " + truncate(name, max(8, inner-16))
+		title = "标签筛选 · " + truncate(name, max(8, inner-16))
 	}
 	out := []string{boxTop(title, width)}
 
@@ -197,11 +197,11 @@ func (m *Model) tagsFilterLayout() (lines []string, listStart int, maxRows int) 
 	listStart = -1
 	switch {
 	case f.busy:
-		out = append(out, boxLine(st.muted.Render("正在加载 AI 语义标签…"), inner))
+		out = append(out, boxLine(st.muted.Render("正在加载标签…"), inner))
 	case f.err != "":
 		out = append(out, boxLine(st.err.Render(truncate("加载失败："+f.err, inner-1)), inner))
 	case len(f.facets.Tags) == 0 && f.facets.TaggedCount == 0:
-		out = append(out, boxLine(st.dim.Render("暂无 AI 语义标签，可通过 MCP 为曲库打标"), inner))
+		out = append(out, boxLine(st.dim.Render("暂无标签，可通过 MCP 为曲库打标"), inner))
 	case len(f.facets.Tags) == 0:
 		out = append(out, boxLine(st.dim.Render("当前范围内暂无可用标签，可按 e/i 筛选能量或纯音乐"), inner))
 	default:
@@ -259,7 +259,7 @@ func (m *Model) trackTagsLayout() (lines []string, listStart int, maxRows int) {
 	}
 	inner := max(16, width-2)
 
-	out := []string{boxTop("AI 标签与摘要", width)}
+	out := []string{boxTop("标签与摘要", width)}
 	songLine := t.song.DisplayTitle()
 	if strings.TrimSpace(t.song.Artist) != "" {
 		songLine += " · " + t.song.Artist
@@ -270,11 +270,11 @@ func (m *Model) trackTagsLayout() (lines []string, listStart int, maxRows int) {
 	listStart = -1
 	switch {
 	case t.busy:
-		out = append(out, boxLine(st.muted.Render("正在读取曲目 AI 标签…"), inner))
+		out = append(out, boxLine(st.muted.Render("正在读取曲目标签…"), inner))
 	case t.err != "":
 		out = append(out, boxLine(st.err.Render(truncate("读取失败："+t.err, inner-1)), inner))
 	case !t.detail.Found:
-		out = append(out, boxLine(st.dim.Render("该曲目暂无 AI 语义标签，可通过 MCP 为曲库打标"), inner))
+		out = append(out, boxLine(st.dim.Render("该曲目暂无标签，可通过 MCP 为曲库打标"), inner))
 	default:
 		var badges []string
 		if t.detail.Instrumental != nil {

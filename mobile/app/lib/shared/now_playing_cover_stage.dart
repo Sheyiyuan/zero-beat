@@ -373,7 +373,7 @@ class _NowPlayingTagsStrip extends ConsumerWidget {
         child: Semantics(
           identifier: SemanticsIds.playerTags,
           button: true,
-          label: 'AI 标签：$preview，点击查看完整标签与摘要',
+          label: '标签：$preview，点击查看完整标签与摘要',
           child: InkWell(
             key: const Key('now-playing-tags-strip'),
             borderRadius: BorderRadius.circular(8),

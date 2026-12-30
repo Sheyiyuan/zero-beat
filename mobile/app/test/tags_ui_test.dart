@@ -233,7 +233,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('暂无 AI 语义标签'), findsOneWidget);
+      expect(find.text('暂无标签'), findsOneWidget);
 
       await tester.enterText(
         find.byKey(const Key('tag-filter-search-field')),
@@ -306,7 +306,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('track-tags-empty')), findsOneWidget);
-      expect(find.text('暂无 AI 语义标签'), findsOneWidget);
+      expect(find.text('暂无标签'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -321,7 +321,7 @@ void main() {
       );
       expect(
         songActionsFor(taggedSong).any(
-          (a) => a.id == 'tags' && a.label == 'AI 标签与摘要',
+          (a) => a.id == 'tags' && a.label == '标签与摘要',
         ),
         isTrue,
       );
@@ -343,7 +343,7 @@ void main() {
 
       // MobileLibraryPage shows AI tag filter entry with tagged count.
       expect(find.byKey(const Key('library-tags-entry')), findsOneWidget);
-      expect(find.text('AI 标签筛选'), findsOneWidget);
+      expect(find.text('标签筛选'), findsOneWidget);
       expect(find.text('已标注 6 首'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('library-tags-entry')));
