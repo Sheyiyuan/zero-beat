@@ -14,16 +14,17 @@ import (
 // Features owns non-playback workflows. Its lifetime is the native session,
 // never a page or socket. Operations are drained before the store is closed.
 type Features struct {
-	authMu        sync.Mutex
-	loginMu       sync.Mutex
-	logins        map[string]*loginAttempt
-	resourceMu    sync.Mutex
-	resourceScans map[string]*resourceScan
-	downloads     *downloader.Manager
-	syncer        *coresync.Manager
-	workMu        sync.Mutex
-	workWG        sync.WaitGroup
-	work          map[string]*workItem
+	authMu         sync.Mutex
+	loginMu        sync.Mutex
+	logins         map[string]*loginAttempt
+	resourceMu     sync.Mutex
+	resourceScans  map[string]*resourceScan
+	downloads      *downloader.Manager
+	syncer         *coresync.Manager
+	onProgressSync func() // 仅用于测试观测续播进度同步通知
+	workMu         sync.Mutex
+	workWG         sync.WaitGroup
+	work           map[string]*workItem
 
 	s           *Session
 	gate        sync.RWMutex
@@ -83,6 +84,18 @@ func (f *Features) changed(kind string) {
 		f.syncer.NotifyChange()
 	}
 	f.invalidate(kind)
+}
+
+func (f *Features) notifyProgressChanged() {
+	if f == nil {
+		return
+	}
+	if f.onProgressSync != nil {
+		f.onProgressSync()
+	}
+	if f.syncer != nil {
+		f.syncer.NotifyChange()
+	}
 }
 
 func (f *Features) invalidate(kind string) {

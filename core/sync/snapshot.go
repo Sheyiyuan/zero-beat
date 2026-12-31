@@ -69,17 +69,19 @@ meta.json          merge=binary
 accounts/*.age     merge=binary
 activity/*.jsonl   merge=binary
 tags/*.jsonl       merge=binary
+progress.jsonl     merge=binary
 `
 
 // Snapshot 是一次导出的全部仓库文件；Paths 为仓库相对路径。
 type Snapshot struct {
-	Files          map[string][]byte
-	Playlists      int
-	Annotations    int
-	Accounts       int
-	ActivityEvents int
-	TrackTags      int
-	Warnings       []string
+	Files            map[string][]byte
+	Playlists        int
+	Annotations      int
+	Accounts         int
+	ActivityEvents   int
+	TrackTags        int
+	PlaybackProgress int
+	Warnings         []string
 }
 
 // SnapshotInput 是导出所需的本地数据。
@@ -90,6 +92,7 @@ type SnapshotInput struct {
 	KeyVersion   int
 	Device       string
 	SkipActivity bool // true 时跳过 activity/*.jsonl 导出（如仅计算歌单/注释输入摘要）
+	SkipProgress bool // true 时跳过 progress.jsonl 导出（避免播放期心跳触发 ErrRevision）
 	// ExistingDir 是受管克隆根目录：登录态明文未变时复用已有密文，
 	// 避免每次导出都因随机 nonce 产生无意义 diff。
 	ExistingDir string
@@ -181,6 +184,9 @@ func BuildSnapshot(in SnapshotInput) (Snapshot, error) {
 		return snap, err
 	}
 	if err := buildTrackTagsFiles(in, &snap); err != nil {
+		return snap, err
+	}
+	if err := buildPlaybackProgressFile(in, &snap); err != nil {
 		return snap, err
 	}
 
@@ -296,13 +302,14 @@ type ImportInput struct {
 
 // ImportResult 描述一次导入的结果。
 type ImportResult struct {
-	Playlists      int
-	Deleted        []string
-	Annotations    int
-	ActivityEvents int
-	TrackTags      int
-	KeymapUpdate   bool
-	Warnings       []string
+	Playlists        int
+	Deleted          []string
+	Annotations      int
+	ActivityEvents   int
+	TrackTags        int
+	PlaybackProgress int
+	KeymapUpdate     bool
+	Warnings         []string
 }
 
 // ImportSnapshot 把工作区里的仓库文件导入本地库。单个实体失败只记录警告，
@@ -365,6 +372,10 @@ func ImportSnapshot(in ImportInput) (ImportResult, error) {
 	tagCount, tagWarnings := importTrackTags(in)
 	res.TrackTags = tagCount
 	res.Warnings = append(res.Warnings, tagWarnings...)
+
+	progressCount, progressWarnings := importPlaybackProgress(in)
+	res.PlaybackProgress = progressCount
+	res.Warnings = append(res.Warnings, progressWarnings...)
 	return res, nil
 }
 

@@ -41,7 +41,7 @@ func (s *Session) StartFM(ctx context.Context, sourceID source.ID) (Accepted, er
 			return errors.New("没有获取到私人漫游曲目")
 		}
 		current := queue[s.ctrl.Index()]
-		s.saveCurrentProgress()
+		s.saveCurrentProgress(true)
 		s.onActivitySkip("switch", "start_fm")
 		startAt := s.resolveAutoResume(current, 0)
 		s.onActivityStartPlay(current, "", "fm", startAt, false)

@@ -74,7 +74,18 @@ func (s *Session) progressDurMS(song store.Song) int64 {
 	return s.currentDurMS(song)
 }
 
-func (s *Session) saveCurrentProgress() {
+func (s *Session) notifyProgressSync(songID string) {
+	if s == nil || s.features == nil {
+		return
+	}
+	songID = strings.TrimSpace(songID)
+	if songID == "" || strings.HasPrefix(songID, "local:") {
+		return
+	}
+	s.features.notifyProgressChanged()
+}
+
+func (s *Session) saveCurrentProgress(notifySync bool) {
 	if s == nil || s.store == nil || s.ctrl == nil {
 		return
 	}
@@ -96,18 +107,26 @@ func (s *Session) saveCurrentProgress() {
 	}
 	posMS := s.currentPosMS()
 	if !isResumableProgress(posMS, durMS) {
-		_ = s.store.ClearPlaybackProgress(song.ID)
+		if cleared, err := s.store.ClearPlaybackProgressTracked(song.ID); err == nil && cleared {
+			s.notifyProgressSync(song.ID)
+		}
 		return
 	}
-	_ = s.store.SavePlaybackProgress(song.ID, posMS, durMS)
-	s.lastProgressSave = s.now()
+	if err := s.store.SavePlaybackProgress(song.ID, posMS, durMS); err == nil {
+		s.lastProgressSave = s.now()
+		if notifySync {
+			s.notifyProgressSync(song.ID)
+		}
+	}
 }
 
 func (s *Session) clearSavedProgress(songID string) {
 	if s == nil || s.store == nil || strings.TrimSpace(songID) == "" {
 		return
 	}
-	_ = s.store.ClearPlaybackProgress(songID)
+	if cleared, err := s.store.ClearPlaybackProgressTracked(songID); err == nil && cleared {
+		s.notifyProgressSync(songID)
+	}
 }
 
 func (s *Session) resolveAutoResume(song store.Song, requested time.Duration) time.Duration {

@@ -17,6 +17,7 @@ const (
 	AccountsDir       = "accounts"
 	ActivityDir       = "activity"
 	TagsDir           = "tags"
+	ProgressFile      = "progress.jsonl"
 )
 
 // maxRepoFileSize 限制从仓库读取的单个文件，避免恶意仓库塞爆内存。

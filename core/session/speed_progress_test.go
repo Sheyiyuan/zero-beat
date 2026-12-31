@@ -4,10 +4,12 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/sheyiyuan/zero-beat/core/media"
+	"github.com/sheyiyuan/zero-beat/core/player"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
 )
@@ -346,5 +348,135 @@ func TestSessionPodcastAndLongAudioProgressResumeAndNotice(t *testing.T) {
 	waitEventsSeen(t, s, 7)
 	if strings.Contains(s.Snapshot().Notice, "继续播放") {
 		t.Fatalf("启用片段裁剪时不应展示续播提示，实际 %q", s.Snapshot().Notice)
+	}
+}
+
+func TestSessionProgressSyncNotificationLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	eng := newFakeEngine()
+	neteaseSrc := newDurationFakeSource(
+		"netease",
+		map[string]time.Duration{
+			"program:88": 600 * time.Second,
+			"short:1":    180 * time.Second,
+		},
+		base.Add(time.Hour),
+	)
+	localSrc := newDurationFakeSource(
+		"local",
+		map[string]time.Duration{
+			"longlocal": 900 * time.Second,
+		},
+		base.Add(time.Hour),
+	)
+	s, err := Open(context.Background(), OpenOptions{
+		DataDir: dir,
+		Now:     func() time.Time { return base },
+		Engine:  eng,
+		Sources: source.NewRegistry(neteaseSrc, localSrc),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	var syncNotifications atomic.Int64
+	s.features.onProgressSync = func() {
+		syncNotifications.Add(1)
+	}
+	if err := s.SetMode(context.Background(), player.ModeOrdered); err != nil {
+		t.Fatal(err)
+	}
+	featCh, unsub := s.Features().Subscribe()
+	defer unsub()
+
+	podcast := store.NormalizeSong(store.Song{Source: "netease", RemoteID: "program:88", Title: "播客", Duration: 600})
+	shortSong := store.NormalizeSong(store.Song{Source: "netease", RemoteID: "short:1", Title: "短歌", Duration: 180})
+	localLong := store.NormalizeSong(store.Song{Source: "local", RemoteID: "longlocal", Title: "本地长音频", Duration: 900})
+
+	// 1. 播客播放中 5s 定期 tick 写入进度，但不触发同步通知。
+	if _, err := s.Play(context.Background(), PlayInput{Song: &podcast, QueueIndex: -1}); err != nil {
+		t.Fatal(err)
+	}
+	waitResolvesDone(t, s, 1)
+	id1 := s.Snapshot().PlaybackID
+	eng.emit(EngineEvent{PlaybackID: id1, Seq: 1, Type: media.EventStateChanged, State: media.StatePlaying, Position: 120 * time.Second})
+	waitEventsSeen(t, s, 1)
+	advanceTestClock(t, s, 6*time.Second)
+	if err := s.call(context.Background(), func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if prog, ok, err := s.Store().GetPlaybackProgress(podcast.ID); err != nil || !ok || prog.PositionMS != 120_000 {
+		t.Fatalf("5s tick 应保存进度: ok=%v prog=%+v err=%v", ok, prog, err)
+	}
+	if got := syncNotifications.Load(); got != 0 {
+		t.Fatalf("5s 定期 tick 不应触发同步通知，实际=%d", got)
+	}
+
+	// 2. Pause 生命周期边界应触发同步通知，且不发送 library.changed。
+	if err := s.Pause(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := syncNotifications.Load(); got != 1 {
+		t.Fatalf("Pause 应触发 1 次同步通知，实际=%d", got)
+	}
+	select {
+	case ev := <-featCh:
+		if ev == "library.changed" {
+			t.Fatal("续播进度同步通知不应触发 library.changed 刷新")
+		}
+	default:
+	}
+
+	// 3. 自然播完清除已有活跃进度 -> 应触发同步通知（墓碑）。
+	if err := s.Resume(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	eng.emit(EngineEvent{PlaybackID: id1, Seq: 2, Type: media.EventEnded, State: media.StateEnded})
+	waitEventsSeen(t, s, 2)
+	if got := syncNotifications.Load(); got != 2 {
+		t.Fatalf("播完清除活跃进度应触发同步通知，实际=%d", got)
+	}
+
+	// 4. 普通短音乐暂停与自然播完均不触发同步通知。
+	if _, err := s.Play(context.Background(), PlayInput{Song: &shortSong, QueueIndex: -1}); err != nil {
+		t.Fatal(err)
+	}
+	waitResolvesDone(t, s, 2)
+	id2 := s.Snapshot().PlaybackID
+	eng.emit(EngineEvent{PlaybackID: id2, Seq: 1, Type: media.EventStateChanged, State: media.StatePlaying, Position: 60 * time.Second})
+	waitEventsSeen(t, s, 3)
+	if err := s.Pause(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Resume(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	eng.emit(EngineEvent{PlaybackID: id2, Seq: 2, Type: media.EventEnded, State: media.StateEnded})
+	waitEventsSeen(t, s, 4)
+	if got := syncNotifications.Load(); got != 2 {
+		t.Fatalf("普通短音乐暂停/播完不应触发同步通知，实际=%d", got)
+	}
+
+	// 5. local: 长音频保存与清除均不触发同步通知。
+	if _, err := s.Play(context.Background(), PlayInput{Song: &localLong, QueueIndex: -1}); err != nil {
+		t.Fatal(err)
+	}
+	waitResolvesDone(t, s, 3)
+	id3 := s.Snapshot().PlaybackID
+	eng.emit(EngineEvent{PlaybackID: id3, Seq: 1, Type: media.EventStateChanged, State: media.StatePlaying, Position: 200 * time.Second})
+	waitEventsSeen(t, s, 5)
+	if err := s.Pause(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if prog, ok, err := s.Store().GetPlaybackProgress(localLong.ID); err != nil || !ok || prog.PositionMS != 200_000 {
+		t.Fatalf("local 长音频仍应保存本地进度: ok=%v prog=%+v err=%v", ok, prog, err)
+	}
+	if err := s.Restart(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := syncNotifications.Load(); got != 2 {
+		t.Fatalf("local: 长音频保存/清除不应触发同步通知，实际=%d", got)
 	}
 }

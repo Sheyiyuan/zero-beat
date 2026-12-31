@@ -13,7 +13,7 @@ import (
 // inputDigest survives process restarts, unlike the in-memory revision counter.
 // v1 only tracks playlists, annotations, and keymap; local account changes are ignored.
 func (c *Client) inputDigest() (string, error) {
-	snap, err := BuildSnapshot(SnapshotInput{Store: c.opts.Store, KeymapPath: c.opts.KeymapPath, SkipActivity: true, Now: c.now()})
+	snap, err := BuildSnapshot(SnapshotInput{Store: c.opts.Store, KeymapPath: c.opts.KeymapPath, SkipActivity: true, SkipProgress: true, Now: c.now()})
 	if err != nil {
 		return "", err
 	}

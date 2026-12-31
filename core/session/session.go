@@ -453,7 +453,7 @@ func (s *Session) applyDisconnect() {
 			s.ctrl.SetPosition(pos)
 		}
 	}
-	s.saveCurrentProgress()
+	s.saveCurrentProgress(true)
 	s.pendingResumeNotice = ""
 	s.ctrl.Persist()
 	id := s.playbackID
@@ -531,7 +531,7 @@ func (s *Session) shutdownPlayback() {
 			s.ctrl.SetPosition(pos)
 		}
 	}
-	s.saveCurrentProgress()
+	s.saveCurrentProgress(true)
 	s.ctrl.Persist()
 	s.stopActivity()
 	if s.engine != nil && s.playbackID != "" {
@@ -551,11 +551,11 @@ func (s *Session) onTick() {
 	if expired {
 		s.adapt.Pause()
 		s.setPlaybackState(media.StatePaused)
-		s.saveCurrentProgress()
+		s.saveCurrentProgress(true)
 		s.onActivityPause("sleep_timer")
 	} else if s.ctrl.Export().PlaybackState == media.StatePlaying &&
 		(s.lastProgressSave.IsZero() || s.now().Sub(s.lastProgressSave) >= progressTickSaveEvery) {
-		s.saveCurrentProgress()
+		s.saveCurrentProgress(false)
 	}
 	s.onActivityTick()
 	s.prefetchNext()

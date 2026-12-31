@@ -249,6 +249,11 @@ func (c *Client) Resolve(ctx context.Context, txid string, choices map[string]Ch
 		_ = g.AbortMerge(ctx)
 		return Result{}, err
 	}
+	remaining, err = c.resolvePlaybackProgressConflicts(ctx, g, remaining, &result)
+	if err != nil {
+		_ = g.AbortMerge(ctx)
+		return Result{}, err
+	}
 	conflictSet := make(map[string]bool, len(remaining))
 	for _, path := range remaining {
 		conflictSet[path] = true
@@ -328,6 +333,7 @@ func (c *Client) Resolve(ctx context.Context, txid string, choices map[string]Ch
 	result.Annotations = imp.Annotations
 	result.ActivityEvents = imp.ActivityEvents
 	result.TrackTags = imp.TrackTags
+	result.PlaybackProgress = imp.PlaybackProgress
 	result.Deleted = imp.Deleted
 	result.KeymapUpdated = imp.KeymapUpdate
 	result.Warnings = append(result.Warnings, imp.Warnings...)

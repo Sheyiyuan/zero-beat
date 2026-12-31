@@ -85,18 +85,19 @@ func (c *Client) release() { c.lock.Release(); c.lock = nil; c.mu <- struct{}{} 
 
 // Result 描述一次成功同步。
 type Result struct {
-	Committed       bool
-	Pushed          bool
-	Playlists       int
-	Annotations     int
-	Accounts        int
-	ActivityEvents  int
-	TrackTags       int
-	Deleted         []string
-	KeymapUpdated   bool
-	Warnings        []string
-	AccountsApplied []string
-	KeyIssue        error
+	Committed        bool
+	Pushed           bool
+	Playlists        int
+	Annotations      int
+	Accounts         int
+	ActivityEvents   int
+	TrackTags        int
+	PlaybackProgress int
+	Deleted          []string
+	KeymapUpdated    bool
+	Warnings         []string
+	AccountsApplied  []string
+	KeyIssue         error
 	// MetaUpgraded 表示本轮把仓库格式从 v1 升到了 v2；旧客户端从此刻起无法同步。
 	MetaUpgraded bool
 }

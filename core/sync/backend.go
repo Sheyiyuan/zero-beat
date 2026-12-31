@@ -360,6 +360,8 @@ func (c *Client) validateTree(ctx context.Context, g *Git, rev string, key *KeyS
 			err = validateActivityJSONL(data)
 		case tagShardFromPath(p) != "":
 			err = validateTrackTagsJSONL(data)
+		case p == ProgressFile:
+			err = validatePlaybackProgressJSONL(data)
 		}
 		if err != nil {
 			return fmt.Errorf("%w: %s: %w", ErrCorruptRepo, p, err)
