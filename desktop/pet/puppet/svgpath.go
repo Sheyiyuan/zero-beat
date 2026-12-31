@@ -80,28 +80,51 @@ func CommandsBounds(cmds []PathCmd) (minX, minY, maxX, maxY float64, ok bool) {
 	return minX, minY, maxX, maxY, !first
 }
 
-// CommandsToUIPath builds a *ui.Path scaled by s (e.g. petSize/1024), applying fillRule and stroke styles.
+// CommandsToUIPath builds a pre-flattened *ui.Path scaled by scale (e.g. petSize/1024),
+// applying fillRule and stroke styles. Pre-flattening quadratic and cubic Béziers once
+// at load/scale time avoids per-frame curve subdivision inside mygo/ui's FillPath at 30-60 FPS
+// while preserving sub-pixel visual fidelity (0.25 DIP flatness tolerance).
 func CommandsToUIPath(cmds []PathCmd, scale float64, fillRule, lineCap, lineJoin string) *ui.Path {
+	const flatTol = 0.25
 	p := &ui.Path{}
+	var penX, penY, startX, startY float64
+	hasPen := false
+	emitLine := func(x, y float64) {
+		if hasPen && math.Abs(x-penX) < 0.05 && math.Abs(y-penY) < 0.05 {
+			return
+		}
+		p.LineTo(float32(x), float32(y))
+		penX, penY = x, y
+		hasPen = true
+	}
+
 	for _, c := range cmds {
 		switch c.Op {
 		case OpMove:
-			p.MoveTo(float32(c.Pts[0][0]*scale), float32(c.Pts[0][1]*scale))
+			x, y := c.Pts[0][0]*scale, c.Pts[0][1]*scale
+			p.MoveTo(float32(x), float32(y))
+			penX, penY, startX, startY = x, y, x, y
+			hasPen = true
 		case OpLine:
-			p.LineTo(float32(c.Pts[0][0]*scale), float32(c.Pts[0][1]*scale))
+			emitLine(c.Pts[0][0]*scale, c.Pts[0][1]*scale)
 		case OpQuad:
-			p.QuadTo(
-				float32(c.Pts[0][0]*scale), float32(c.Pts[0][1]*scale),
-				float32(c.Pts[1][0]*scale), float32(c.Pts[1][1]*scale),
+			flattenQuad(
+				penX, penY,
+				c.Pts[0][0]*scale, c.Pts[0][1]*scale,
+				c.Pts[1][0]*scale, c.Pts[1][1]*scale,
+				flatTol, 0, emitLine,
 			)
 		case OpCubic:
-			p.CubeTo(
-				float32(c.Pts[0][0]*scale), float32(c.Pts[0][1]*scale),
-				float32(c.Pts[1][0]*scale), float32(c.Pts[1][1]*scale),
-				float32(c.Pts[2][0]*scale), float32(c.Pts[2][1]*scale),
+			flattenCubic(
+				penX, penY,
+				c.Pts[0][0]*scale, c.Pts[0][1]*scale,
+				c.Pts[1][0]*scale, c.Pts[1][1]*scale,
+				c.Pts[2][0]*scale, c.Pts[2][1]*scale,
+				flatTol, 0, emitLine,
 			)
 		case OpClose:
 			p.Close()
+			penX, penY = startX, startY
 		}
 	}
 	if strings.EqualFold(fillRule, "evenodd") {
@@ -124,6 +147,44 @@ func CommandsToUIPath(cmds []PathCmd, scale float64, fillRule, lineCap, lineJoin
 		p.Join(ui.RoundJoin)
 	}
 	return p
+}
+
+const maxFlattenDepth = 7
+
+func flattenQuad(x0, y0, cx, cy, x1, y1, tol float64, depth int, emit func(x, y float64)) {
+	// Distance of control point from midpoint of chord bounds curve deviation by <= 0.5*d.
+	mx, my := (x0+x1)*0.5, (y0+y1)*0.5
+	dx, dy := cx-mx, cy-my
+	if depth >= maxFlattenDepth || dx*dx+dy*dy <= 4.0*tol*tol {
+		emit(x1, y1)
+		return
+	}
+	x01, y01 := (x0+cx)*0.5, (y0+cy)*0.5
+	x12, y12 := (cx+x1)*0.5, (cy+y1)*0.5
+	x012, y012 := (x01+x12)*0.5, (y01+y12)*0.5
+	flattenQuad(x0, y0, x01, y01, x012, y012, tol, depth+1, emit)
+	flattenQuad(x012, y012, x12, y12, x1, y1, tol, depth+1, emit)
+}
+
+func flattenCubic(x0, y0, x1, y1, x2, y2, x3, y3, tol float64, depth int, emit func(x, y float64)) {
+	// Standard Wang/De Casteljau flatness bound: max deviation of control points from chord thirds.
+	ux := 3*x1 - 2*x0 - x3
+	uy := 3*y1 - 2*y0 - y3
+	vx := 3*x2 - 2*x3 - x0
+	vy := 3*y2 - 2*y3 - y0
+	d2 := math.Max(ux*ux+uy*uy, vx*vx+vy*vy)
+	if depth >= maxFlattenDepth || d2 <= 16.0*tol*tol {
+		emit(x3, y3)
+		return
+	}
+	x01, y01 := (x0+x1)*0.5, (y0+y1)*0.5
+	x12, y12 := (x1+x2)*0.5, (y1+y2)*0.5
+	x23, y23 := (x2+x3)*0.5, (y2+y3)*0.5
+	x012, y012 := (x01+x12)*0.5, (y01+y12)*0.5
+	x123, y123 := (x12+x23)*0.5, (y12+y23)*0.5
+	x0123, y0123 := (x012+x123)*0.5, (y012+y123)*0.5
+	flattenCubic(x0, y0, x01, y01, x012, y012, x0123, y0123, tol, depth+1, emit)
+	flattenCubic(x0123, y0123, x123, y123, x23, y23, x3, y3, tol, depth+1, emit)
 }
 
 // buildEllipse approximates an ellipse with 4 cubic Bezier segments.

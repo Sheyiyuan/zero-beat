@@ -386,3 +386,63 @@ func TestCallMapsEOFToErrOffline(t *testing.T) {
 		t.Fatalf("expected ErrOffline on EOF, got %v", err)
 	}
 }
+
+func TestSubscribeEventsStreamAndCancel(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "events.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	defer ln.Close()
+
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if err := json.NewDecoder(conn).Decode(&req); err != nil || req.Method != "events.subscribe" {
+			return
+		}
+		enc := json.NewEncoder(conn)
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      req.ID,
+			"result": EventBatch{
+				Cursor: "cur-1",
+				Events: []Event{},
+			},
+		})
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"method":  "events.batch",
+			"params": EventBatch{
+				Cursor: "cur-2",
+				Events: []Event{{ID: "e1", Type: "playback_track"}},
+			},
+		})
+		// Keep open until client cancels
+		var buf [16]byte
+		_, _ = conn.Read(buf[:])
+	}()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var got []EventBatch
+	err = New(sock).SubscribeEvents(ctx, "", func(b EventBatch) {
+		got = append(got, b)
+		if b.Cursor == "cur-2" {
+			cancel()
+		}
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("SubscribeEvents err = %v, want context.Canceled", err)
+	}
+	if len(got) != 2 || got[0].Cursor != "cur-1" || got[1].Cursor != "cur-2" || len(got[1].Events) != 1 || got[1].Events[0].Type != "playback_track" {
+		t.Fatalf("unexpected event batches: %+v", got)
+	}
+}

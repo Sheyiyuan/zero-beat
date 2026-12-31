@@ -89,6 +89,18 @@ type LikeStatus struct {
 	Supported bool   `json:"supported"`
 }
 
+// Event matches a single pushed event item from Zero Core's `events.subscribe` stream.
+type Event struct {
+	ID   string `json:"id,omitempty"`
+	Type string `json:"type"`
+}
+
+// EventBatch matches Zero Core's `events.subscribe` initial reply and `events.batch` notifications.
+type EventBatch struct {
+	Cursor string  `json:"cursor"`
+	Events []Event `json:"events"`
+}
+
 // ParseEnergyValue maps Zero Core's `tags.energy` string ("low"/"medium"/"high" or numeric) to [0, 1].
 func ParseEnergyValue(raw string) (float64, bool) {
 	s := strings.ToLower(strings.TrimSpace(raw))

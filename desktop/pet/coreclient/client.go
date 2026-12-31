@@ -331,6 +331,95 @@ func (c *Client) HoldTrayLease(ctx context.Context, owner string) error {
 	}
 }
 
+// SubscribeEvents opens a persistent `events.subscribe` stream on the Unix socket and invokes
+// onBatch for the initial batch and every pushed `events.batch` notification until ctx is
+// canceled, the daemon disconnects, or an error occurs.
+func (c *Client) SubscribeEvents(ctx context.Context, after string, onBatch func(EventBatch)) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dialTimeout := c.timeout
+	if dl, ok := ctx.Deadline(); ok {
+		if rem := time.Until(dl); rem > 0 && rem < dialTimeout {
+			dialTimeout = rem
+		}
+	}
+
+	dialer := net.Dialer{Timeout: dialTimeout}
+	conn, err := dialer.DialContext(ctx, "unix", c.socketPath)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
+			return ErrOffline
+		}
+		return fmt.Errorf("coreclient: dial %s: %w", c.socketPath, err)
+	}
+	defer conn.Close()
+
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+
+	_ = conn.SetDeadline(time.Now().Add(c.timeout))
+	req := rpcRequest{
+		JSONRPC: "2.0",
+		ID:      c.reqID.Add(1),
+		Method:  "events.subscribe",
+		Params:  map[string]any{"after": after},
+	}
+	if err := json.NewEncoder(conn).Encode(req); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+			return ErrOffline
+		}
+		return fmt.Errorf("coreclient: send events.subscribe: %w", err)
+	}
+
+	dec := json.NewDecoder(conn)
+	var resp rpcResponse
+	if err := dec.Decode(&resp); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+			return ErrOffline
+		}
+		return fmt.Errorf("coreclient: read events.subscribe: %w", err)
+	}
+	if resp.Error != nil {
+		return resp.Error
+	}
+	if len(resp.Result) > 0 && onBatch != nil {
+		var initial EventBatch
+		if err := json.Unmarshal(resp.Result, &initial); err == nil {
+			onBatch(initial)
+		}
+	}
+
+	_ = conn.SetDeadline(time.Time{})
+	for {
+		var note struct {
+			Method string     `json:"method"`
+			Params EventBatch `json:"params"`
+		}
+		if err := dec.Decode(&note); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+				return ErrOffline
+			}
+			return fmt.Errorf("coreclient: read events.batch: %w", err)
+		}
+		if onBatch != nil {
+			onBatch(note.Params)
+		}
+	}
+}
+
 // StartDaemon starts `zero daemon` in a detached session.
 func StartDaemon() error {
 	bin, err := exec.LookPath("zero")

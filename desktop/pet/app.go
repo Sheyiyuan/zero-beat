@@ -105,6 +105,7 @@ type PetApp struct {
 	stopCancel   context.CancelFunc
 	shutdownOnce sync.Once
 	pollMu       sync.Mutex
+	syncCh       chan struct{}
 
 	// Coalesced serialized RPC worker for repeatable playback adjustments
 	adjMu     sync.Mutex
@@ -114,6 +115,9 @@ type PetApp struct {
 
 	mu                sync.Mutex
 	core              coreSnapshot
+	eventsSubscribed  bool
+	forceSettingsSync bool
+	forceLyricsSync   bool
 	audioEnergy       float64
 	hasAudioEnergy    bool
 	pendingBeats      float64
@@ -179,6 +183,7 @@ func NewPetApp(cfg Config, cfgPath string, model *puppet.Model, client *coreclie
 		renderer:       renderer,
 		stopCtx:        stopCtx,
 		stopCancel:     stopCancel,
+		syncCh:         make(chan struct{}, 1),
 		adjNotify:      make(chan struct{}, 1),
 		displayPetSize: float64(cfg.Size),
 		menuOnLeft:     true,
@@ -214,6 +219,7 @@ func (a *PetApp) Run() error {
 	mygo.App.WhenReady(func() {
 		a.setupWindowAndTray()
 		go a.pollCoreLoop()
+		go a.subscribeEventsLoop()
 		go a.maintainTrayLease()
 	})
 	return mygo.App.Run()
@@ -650,6 +656,108 @@ func (a *PetApp) maintainTrayLease() {
 	}
 }
 
+func (a *PetApp) triggerCoreSync(settingsChanged, lyricsChanged bool) {
+	if settingsChanged || lyricsChanged {
+		a.mu.Lock()
+		if settingsChanged {
+			a.forceSettingsSync = true
+		}
+		if lyricsChanged {
+			a.forceLyricsSync = true
+		}
+		a.mu.Unlock()
+	}
+	if a.syncCh == nil {
+		return
+	}
+	select {
+	case a.syncCh <- struct{}{}:
+	default:
+	}
+}
+
+func (a *PetApp) setEventsSubscribed(on bool) {
+	a.mu.Lock()
+	a.eventsSubscribed = on
+	a.mu.Unlock()
+}
+
+// subscribeEventsLoop holds a single persistent `events.subscribe` Unix socket stream
+// so Zero Core pushes playback/settings/track changes immediately without 350ms polling.
+func (a *PetApp) subscribeEventsLoop() {
+	if a.client == nil {
+		return
+	}
+	var cursor string
+	var loggedUnsupported bool
+	for {
+		if a.stopCtx.Err() != nil {
+			return
+		}
+		firstBatch := true
+		err := a.client.SubscribeEvents(a.stopCtx, cursor, func(batch coreclient.EventBatch) {
+			if batch.Cursor != "" {
+				cursor = batch.Cursor
+			}
+			if firstBatch {
+				firstBatch = false
+				a.setEventsSubscribed(true)
+				a.triggerCoreSync(true, false)
+				return
+			}
+			if len(batch.Events) == 0 {
+				return
+			}
+			var relevant, settingsChg, lyricsChg bool
+			for _, ev := range batch.Events {
+				switch ev.Type {
+				case "playback_track", "playback_state", "playback_mode", "playback_seeked",
+					"playback_failed", "track_ended", "queue_ended", "core_shutting_down":
+					relevant = true
+				case "playback_settings", "settings_changed":
+					relevant = true
+					settingsChg = true
+				case "lyrics_changed":
+					relevant = true
+					lyricsChg = true
+				}
+			}
+			if relevant {
+				a.triggerCoreSync(settingsChg, lyricsChg)
+			}
+		})
+		a.setEventsSubscribed(false)
+		if a.stopCtx.Err() != nil {
+			return
+		}
+		// Trigger an immediate sync on disconnect so offline/restart transitions reflect quickly.
+		a.triggerCoreSync(false, false)
+
+		var backoff time.Duration
+		switch {
+		case errors.Is(err, coreclient.ErrMethodNotFound):
+			if !loggedUnsupported {
+				log.Printf("pet: zero daemon does not support events.subscribe; falling back to polling")
+				loggedUnsupported = true
+			}
+			backoff = 15 * time.Second
+		case errors.Is(err, coreclient.ErrOffline):
+			loggedUnsupported = false
+			cursor = ""
+			backoff = 1500 * time.Millisecond
+		default:
+			loggedUnsupported = false
+			backoff = 800 * time.Millisecond
+		}
+
+		select {
+		case <-a.stopCtx.Done():
+			return
+		case <-time.After(backoff):
+		}
+	}
+}
+
 func (a *PetApp) pollCoreLoop() {
 	// Immediate initial poll
 	a.pollOnce()
@@ -657,16 +765,34 @@ func (a *PetApp) pollCoreLoop() {
 	for {
 		a.mu.Lock()
 		online := a.core.online
+		playing := online && a.core.player.State == "playing"
+		subscribed := a.eventsSubscribed
 		a.mu.Unlock()
 
-		interval := 1500 * time.Millisecond
-		if online {
-			interval = 350 * time.Millisecond
+		var interval time.Duration
+		switch {
+		case !online:
+			interval = 1500 * time.Millisecond
+		case subscribed && playing:
+			// Event-driven mode: gentle 10s heartbeat for drift correction only.
+			interval = 10 * time.Second
+		case subscribed:
+			// Idle/paused with live event stream: minimal 30s heartbeat.
+			interval = 30 * time.Second
+		default:
+			// Fallback polling when daemon does not support events.subscribe.
+			interval = 500 * time.Millisecond
 		}
+
+		timer := time.NewTimer(interval)
 		select {
 		case <-a.stopCtx.Done():
+			timer.Stop()
 			return
-		case <-time.After(interval):
+		case <-a.syncCh:
+			timer.Stop()
+			a.pollOnce()
+		case <-timer.C:
 			a.pollOnce()
 		}
 	}
@@ -732,7 +858,10 @@ func (a *PetApp) pollOnce() {
 	now := time.Now()
 	a.mu.Lock()
 	prevSongID, songID, vibe, trayChanged := a.applyCoreStateLocked(info, ps, now)
-	needSettings := !a.core.hasSettings || trayChanged || songID != prevSongID
+	needSettings := !a.core.hasSettings || trayChanged || songID != prevSongID || a.forceSettingsSync
+	needLyrics := (songID != "" && songID != prevSongID) || (songID != "" && a.forceLyricsSync)
+	a.forceSettingsSync = false
+	a.forceLyricsSync = false
 	a.mu.Unlock()
 
 	if needSettings {
@@ -749,8 +878,8 @@ func (a *PetApp) pollOnce() {
 		}
 	}
 
-	// Fetch lyrics and tag energy whenever the track changes.
-	if songID != "" && songID != prevSongID {
+	// Fetch lyrics and tag energy whenever the track changes (or lyrics were rebound).
+	if needLyrics {
 		var parsedLyrics []coreclient.LyricLine
 		if lyr, lerr := a.client.Lyrics(ctx, songID); lerr == nil && lyr.SyncedLRC != "" {
 			parsedLyrics = coreclient.ParseLRC(lyr.SyncedLRC)
@@ -1183,7 +1312,9 @@ func (a *PetApp) drawScene(p *ui.Painter, bubbleArea, petRect, cardBaseRect ui.R
 		a.syncInputRegion(petRect, bRect, cRect, menuInputRect)
 	}
 
-	// Schedule next animation frame at adaptive FPS (60 during smooth size/menu transitions, 30 while fading)
+	// Schedule next animation frame at adaptive FPS (60 during smooth size/menu transitions, 30 while fading).
+	// For sub-60 FPS, use Painter.After so GTK's frame clock sleeps completely between frames instead of
+	// entering cbSurfaceRender and compositing on every skipped VSync tick.
 	targetFPS := frame.TargetFPS
 	if sizeAnimating || (a.menuAlpha > 0 && a.menuAlpha < 1) {
 		if targetFPS < 60 {
@@ -1194,15 +1325,23 @@ func (a *PetApp) drawScene(p *ui.Painter, bubbleArea, petRect, cardBaseRect ui.R
 			targetFPS = 30
 		}
 	}
-	p.AnimationFrameRate(targetFPS)
+	if targetFPS >= 60 {
+		p.AnimationFrameRate(targetFPS)
+	} else if targetFPS > 0 {
+		p.After(time.Duration(float64(time.Second) / float64(targetFPS)))
+	}
 }
 
 func interpolatedPositionMS(snap coreSnapshot, now time.Time) int64 {
 	posMS := snap.player.PositionMS
 	if snap.online && snap.player.State == "playing" && !snap.polledAt.IsZero() {
-		elapsed := now.Sub(snap.polledAt).Milliseconds()
-		if elapsed > 0 && elapsed < 2500 {
-			posMS += elapsed
+		elapsed := now.Sub(snap.polledAt).Seconds()
+		if elapsed > 0 && elapsed < 65.0 {
+			speed := snap.player.Speed
+			if speed <= 0 || math.IsNaN(speed) || math.IsInf(speed, 0) {
+				speed = 1.0
+			}
+			posMS += int64(math.Round(elapsed * 1000.0 * speed))
 		}
 	}
 	if snap.player.DurationMS > 0 && posMS > snap.player.DurationMS {
