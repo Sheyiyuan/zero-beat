@@ -283,14 +283,14 @@ func ParsePetKeymap(raw []byte) (*PetKeymap, error) {
 	return compilePetKeymap(overrides)
 }
 
-// Match returns the bound PetAction for an ui.InputKeyDown event.
-func (k *PetKeymap) Match(ev ui.InputEvent) (PetAction, bool) {
-	if k == nil || ev.Kind != ui.InputKeyDown {
+// Match returns the bound PetAction for an ui.KeyEvent.
+func (k *PetKeymap) Match(ev ui.KeyEvent) (PetAction, bool) {
+	if k == nil {
 		return "", false
 	}
 	key := ev.Key
 	if key == ui.KeyUnknown {
-		key = ev.PhysicalKey
+		key = ev.Physical
 	}
 	if key == ui.KeyUnknown {
 		return "", false

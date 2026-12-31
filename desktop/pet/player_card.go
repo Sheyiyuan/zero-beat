@@ -3,6 +3,7 @@ package main
 import (
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -129,9 +130,9 @@ func (r *PlayerCardRenderer) Draw(p *ui.Painter, baseRect ui.Rect, st PlayerCard
 	r.lastCardRect = cardRect
 
 	// Soft drop shadow + frosted dark slate pill surface + crisp hairline border
-	p.Shadow(cardRect, playerCardRadius, 0, 4, 12, 0, ui.RGBA(14, 12, 20, 0.34*alpha))
-	p.Fill(cardRect, ui.RGBA(24, 22, 30, 0.92*alpha), playerCardRadius)
-	p.Stroke(cardRect, ui.RGBA(255, 255, 255, 0.13*alpha), playerCardRadius, 1.0)
+	p.Shadow(cardRect, playerCardRadius, 0, 4, 12, 0, s.RGBA(14, 12, 20, 0.34*alpha))
+	p.Fill(cardRect, s.RGBA(24, 22, 30, 0.92*alpha), playerCardRadius)
+	p.Border(cardRect, s.RGBA(255, 255, 255, 0.13*alpha), 1.0, playerCardRadius)
 
 	// 1) Play Mode button
 	r.drawIconPill(p, lay.Mode, st.Online, st.HoverHit == PlayerCardMode, st.PressedHit == PlayerCardMode, alpha)
@@ -144,15 +145,15 @@ func (r *PlayerCardRenderer) Draw(p *ui.Painter, baseRect ui.Rect, st PlayerCard
 	drawPrevIcon(p, lay.Prev, prevCol)
 
 	// 3) Play / Pause prominent coral-red circular accent button (always clickable: toggles or starts core)
-	playBG := ui.RGBA(255, 91, 91, 0.96*alpha)
+	playBG := s.RGBA(255, 91, 91, 0.96*alpha)
 	if st.PressedHit == PlayerCardPlay {
-		playBG = ui.RGBA(229, 73, 73, 0.98*alpha)
+		playBG = s.RGBA(229, 73, 73, 0.98*alpha)
 	} else if st.HoverHit == PlayerCardPlay {
-		playBG = ui.RGBA(255, 112, 112, 1.0*alpha)
+		playBG = s.RGBA(255, 112, 112, 1.0*alpha)
 	}
-	p.Shadow(lay.Play, lay.Play.W*0.5, 0, 2, 6, 0, ui.RGBA(255, 91, 91, 0.26*alpha))
+	p.Shadow(lay.Play, lay.Play.W*0.5, 0, 2, 6, 0, s.RGBA(255, 91, 91, 0.26*alpha))
 	p.Fill(lay.Play, playBG, lay.Play.W*0.5)
-	playIconCol := ui.RGBA(255, 255, 255, 0.98*alpha)
+	playIconCol := s.RGBA(255, 255, 255, 0.98*alpha)
 	if st.Online && st.Playing {
 		drawPauseIcon(p, lay.Play, playIconCol)
 	} else {
@@ -220,20 +221,20 @@ func (r *PlayerCardRenderer) drawIconPill(p *ui.Painter, rect ui.Rect, enabled, 
 		return
 	}
 	if pressed {
-		p.Fill(rect, ui.RGBA(255, 255, 255, 0.20*alpha), rect.W*0.5)
+		p.Fill(rect, s.RGBA(255, 255, 255, 0.20*alpha), rect.W*0.5)
 	} else if hovered {
-		p.Fill(rect, ui.RGBA(255, 255, 255, 0.12*alpha), rect.W*0.5)
+		p.Fill(rect, s.RGBA(255, 255, 255, 0.12*alpha), rect.W*0.5)
 	}
 }
 
-func controlIconColor(enabled, hovered bool, alpha float32) ui.Color {
+func controlIconColor(enabled, hovered bool, alpha float32) s.Color {
 	if !enabled {
-		return ui.RGBA(218, 212, 226, 0.34*alpha)
+		return s.RGBA(218, 212, 226, 0.34*alpha)
 	}
 	if hovered {
-		return ui.RGBA(255, 252, 254, 0.98*alpha)
+		return s.RGBA(255, 252, 254, 0.98*alpha)
 	}
-	return ui.RGBA(236, 230, 242, 0.88*alpha)
+	return s.RGBA(236, 230, 242, 0.88*alpha)
 }
 
 func (r *PlayerCardRenderer) drawProgressBar(p *ui.Painter, track ui.Rect, st PlayerCardState, alpha float32) {
@@ -252,7 +253,7 @@ func (r *PlayerCardRenderer) drawProgressBar(p *ui.Painter, track ui.Rect, st Pl
 	if hovered {
 		trackAlpha = 0.17
 	}
-	p.Fill(bar, ui.RGBA(255, 255, 255, trackAlpha*alpha), rad)
+	p.Fill(bar, s.RGBA(255, 255, 255, trackAlpha*alpha), rad)
 
 	// Optional subtle hover seek preview highlight
 	if hovered && st.HoverX > bar.X {
@@ -261,7 +262,7 @@ func (r *PlayerCardRenderer) drawProgressBar(p *ui.Painter, track ui.Rect, st Pl
 			hoverW = bar.W
 		}
 		if hoverW >= bar.H {
-			p.Fill(ui.Rect{X: bar.X, Y: bar.Y, W: hoverW, H: bar.H}, ui.RGBA(255, 255, 255, 0.16*alpha), rad)
+			p.Fill(ui.Rect{X: bar.X, Y: bar.Y, W: hoverW, H: bar.H}, s.RGBA(255, 255, 255, 0.16*alpha), rad)
 		}
 	}
 
@@ -276,9 +277,9 @@ func (r *PlayerCardRenderer) drawProgressBar(p *ui.Painter, track ui.Rect, st Pl
 		if fillW < bar.H {
 			fillW = bar.H
 		}
-		fillCol := ui.RGBA(255, 91, 91, 0.95*alpha)
+		fillCol := s.RGBA(255, 91, 91, 0.95*alpha)
 		if hovered {
-			fillCol = ui.RGBA(255, 112, 112, 0.99*alpha)
+			fillCol = s.RGBA(255, 112, 112, 0.99*alpha)
 		}
 		p.Fill(ui.Rect{X: bar.X, Y: bar.Y, W: fillW, H: bar.H}, fillCol, rad)
 	}
@@ -288,14 +289,14 @@ func (r *PlayerCardRenderer) drawProgressBar(p *ui.Painter, track ui.Rect, st Pl
 		thumbY := bar.Y + bar.H*0.5
 		var thumb ui.Path
 		thumb.Circle(thumbX, thumbY, 3.6)
-		p.FillPath(&thumb, ui.RGBA(255, 255, 255, 0.98*alpha))
+		p.FillPath(&thumb, s.RGBA(255, 255, 255, 0.98*alpha))
 		var core ui.Path
 		core.Circle(thumbX, thumbY, 2.2)
-		p.FillPath(&core, ui.RGBA(255, 91, 91, 0.98*alpha))
+		p.FillPath(&core, s.RGBA(255, 91, 91, 0.98*alpha))
 	}
 }
 
-func drawPrevIcon(p *ui.Painter, rect ui.Rect, col ui.Color) {
+func drawPrevIcon(p *ui.Painter, rect ui.Rect, col s.Color) {
 	cx := rect.X + rect.W*0.5
 	cy := rect.Y + rect.H*0.5
 	// Vertical bar on left
@@ -310,7 +311,7 @@ func drawPrevIcon(p *ui.Painter, rect ui.Rect, col ui.Color) {
 	p.FillPath(&tri, col)
 }
 
-func drawNextIcon(p *ui.Painter, rect ui.Rect, col ui.Color) {
+func drawNextIcon(p *ui.Painter, rect ui.Rect, col s.Color) {
 	cx := rect.X + rect.W*0.5
 	cy := rect.Y + rect.H*0.5
 	// Right-pointing triangle
@@ -325,7 +326,7 @@ func drawNextIcon(p *ui.Painter, rect ui.Rect, col ui.Color) {
 	p.Fill(ui.Rect{X: cx + 3.2, Y: cy - 4.5, W: 1.8, H: 9.0}, col, 0.9)
 }
 
-func drawPlayIcon(p *ui.Painter, rect ui.Rect, col ui.Color) {
+func drawPlayIcon(p *ui.Painter, rect ui.Rect, col s.Color) {
 	cx := rect.X + rect.W*0.5
 	cy := rect.Y + rect.H*0.5
 	// Optically centered play triangle (+0.9px X bias)
@@ -338,14 +339,14 @@ func drawPlayIcon(p *ui.Painter, rect ui.Rect, col ui.Color) {
 	p.FillPath(&tri, col)
 }
 
-func drawPauseIcon(p *ui.Painter, rect ui.Rect, col ui.Color) {
+func drawPauseIcon(p *ui.Painter, rect ui.Rect, col s.Color) {
 	cx := rect.X + rect.W*0.5
 	cy := rect.Y + rect.H*0.5
 	p.Fill(ui.Rect{X: cx - 3.7, Y: cy - 5.0, W: 2.6, H: 10.0}, col, 1.1)
 	p.Fill(ui.Rect{X: cx + 1.1, Y: cy - 5.0, W: 2.6, H: 10.0}, col, 1.1)
 }
 
-func drawReplayIcon(p *ui.Painter, rect ui.Rect, col ui.Color) {
+func drawReplayIcon(p *ui.Painter, rect ui.Rect, col s.Color) {
 	cx := rect.X + rect.W*0.5
 	cy := rect.Y + rect.H*0.5
 	const r float32 = 4.9
@@ -374,7 +375,7 @@ func drawReplayIcon(p *ui.Painter, rect ui.Rect, col ui.Color) {
 	p.StrokePath(&arc, 1.55, col)
 }
 
-func drawTUIIcon(p *ui.Painter, rect ui.Rect, col ui.Color) {
+func drawTUIIcon(p *ui.Painter, rect ui.Rect, col s.Color) {
 	cx := rect.X + rect.W*0.5
 	cy := rect.Y + rect.H*0.5
 	var prompt ui.Path
@@ -386,7 +387,7 @@ func drawTUIIcon(p *ui.Painter, rect ui.Rect, col ui.Color) {
 	p.StrokePath(&prompt, 1.75, col)
 }
 
-func drawModeIcon(p *ui.Painter, rect ui.Rect, mode string, col ui.Color, alpha float32, online bool) {
+func drawModeIcon(p *ui.Painter, rect ui.Rect, mode string, col s.Color, alpha float32, online bool) {
 	cx := rect.X + rect.W*0.5
 	cy := rect.Y + rect.H*0.5
 
@@ -424,7 +425,7 @@ func drawModeIcon(p *ui.Painter, rect ui.Rect, mode string, col ui.Color, alpha 
 	case "loop_one":
 		drawLoopArrows(p, cx, cy, col)
 		// Crisp miniature coral-accent "1" in the center of the loop
-		accent := ui.RGBA(255, 102, 102, 0.98*alpha)
+		accent := s.RGBA(255, 102, 102, 0.98*alpha)
 		if !online {
 			accent = col
 		}
@@ -438,7 +439,7 @@ func drawModeIcon(p *ui.Painter, rect ui.Rect, mode string, col ui.Color, alpha 
 	}
 }
 
-func drawLoopArrows(p *ui.Painter, cx, cy float32, col ui.Color) {
+func drawLoopArrows(p *ui.Painter, cx, cy float32, col s.Color) {
 	var lp ui.Path
 	lp.Cap(ui.RoundCap).Join(ui.RoundJoin)
 	// Upper track going right with left hook

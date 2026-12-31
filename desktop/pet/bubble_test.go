@@ -3,6 +3,7 @@ package main
 import (
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,9 +16,9 @@ func TestBubbleRendererSubTextNeverWrapsOrClips(t *testing.T) {
 	subText := "【洛天依AI】让我坠落在这《凄美地》【原创PV付】 · 鬼面P"
 
 	var rect ui.Rect
-	tt := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Box(c).Size(320, 120).Background(ui.Transparent).Draw(func(p *ui.Painter, _ ui.Rect) {
+	tt := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(s.Transparent))
+		ui.Box().Style(s.Width(320), s.Height(120), s.Background(s.Transparent)).Draw(func(p *ui.Painter, _ ui.Rect) {
 			rect = br.Draw(p, area, mainText, subText, false, false, 1.0)
 		})
 	}, 320, 120)
@@ -29,7 +30,7 @@ func TestBubbleRendererSubTextNeverWrapsOrClips(t *testing.T) {
 	if br.subLayout == nil {
 		t.Fatal("expected subLayout to be shaped")
 	}
-	_, subRawH := br.subLayout.Size()
+	subRawH := br.subLayout.Height
 	// Single-line 10px font (lineHeight 1.22) must stay strictly 1 line (~12-15px), never 2 lines (~24px+).
 	if subRawH > 18 {
 		t.Fatalf("subLayout wrapped onto multiple lines: height = %.2f (want <= 18)", subRawH)
@@ -51,9 +52,9 @@ func TestBubbleRendererLongLyricsBoundedAndBalanced(t *testing.T) {
 	t.Run("long_two_line_lyric_balances_width", func(t *testing.T) {
 		var br BubbleRenderer
 		lyric := "让我坠落在这凄美地穿过长夜与星河直到黎明"
-		tt := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(ui.Transparent)
-			ui.Box(c).Size(320, 120).Background(ui.Transparent).Draw(func(p *ui.Painter, _ ui.Rect) {
+		tt := ui.NewTester(func() {
+			ui.Current().Root().Style(s.Background(s.Transparent))
+			ui.Box().Style(s.Width(320), s.Height(120), s.Background(s.Transparent)).Draw(func(p *ui.Painter, _ ui.Rect) {
 				br.Draw(p, area, lyric, "凄美地 · 鬼面P", false, false, 1.0)
 			})
 		}, 320, 120)
@@ -62,7 +63,7 @@ func TestBubbleRendererLongLyricsBoundedAndBalanced(t *testing.T) {
 		if br.mainLayout == nil {
 			t.Fatal("expected mainLayout")
 		}
-		_, rawH := br.mainLayout.Size()
+		rawH := br.mainLayout.Height
 		if br.mainH != rawH {
 			t.Fatalf("mainH = %.2f must match true shaped height %.2f", br.mainH, rawH)
 		}
@@ -78,9 +79,9 @@ func TestBubbleRendererLongLyricsBoundedAndBalanced(t *testing.T) {
 		var br BubbleRenderer
 		lyric := "第一段非常非常长的歌词内容\n第二段继续延伸而且包含很多中英文 Mixed Lyrics Words\n第三段早就超出两行限制绝对不能把文字腰斩掉"
 		var rect ui.Rect
-		tt := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(ui.Transparent)
-			ui.Box(c).Size(320, 120).Background(ui.Transparent).Draw(func(p *ui.Painter, _ ui.Rect) {
+		tt := ui.NewTester(func() {
+			ui.Current().Root().Style(s.Background(s.Transparent))
+			ui.Box().Style(s.Width(320), s.Height(120), s.Background(s.Transparent)).Draw(func(p *ui.Painter, _ ui.Rect) {
 				rect = br.Draw(p, area, lyric, "超长副标题测试 · 超长歌手名称 · 超长专辑名称", false, false, 1.0)
 			})
 		}, 320, 120)
@@ -89,8 +90,8 @@ func TestBubbleRendererLongLyricsBoundedAndBalanced(t *testing.T) {
 		if br.mainLayout == nil || br.subLayout == nil {
 			t.Fatal("expected both mainLayout and subLayout")
 		}
-		_, mainRawH := br.mainLayout.Size()
-		_, subRawH := br.subLayout.Size()
+		mainRawH := br.mainLayout.Height
+		subRawH := br.subLayout.Height
 		if mainRawH > 40 {
 			t.Fatalf("ultra-long lyric exceeded 2-line budget with subText: height = %.2f", mainRawH)
 		}
@@ -105,9 +106,9 @@ func TestBubbleRendererLongLyricsBoundedAndBalanced(t *testing.T) {
 	t.Run("short_lyric_hugs_tightly", func(t *testing.T) {
 		var br BubbleRenderer
 		var rect ui.Rect
-		tt := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(ui.Transparent)
-			ui.Box(c).Size(320, 120).Background(ui.Transparent).Draw(func(p *ui.Painter, _ ui.Rect) {
+		tt := ui.NewTester(func() {
+			ui.Current().Root().Style(s.Background(s.Transparent))
+			ui.Box().Style(s.Width(320), s.Height(120), s.Background(s.Transparent)).Draw(func(p *ui.Painter, _ ui.Rect) {
 				rect = br.Draw(p, area, "开花沼泽", "", false, false, 1.0)
 			})
 		}, 320, 120)

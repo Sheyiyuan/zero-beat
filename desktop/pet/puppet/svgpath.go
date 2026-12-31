@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -502,42 +503,15 @@ func (p *svgPathScanner) readPair() (float64, float64, error) {
 	return x, y, nil
 }
 
-// ParseHexColor parses "#rgb", "#rgba", "#rrggbb", "#rrggbbaa" into ui.Color.
-func ParseHexColor(s string) (ui.Color, bool) {
+// ParseHexColor parses "#rgb", "#rgba", "#rrggbb", "#rrggbbaa" into style.Color.
+func ParseHexColor(s string) (style.Color, bool) {
 	h := strings.TrimPrefix(strings.TrimSpace(s), "#")
 	if h == "" || strings.EqualFold(h, "none") {
-		return ui.Transparent, false
+		return style.Transparent, false
 	}
-	var nibbles [8]uint8
-	if len(h) != 3 && len(h) != 4 && len(h) != 6 && len(h) != 8 {
-		return ui.Transparent, false
+	col, err := style.ParseHex(h)
+	if err != nil {
+		return style.Transparent, false
 	}
-	for i := 0; i < len(h); i++ {
-		c := h[i]
-		switch {
-		case c >= '0' && c <= '9':
-			nibbles[i] = c - '0'
-		case c >= 'a' && c <= 'f':
-			nibbles[i] = c - 'a' + 10
-		case c >= 'A' && c <= 'F':
-			nibbles[i] = c - 'A' + 10
-		default:
-			return ui.Transparent, false
-		}
-	}
-	switch len(h) {
-	case 3:
-		return ui.RGB(nibbles[0]*17, nibbles[1]*17, nibbles[2]*17), true
-	case 4:
-		return ui.Color{R: nibbles[0] * 17, G: nibbles[1] * 17, B: nibbles[2] * 17, A: nibbles[3] * 17}, true
-	case 6:
-		return ui.RGB(nibbles[0]<<4|nibbles[1], nibbles[2]<<4|nibbles[3], nibbles[4]<<4|nibbles[5]), true
-	default:
-		return ui.Color{
-			R: nibbles[0]<<4 | nibbles[1],
-			G: nibbles[2]<<4 | nibbles[3],
-			B: nibbles[4]<<4 | nibbles[5],
-			A: nibbles[6]<<4 | nibbles[7],
-		}, true
-	}
+	return col, true
 }

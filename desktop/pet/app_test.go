@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"zero-beat-pet/coreclient"
@@ -117,9 +118,9 @@ func TestConfigRoundTripAndNormalize(t *testing.T) {
 func TestBubbleRendererHeadless(t *testing.T) {
 	var br BubbleRenderer
 	var card ui.Rect
-	tt := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Box(c).Size(276, 84).Background(ui.Transparent).Draw(func(p *ui.Painter, r ui.Rect) {
+	tt := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(s.Transparent))
+		ui.Box().Style(s.Width(276), s.Height(84), s.Background(s.Transparent)).Draw(func(p *ui.Painter, r ui.Rect) {
 			card = br.Draw(p, r, "在零拍的节拍里轻轻晃着脑袋", "Zero Beat · Demo", false, true, 1.0)
 		})
 	}, 276, 84)
@@ -210,9 +211,9 @@ func TestPlayerCardRendererHeadless(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var renderer PlayerCardRenderer
 			var drawn ui.Rect
-			tt := ui.NewTester(func(c *ui.Context) {
-				c.Root().Background(ui.Transparent)
-				ui.Box(c).Size(canvasW, canvasH).Background(ui.Transparent).Draw(func(p *ui.Painter, _ ui.Rect) {
+			tt := ui.NewTester(func() {
+				ui.Current().Root().Style(s.Background(s.Transparent))
+				ui.Box().Style(s.Width(canvasW), s.Height(canvasH), s.Background(s.Transparent)).Draw(func(p *ui.Painter, _ ui.Rect) {
 					drawn = renderer.Draw(p, baseRect, tc.state, 1.0)
 				})
 			}, canvasW, canvasH)
@@ -533,14 +534,14 @@ func TestThreePanelSceneRender(t *testing.T) {
 	var br2, br3 BubbleRenderer
 	var pc2 PlayerCardRenderer
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(ui.RGB(24, 26, 36))
-		ui.Box(c).Size(float32(totalW), float32(totalH)).Draw(func(p *ui.Painter, r ui.Rect) {
+	tt := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(s.RGB(24, 26, 36)))
+		ui.Box().Style(s.Width(float32(totalW)), s.Height(float32(totalH))).Draw(func(p *ui.Painter, r ui.Rect) {
 			// Subtle dark desktop backdrop
 			p.FillGradient(r, ui.LinearGradient{
 				Angle: 145,
-				From:  ui.RGB(26, 29, 40),
-				To:    ui.RGB(18, 20, 29),
+				From:  s.RGB(26, 29, 40),
+				To:    s.RGB(18, 20, 29),
 			}, 0)
 
 			for idx := 0; idx < panels; idx++ {
@@ -549,16 +550,16 @@ func TestThreePanelSceneRender(t *testing.T) {
 				panelRect := ui.Rect{X: ox, Y: oy, W: float32(winW), H: float32(winH)}
 
 				// Panel card backdrop
-				p.Fill(panelRect, ui.RGBA(255, 255, 255, 0.04), 16)
-				p.Stroke(panelRect, ui.RGBA(255, 255, 255, 0.09), 16, 1)
+				p.Fill(panelRect, s.RGBA(255, 255, 255, 0.04), 16)
+				p.Border(panelRect, s.RGBA(255, 255, 255, 0.09), 1, 16)
 
 				// Panel title label above card
 				lbl := ui.ShapeRichTextWith(
 					[]ui.Span{{Text: titles[idx]}},
-					ui.Font{Size: 12, Weight: 600},
-					ui.TextShape{Width: float32(winW), Align: ui.Center},
+					s.Of(s.FontSize(12), s.FontWeight(s.Weight(600))),
+					ui.TextShape{Width: float32(winW), Align: s.Center},
 				)
-				p.TextLayout(lbl, ox, headerY, ui.RGBA(232, 228, 240, 0.90))
+				p.Text(lbl, ox, headerY, s.RGBA(232, 228, 240, 0.90))
 
 				bubbleArea := bubbleAreaFor(winW, petY)
 				bubbleArea.X += ox
@@ -591,7 +592,7 @@ func TestThreePanelSceneRender(t *testing.T) {
 				}
 			}
 		})
-	}, totalW, totalH)
+	}, float32(totalW), float32(totalH))
 	tt.Frame()
 
 	img := tt.Image()
@@ -675,12 +676,12 @@ func TestMenuPopupRendererHeadless(t *testing.T) {
 			var drawn ui.Rect
 			baseCard := menuCardBaseRect()
 
-			tt := ui.NewTester(func(c *ui.Context) {
-				c.Root().Background(ui.Transparent)
-				ui.Box(c).Size(float32(menuWinW), float32(menuWinH)).Background(ui.Transparent).Draw(func(p *ui.Painter, _ ui.Rect) {
+			tt := ui.NewTester(func() {
+				ui.Current().Root().Style(s.Background(s.Transparent))
+				ui.Box().Style(s.Width(float32(menuWinW)), s.Height(float32(menuWinH)), s.Background(s.Transparent)).Draw(func(p *ui.Painter, _ ui.Rect) {
 					drawn = renderer.Draw(p, baseCard, tc.state)
 				})
-			}, menuWinW, menuWinH)
+			}, float32(menuWinW), float32(menuWinH))
 			tt.Frame()
 
 			if drawn != baseCard {
@@ -799,12 +800,12 @@ func TestMenuPopupRendererHeadless(t *testing.T) {
 
 			var renderer MenuPopupRenderer
 			baseCard := menuCardBaseRect()
-			tt := ui.NewTester(func(c *ui.Context) {
-				c.Root().Background(ui.Transparent)
-				ui.Box(c).Size(float32(menuWinW), float32(menuWinH)).Background(ui.Transparent).Draw(func(p *ui.Painter, _ ui.Rect) {
+			tt := ui.NewTester(func() {
+				ui.Current().Root().Style(s.Background(s.Transparent))
+				ui.Box().Style(s.Width(float32(menuWinW)), s.Height(float32(menuWinH)), s.Background(s.Transparent)).Draw(func(p *ui.Painter, _ ui.Rect) {
 					renderer.Draw(p, baseCard, st)
 				})
-			}, menuWinW, menuWinH)
+			}, float32(menuWinW), float32(menuWinH))
 			tt.Frame()
 
 			lay := renderer.lastNotifyLayout
@@ -866,13 +867,13 @@ func TestMenuPopupRendererHeadless(t *testing.T) {
 		totalH := padTop + menuWinH + padBot
 
 		var rOnline, rOffline MenuPopupRenderer
-		tt := ui.NewTester(func(c *ui.Context) {
-			c.Root().Background(ui.RGB(20, 22, 32))
-			ui.Box(c).Size(float32(totalW), float32(totalH)).Draw(func(p *ui.Painter, r ui.Rect) {
+		tt := ui.NewTester(func() {
+			ui.Current().Root().Style(s.Background(s.RGB(20, 22, 32)))
+			ui.Box().Style(s.Width(float32(totalW)), s.Height(float32(totalH))).Draw(func(p *ui.Painter, r ui.Rect) {
 				p.FillGradient(r, ui.LinearGradient{
 					Angle: 145,
-					From:  ui.RGB(29, 32, 46),
-					To:    ui.RGB(17, 19, 28),
+					From:  s.RGB(29, 32, 46),
+					To:    s.RGB(17, 19, 28),
 				}, 0)
 
 				titles := [2]string{
@@ -886,10 +887,10 @@ func TestMenuPopupRendererHeadless(t *testing.T) {
 					ox := float32(padX + i*(menuWinW+gapX))
 					lbl := ui.ShapeRichTextWith(
 						[]ui.Span{{Text: titles[i]}},
-						ui.Font{Size: 12, Weight: 600},
-						ui.TextShape{Width: float32(menuWinW), Align: ui.Center},
+						s.Of(s.FontSize(12), s.FontWeight(s.Weight(600))),
+						ui.TextShape{Width: float32(menuWinW), Align: s.Center},
 					)
-					p.TextLayout(lbl, ox, headerY, ui.RGBA(232, 228, 242, 0.90))
+					p.Text(lbl, ox, headerY, s.RGBA(232, 228, 242, 0.90))
 
 					card := menuCardBaseRect()
 					card.X += ox
@@ -897,7 +898,7 @@ func TestMenuPopupRendererHeadless(t *testing.T) {
 					renderers[i].Draw(p, card, states[i])
 				}
 			})
-		}, totalW, totalH)
+		}, float32(totalW), float32(totalH))
 		tt.Frame()
 
 		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
@@ -1075,33 +1076,33 @@ func TestRightClickMenuOpensOnPointerUpAndLeftClickCloses(t *testing.T) {
 		app.menuOpen = true
 	}
 
-	// 1) Right-button DOWN must NOT open menu prematurely
-	app.observePointer(ui.InputEvent{Kind: ui.InputPointerDown, Button: 1, X: petCX, Y: petCY}, petRect, bodyRect, menuCardRect)
+	// 1) Right-button PRESS must NOT open menu prematurely
+	app.observePointer(ui.PointerEvent{Kind: ui.PointerPress, Button: 1, X: petCX, Y: petCY}, petRect, bodyRect, menuCardRect)
 	if opened != 0 {
-		t.Fatalf("expected menu not to open on pointer down, opened=%d", opened)
+		t.Fatalf("expected menu not to open on pointer press, opened=%d", opened)
 	}
 
-	// 2) Right-button UP triggers menu open cleanly
-	app.observePointer(ui.InputEvent{Kind: ui.InputPointerUp, Button: 1, X: petCX + 2, Y: petCY + 2}, petRect, bodyRect, menuCardRect)
+	// 2) Right-button RELEASE triggers menu open cleanly
+	app.observePointer(ui.PointerEvent{Kind: ui.PointerRelease, Button: 1, X: petCX + 2, Y: petCY + 2}, petRect, bodyRect, menuCardRect)
 	if opened != 1 || openX != petCX+2 || openY != petCY+2 {
-		t.Fatalf("expected menu to open once on pointer up, got opened=%d (%.0f,%.0f)", opened, openX, openY)
+		t.Fatalf("expected menu to open once on pointer release, got opened=%d (%.0f,%.0f)", opened, openX, openY)
 	}
 
-	// 3) Canceled right-button release must NOT open menu
-	app.observePointer(ui.InputEvent{Kind: ui.InputPointerDown, Button: 1, X: petCX, Y: petCY}, petRect, bodyRect, menuCardRect)
-	app.observePointer(ui.InputEvent{Kind: ui.InputPointerUp, Button: 1, X: petCX, Y: petCY, Canceled: true}, petRect, bodyRect, menuCardRect)
+	// 3) Canceled right-button press must NOT open menu
+	app.observePointer(ui.PointerEvent{Kind: ui.PointerPress, Button: 1, X: petCX, Y: petCY}, petRect, bodyRect, menuCardRect)
+	app.observePointer(ui.PointerEvent{Kind: ui.PointerCancel, Button: 1, X: petCX, Y: petCY}, petRect, bodyRect, menuCardRect)
 	if opened != 1 {
 		t.Fatalf("canceled right click should not open menu, opened=%d", opened)
 	}
 
 	// 4) Left-click inside menu card keeps menu open; left-click on Zero closes it
-	app.observePointer(ui.InputEvent{Kind: ui.InputPointerDown, Button: 0, Clicks: 1, X: menuCardRect.X + 40, Y: menuCardRect.Y + 40}, petRect, bodyRect, menuCardRect)
+	app.observePointer(ui.PointerEvent{Kind: ui.PointerPress, Button: 0, Clicks: 1, X: menuCardRect.X + 40, Y: menuCardRect.Y + 40}, petRect, bodyRect, menuCardRect)
 	if !app.menuOpen {
 		t.Fatal("left-click inside menu card must not close menu via observePointer")
 	}
-	app.observePointer(ui.InputEvent{Kind: ui.InputPointerDown, Button: 0, Clicks: 1, X: petCX, Y: petCY}, petRect, bodyRect, menuCardRect)
+	app.observePointer(ui.PointerEvent{Kind: ui.PointerPress, Button: 0, Clicks: 1, X: petCX, Y: petCY}, petRect, bodyRect, menuCardRect)
 	if app.menuOpen {
-		t.Fatal("expected left-click down on pet to close open right-click menu")
+		t.Fatal("expected left-click press on pet to close open right-click menu")
 	}
 }
 
@@ -1220,9 +1221,9 @@ func TestRendererDrawSmoothIntermediateSize(t *testing.T) {
 	frame := anim.Step(1.0 / 30.0)
 	solver.Solve(frame.Pose, 1.0/30.0, frame.FX)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Box(c).Size(276, 276).Background(ui.Transparent).Draw(func(p *ui.Painter, _ ui.Rect) {
+	tt := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(s.Transparent))
+		ui.Box().Style(s.Width(276), s.Height(276), s.Background(s.Transparent)).Draw(func(p *ui.Painter, _ ui.Rect) {
 			dst := ui.Rect{X: 40, Y: 40, W: 196.5, H: 196.5}
 			renderer.DrawSmooth(p, dst, solver, frame, true)
 		})
@@ -1469,5 +1470,147 @@ func TestPollOnceStaleTrackLyricsNotCommitted(t *testing.T) {
 	app.mu.Unlock()
 	if gotID != "song-new" || len(gotLyrics) != 0 || gotHasTag {
 		t.Fatalf("stale lyrics/tags overwrote newer track: songID=%q lyrics=%v hasTag=%v", gotID, gotLyrics, gotHasTag)
+	}
+}
+
+func TestBodyTapPokeMenuCloseNoAccidentalPokeDoubleClickAndRightClick(t *testing.T) {
+	stepExpr := func(app *PetApp) string {
+		var expr string
+		for i := 0; i < 6; i++ {
+			expr = app.animator.Step(0.03).Expression
+		}
+		return expr
+	}
+
+	// 1) Closing right-click menu by left-clicking body must NOT arm bodyTrack or trigger Poke.
+	t.Run("closing_menu_does_not_poke", func(t *testing.T) {
+		app := loadTestPetApp(t)
+		tt := ui.NewTester(app.view, float32(petCanvasW), float32(petCanvasH))
+		tt.Frame()
+
+		_, _, petX, petY, petSize := app.windowDims()
+		bodyPt := ui.Point{X: petX + petSize*0.5, Y: petY + petSize*0.72}
+
+		app.openOrToggleMenuAt(0, 0)
+		tt.Frame()
+		if !app.menuOpen {
+			t.Fatal("expected menu to be open")
+		}
+
+		tt.PressButton(bodyPt, 0, 1)
+		tt.Advance(40 * time.Millisecond)
+		tt.ReleaseButton(bodyPt, 0)
+		tt.Frame()
+
+		if app.menuOpen {
+			t.Fatal("expected left-click on body to close menu")
+		}
+		if app.bodyTrack.active {
+			t.Fatal("closing menu must not leave bodyTrack active")
+		}
+		if expr := stepExpr(app); expr == "surprised" {
+			t.Fatalf("closing menu must not trigger Poke (expression=%q)", expr)
+		}
+	})
+
+	// 2) Short left-tap on DragWindow body triggers Poke, while drag (>8px) does NOT.
+	t.Run("body_light_tap_pokes_and_drag_does_not", func(t *testing.T) {
+		app := loadTestPetApp(t)
+		tt := ui.NewTester(app.view, float32(petCanvasW), float32(petCanvasH))
+		tt.Frame()
+
+		_, _, petX, petY, petSize := app.windowDims()
+		bodyPt := ui.Point{X: petX + petSize*0.5, Y: petY + petSize*0.72}
+
+		// Dragging >8px must NOT poke.
+		tt.PressButton(bodyPt, 0, 1)
+		tt.Advance(40 * time.Millisecond)
+		tt.MoveTo(ui.Point{X: bodyPt.X + 20, Y: bodyPt.Y + 4})
+		tt.ReleaseButton(ui.Point{X: bodyPt.X + 20, Y: bodyPt.Y + 4}, 0)
+		tt.Frame()
+		if expr := stepExpr(app); expr == "surprised" {
+			t.Fatalf("dragging body >8px must not trigger Poke (expression=%q)", expr)
+		}
+
+		// Short tap (<8px, <400ms) on DragWindow body MUST trigger Poke.
+		tt.PressButton(bodyPt, 0, 1)
+		tt.Advance(60 * time.Millisecond)
+		tt.ReleaseButton(ui.Point{X: bodyPt.X + 2, Y: bodyPt.Y + 1}, 0)
+		tt.Frame()
+		if expr := stepExpr(app); expr != "surprised" {
+			t.Fatalf("expected short body tap to trigger Poke (surprised), got %q", expr)
+		}
+	})
+
+	// 3) Double-click on DragWindow body launches TUI; right-click opens menu cleanly.
+	t.Run("body_double_click_tui_and_right_click_menu", func(t *testing.T) {
+		app := loadTestPetApp(t)
+		tuiLaunched := 0
+		menuOpened := 0
+		app.onLaunchTUI = func() { tuiLaunched++ }
+		app.onOpenMenu = func(_, _ float32) {
+			menuOpened++
+			app.menuOpen = true
+		}
+
+		tt := ui.NewTester(app.view, float32(petCanvasW), float32(petCanvasH))
+		tt.Frame()
+
+		_, _, petX, petY, petSize := app.windowDims()
+		bodyPt := ui.Point{X: petX + petSize*0.5, Y: petY + petSize*0.72}
+
+		// Double-click (clicks=2) triggers OnWindowDoubleClick -> launchTUI.
+		tt.PressButton(bodyPt, 0, 2)
+		tt.ReleaseButton(bodyPt, 0)
+		tt.Frame()
+		if tuiLaunched != 1 {
+			t.Fatalf("expected double-click on body to launch TUI once, got %d", tuiLaunched)
+		}
+
+		// Right-click on DragWindow body still bubbles to root and opens menu on release.
+		tt.RightClickAt(bodyPt)
+		tt.Frame()
+		if menuOpened != 1 {
+			t.Fatalf("expected right-click on body to open menu once, got %d", menuOpened)
+		}
+	})
+}
+
+func TestStartupPositionReapplyGuard(t *testing.T) {
+	app := loadTestPetApp(t)
+
+	// Native Wayland / non-X11 backend must never re-apply SetPosition after map.
+	t.Setenv("GDK_BACKEND", "wayland")
+	if app.shouldReapplyStartupPosition(true) {
+		t.Fatal("expected shouldReapplyStartupPosition=false on GDK_BACKEND=wayland")
+	}
+
+	t.Setenv("GDK_BACKEND", "")
+	if app.shouldReapplyStartupPosition(true) {
+		t.Fatal("expected shouldReapplyStartupPosition=false when GDK_BACKEND is unset")
+	}
+
+	// XWayland (GDK_BACKEND=x11) allows re-apply only while hasRestore && user has not dragged/moved.
+	t.Setenv("GDK_BACKEND", "x11")
+	if app.shouldReapplyStartupPosition(false) {
+		t.Fatal("expected shouldReapplyStartupPosition=false when hasRestore=false")
+	}
+	if !app.shouldReapplyStartupPosition(true) {
+		t.Fatal("expected shouldReapplyStartupPosition=true on GDK_BACKEND=x11 before user move")
+	}
+
+	// Once the user starts dragging/interacting with the pet body, never yank it back.
+	_, _, petX, petY, petSize := app.windowDims()
+	petRect := ui.Rect{X: petX, Y: petY, W: petSize, H: petSize}
+	bodyRect := ui.Rect{X: petX, Y: petY + petSize*0.48, W: petSize, H: petSize * 0.52}
+	app.observeBodyTap(ui.InputEvent{
+		Kind:   ui.InputPointerDown,
+		Button: 0,
+		Clicks: 1,
+		X:      bodyRect.X + bodyRect.W*0.5,
+		Y:      bodyRect.Y + bodyRect.H*0.5,
+	}, time.Now(), petRect, bodyRect)
+	if app.shouldReapplyStartupPosition(true) {
+		t.Fatal("expected shouldReapplyStartupPosition=false once user interacted/dragged pet")
 	}
 }

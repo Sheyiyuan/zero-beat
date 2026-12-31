@@ -62,52 +62,33 @@ func (m Mat2D) ScaleTranslation(s float64) Mat2D {
 	return Mat2D{m[0], m[1], m[2], m[3], m[4] * s, m[5] * s}
 }
 
-// ToUITransform decomposes an invertible 2D affine matrix into an exact ui.Transform
-// via QR decomposition: Scaling(sx, sy) -> Skewing(skewXDeg, 0) -> Rotation(rotDeg) -> Translation(e, f).
-func (m Mat2D) ToUITransform() (ui.Transform, bool) {
+// ToUITransform validates an invertible 2D affine matrix and converts it directly
+// into an exact projective ui.Matrix: (x, y) -> (A*x + C*y + X, B*x + D*y + Y).
+func (m Mat2D) ToUITransform() (ui.Matrix, bool) {
 	a, b, c, d, e, f := m[0], m[1], m[2], m[3], m[4], m[5]
 	if math.IsNaN(e) || math.IsInf(e, 0) || math.IsNaN(f) || math.IsInf(f, 0) {
-		return ui.Transform{}, false
+		return ui.Matrix{}, false
 	}
 	sx := math.Hypot(a, b)
 	if sx < 1e-6 || math.IsNaN(sx) || math.IsInf(sx, 0) {
-		return ui.Transform{}, false
+		return ui.Matrix{}, false
 	}
 	cosT := a / sx
 	sinT := b / sx
-	rotDeg := math.Atan2(b, a) * 180.0 / math.Pi
 	k := c*cosT + d*sinT
 	sy := -c*sinT + d*cosT
 	if math.Abs(sy) < 1e-6 || math.IsNaN(sy) || math.IsInf(sy, 0) || math.IsNaN(k) || math.IsInf(k, 0) {
-		return ui.Transform{}, false
+		return ui.Matrix{}, false
 	}
 
-	var t ui.Transform
-	hasT := false
-	apply := func(next ui.Transform) {
-		if !hasT {
-			t = next
-			hasT = true
-		} else {
-			t = t.Then(next)
-		}
-	}
-
-	if math.Abs(sx-1) > 1e-5 || math.Abs(sy-1) > 1e-5 {
-		apply(ui.Scaling(float32(sx), float32(sy)))
-	}
-	shear := k / sy
-	if math.Abs(shear) > 1e-5 {
-		skewXDeg := math.Atan(shear) * 180.0 / math.Pi
-		apply(ui.Skewing(float32(skewXDeg), 0))
-	}
-	if math.Abs(rotDeg) > 1e-5 {
-		apply(ui.Rotation(float32(rotDeg)))
-	}
-	if math.Abs(e) > 1e-5 || math.Abs(f) > 1e-5 {
-		apply(ui.Translation(float32(e), float32(f)))
-	}
-	return t, true
+	return ui.Matrix{
+		A: float32(a),
+		B: float32(b),
+		C: float32(c),
+		D: float32(d),
+		X: float32(e),
+		Y: float32(f),
+	}, true
 }
 
 // Clamp restricts v to [lo, hi], returning lo if v is NaN.

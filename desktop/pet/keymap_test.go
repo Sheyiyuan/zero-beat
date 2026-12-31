@@ -16,29 +16,29 @@ func TestDefaultPetKeymapMatchesTUIDefaults(t *testing.T) {
 
 	cases := []struct {
 		name string
-		ev   ui.InputEvent
+		ev   ui.KeyEvent
 		want PetAction
 	}{
-		{"play_pause", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeySpace}, ActionPlayPause},
-		{"next", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyBracketRight}, ActionNext},
-		{"previous", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyBracketLeft}, ActionPrevious},
-		{"restart", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyHome}, ActionRestart},
-		{"seek_back_1", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyX}, ActionSeekBack1},
-		{"seek_back_5", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyX, Mods: ui.Shift}, ActionSeekBack5},
-		{"seek_fwd_5", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyV}, ActionSeekFwd5},
-		{"seek_fwd_10", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyV, Mods: ui.Shift}, ActionSeekFwd10},
-		{"volume_down", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyMinus}, ActionVolumeDown},
-		{"volume_up_equal", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEqual}, ActionVolumeUp},
-		// On Linux GTK3, shifted punctuation arrives as KeyUnknown + PhysicalKey + Shift
-		{"volume_up_plus_raw", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, PhysicalKey: ui.KeyEqual, Mods: ui.Shift}, ActionVolumeUp},
-		{"comp_down", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyComma}, ActionCompDown},
-		{"comp_up", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyPeriod}, ActionCompUp},
-		{"song_comp_down", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeySemicolon}, ActionSongCompDown},
-		{"song_comp_up", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyQuote}, ActionSongCompUp},
-		{"mode", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyP}, ActionMode},
-		{"mute", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyM}, ActionMute},
-		{"like_track_raw", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, PhysicalKey: ui.Key8, Mods: ui.Shift}, ActionLikeTrack},
-		{"fm_trash_raw", ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, PhysicalKey: ui.Key1, Mods: ui.Shift}, ActionFMTrash},
+		{"play_pause", ui.KeyEvent{Key: ui.KeySpace}, ActionPlayPause},
+		{"next", ui.KeyEvent{Key: ui.KeyBracketRight}, ActionNext},
+		{"previous", ui.KeyEvent{Key: ui.KeyBracketLeft}, ActionPrevious},
+		{"restart", ui.KeyEvent{Key: ui.KeyHome}, ActionRestart},
+		{"seek_back_1", ui.KeyEvent{Key: ui.KeyX}, ActionSeekBack1},
+		{"seek_back_5", ui.KeyEvent{Key: ui.KeyX, Mods: ui.Shift}, ActionSeekBack5},
+		{"seek_fwd_5", ui.KeyEvent{Key: ui.KeyV}, ActionSeekFwd5},
+		{"seek_fwd_10", ui.KeyEvent{Key: ui.KeyV, Mods: ui.Shift}, ActionSeekFwd10},
+		{"volume_down", ui.KeyEvent{Key: ui.KeyMinus}, ActionVolumeDown},
+		{"volume_up_equal", ui.KeyEvent{Key: ui.KeyEqual}, ActionVolumeUp},
+		// Shifted punctuation may arrive as KeyUnknown + Physical + Shift
+		{"volume_up_plus_raw", ui.KeyEvent{Key: ui.KeyUnknown, Physical: ui.KeyEqual, Mods: ui.Shift}, ActionVolumeUp},
+		{"comp_down", ui.KeyEvent{Key: ui.KeyComma}, ActionCompDown},
+		{"comp_up", ui.KeyEvent{Key: ui.KeyPeriod}, ActionCompUp},
+		{"song_comp_down", ui.KeyEvent{Key: ui.KeySemicolon}, ActionSongCompDown},
+		{"song_comp_up", ui.KeyEvent{Key: ui.KeyQuote}, ActionSongCompUp},
+		{"mode", ui.KeyEvent{Key: ui.KeyP}, ActionMode},
+		{"mute", ui.KeyEvent{Key: ui.KeyM}, ActionMute},
+		{"like_track_raw", ui.KeyEvent{Key: ui.KeyUnknown, Physical: ui.Key8, Mods: ui.Shift}, ActionLikeTrack},
+		{"fm_trash_raw", ui.KeyEvent{Key: ui.KeyUnknown, Physical: ui.Key1, Mods: ui.Shift}, ActionFMTrash},
 	}
 
 	for _, tc := range cases {
@@ -49,7 +49,7 @@ func TestDefaultPetKeymapMatchesTUIDefaults(t *testing.T) {
 	}
 
 	// Extra modifiers must not trigger plain single-key bindings
-	if act, ok := km.Match(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyM, Mods: ui.Ctrl}); ok {
+	if act, ok := km.Match(ui.KeyEvent{Key: ui.KeyM, Mods: ui.Ctrl}); ok {
 		t.Fatalf("ctrl+m should not match plain mute, got %q", act)
 	}
 }
@@ -60,7 +60,7 @@ func TestKeymapTOMLOverridesConflictAndHotReload(t *testing.T) {
 
 	// 1) Missing file -> seamlessly loads defaults
 	km := LoadPetKeymap(path)
-	if act, ok := km.Match(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyBracketRight}); !ok || act != ActionNext {
+	if act, ok := km.Match(ui.KeyEvent{Key: ui.KeyBracketRight}); !ok || act != ActionNext {
 		t.Fatalf("missing keymap.toml should use default ']' for next, got (%q, %v)", act, ok)
 	}
 
@@ -83,23 +83,23 @@ volume_up = [
 	km.lastChecked = time.Time{} // bypass 1.5s stat throttle in test
 	km.ReloadIfChanged()
 
-	if act, ok := km.Match(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyN, Mods: ui.Ctrl}); !ok || act != ActionNext {
+	if act, ok := km.Match(ui.KeyEvent{Key: ui.KeyN, Mods: ui.Ctrl}); !ok || act != ActionNext {
 		t.Fatalf("expected ctrl+n -> next, got (%q, %v)", act, ok)
 	}
-	if act, ok := km.Match(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyRight}); !ok || act != ActionNext {
+	if act, ok := km.Match(ui.KeyEvent{Key: ui.KeyRight}); !ok || act != ActionNext {
 		t.Fatalf("expected right -> next, got (%q, %v)", act, ok)
 	}
-	if act, ok := km.Match(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyBracketLeft}); ok {
+	if act, ok := km.Match(ui.KeyEvent{Key: ui.KeyBracketLeft}); ok {
 		t.Fatalf("disabled previous '[' should not match, got %q", act)
 	}
-	if act, ok := km.Match(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyM}); ok {
+	if act, ok := km.Match(ui.KeyEvent{Key: ui.KeyM}); ok {
 		t.Fatalf("default mute 'm' stolen by local_search should be disabled, got %q", act)
 	}
-	if act, ok := km.Match(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUp}); !ok || act != ActionVolumeUp {
+	if act, ok := km.Match(ui.KeyEvent{Key: ui.KeyUp}); !ok || act != ActionVolumeUp {
 		t.Fatalf("expected up -> volume_up, got (%q, %v)", act, ok)
 	}
 	// Untouched actions stay on TUI defaults
-	if act, ok := km.Match(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeySpace}); !ok || act != ActionPlayPause {
+	if act, ok := km.Match(ui.KeyEvent{Key: ui.KeySpace}); !ok || act != ActionPlayPause {
 		t.Fatalf("unspecified play_pause should remain space, got (%q, %v)", act, ok)
 	}
 
@@ -112,7 +112,7 @@ volume_up = [
 	_ = os.Chtimes(path, future, future)
 	km.lastChecked = time.Time{}
 	km.ReloadIfChanged()
-	if act, ok := km.Match(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyBracketRight}); !ok || act != ActionNext {
+	if act, ok := km.Match(ui.KeyEvent{Key: ui.KeyBracketRight}); !ok || act != ActionNext {
 		t.Fatalf("invalid keymap.toml should fall back to defaults, got (%q, %v)", act, ok)
 	}
 }
@@ -136,7 +136,7 @@ func TestPetAppKeyboardShortcutsExecution(t *testing.T) {
 	app.mu.Unlock()
 
 	// Volume up (+) via shifted raw key
-	if !app.handleKeyDown(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyUnknown, PhysicalKey: ui.KeyEqual, Mods: ui.Shift}) {
+	if !app.handleKeyDown(ui.KeyEvent{Key: ui.KeyUnknown, Physical: ui.KeyEqual, Mods: ui.Shift}) {
 		t.Fatal("expected '+' to be handled")
 	}
 	app.mu.Lock()
@@ -147,7 +147,7 @@ func TestPetAppKeyboardShortcutsExecution(t *testing.T) {
 	}
 
 	// Global volume compensation up (.) and down (,)
-	if !app.handleKeyDown(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyPeriod}) {
+	if !app.handleKeyDown(ui.KeyEvent{Key: ui.KeyPeriod}) {
 		t.Fatal("expected '.' to adjust global comp_db")
 	}
 	app.mu.Lock()
@@ -159,7 +159,7 @@ func TestPetAppKeyboardShortcutsExecution(t *testing.T) {
 	}
 
 	// Per-song volume compensation down (;)
-	if !app.handleKeyDown(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeySemicolon}) {
+	if !app.handleKeyDown(ui.KeyEvent{Key: ui.KeySemicolon}) {
 		t.Fatal("expected ';' to adjust song_comp_db")
 	}
 	app.mu.Lock()
@@ -171,7 +171,7 @@ func TestPetAppKeyboardShortcutsExecution(t *testing.T) {
 	}
 
 	// Seek forward 5s (v) and back 5s (X = Shift+x)
-	if !app.handleKeyDown(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyV}) {
+	if !app.handleKeyDown(ui.KeyEvent{Key: ui.KeyV}) {
 		t.Fatal("expected 'v' to seek +5s")
 	}
 	app.mu.Lock()
@@ -180,7 +180,7 @@ func TestPetAppKeyboardShortcutsExecution(t *testing.T) {
 	if posAfterFwd < 34500 || posAfterFwd > 36000 {
 		t.Fatalf("expected ~35000ms after seek +5s, got %d", posAfterFwd)
 	}
-	if !app.handleKeyDown(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyX, Mods: ui.Shift}) {
+	if !app.handleKeyDown(ui.KeyEvent{Key: ui.KeyX, Mods: ui.Shift}) {
 		t.Fatal("expected 'X' to seek -5s")
 	}
 	app.mu.Lock()
@@ -191,7 +191,7 @@ func TestPetAppKeyboardShortcutsExecution(t *testing.T) {
 	}
 
 	// Mute (m) toggles muted state, and key-repeat on mute must NOT toggle back!
-	if !app.handleKeyDown(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyM}) {
+	if !app.handleKeyDown(ui.KeyEvent{Key: ui.KeyM}) {
 		t.Fatal("expected 'm' to mute")
 	}
 	app.mu.Lock()
@@ -200,7 +200,7 @@ func TestPetAppKeyboardShortcutsExecution(t *testing.T) {
 	if !muted1 {
 		t.Fatal("expected Muted=true after 'm'")
 	}
-	if !app.handleKeyDown(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyM, Repeat: true}) {
+	if !app.handleKeyDown(ui.KeyEvent{Key: ui.KeyM, Repeat: true}) {
 		t.Fatal("expected repeated 'm' to be consumed cleanly")
 	}
 	app.mu.Lock()
@@ -211,7 +211,7 @@ func TestPetAppKeyboardShortcutsExecution(t *testing.T) {
 	}
 
 	// Play mode (p) cycles ordered -> list_loop
-	if !app.handleKeyDown(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyP}) {
+	if !app.handleKeyDown(ui.KeyEvent{Key: ui.KeyP}) {
 		t.Fatal("expected 'p' to cycle play mode")
 	}
 	app.mu.Lock()
@@ -229,7 +229,7 @@ func TestKeymapChordOverridesAliasesDuplicatesAndNonASCII(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParsePetKeymap(shift+x) failed: %v", err)
 		}
-		act, ok := km.Match(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyX, Mods: ui.Shift})
+		act, ok := km.Match(ui.KeyEvent{Key: ui.KeyX, Mods: ui.Shift})
 		if !ok || act != ActionNext {
 			t.Fatalf("iter %d: Shift+X matched (%q, %v), want (%q, true)", i, act, ok, ActionNext)
 		}
@@ -281,7 +281,7 @@ func TestKeymapChordOverridesAliasesDuplicatesAndNonASCII(t *testing.T) {
 	}
 	_ = os.Chtimes(path, fixedTime, fixedTime)
 	hot := LoadPetKeymap(path)
-	if act, ok := hot.Match(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyN, Mods: ui.Ctrl}); !ok || act != ActionNext {
+	if act, ok := hot.Match(ui.KeyEvent{Key: ui.KeyN, Mods: ui.Ctrl}); !ok || act != ActionNext {
 		t.Fatalf("initial ctrl+n match = (%q, %v), want next", act, ok)
 	}
 
@@ -292,7 +292,7 @@ func TestKeymapChordOverridesAliasesDuplicatesAndNonASCII(t *testing.T) {
 	_ = os.Chtimes(path, fixedTime, fixedTime)
 	hot.lastChecked = time.Time{}
 	hot.ReloadIfChanged()
-	if act, ok := hot.Match(ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyK, Mods: ui.Ctrl}); !ok || act != ActionNext {
+	if act, ok := hot.Match(ui.KeyEvent{Key: ui.KeyK, Mods: ui.Ctrl}); !ok || act != ActionNext {
 		t.Fatalf("same-mtime size-changed reload did not pick up ctrl+k: (%q, %v)", act, ok)
 	}
 }

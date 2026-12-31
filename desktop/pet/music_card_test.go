@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -509,9 +510,9 @@ func TestMusicCardRendererHeadlessAndCoverDecode(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var renderer MusicCardRenderer
 			var drawn ui.Rect
-			tt := ui.NewTester(func(c *ui.Context) {
-				c.Root().Background(ui.Transparent)
-				ui.Box(c).Size(cardWinW, cardWinH).Background(ui.Transparent).Draw(func(p *ui.Painter, _ ui.Rect) {
+			tt := ui.NewTester(func() {
+				ui.Current().Root().Style(s.Background(s.Transparent))
+				ui.Box().Style(s.Width(float32(cardWinW)), s.Height(float32(cardWinH)), s.Background(s.Transparent)).Draw(func(p *ui.Painter, _ ui.Rect) {
 					drawn = renderer.Draw(p, tc.params)
 				})
 			}, cardWinW, cardWinH)
@@ -562,18 +563,18 @@ func TestMusicCardOverlayPointerDownClicksPreservedOnPointerUp(t *testing.T) {
 	defer ov.clicks.Cancel()
 	ov.ShowTrack(MusicCardTrack{SongID: "s1", Title: "Demo"})
 
-	// On Linux GTK3, mygo reports Clicks=1/2 on InputPointerDown and Clicks=0 on InputPointerUp.
-	if !ov.handlePointerInput(ui.InputEvent{Kind: ui.InputPointerDown, Button: 0, Clicks: 1}) {
-		t.Fatal("expected first pointer down handled")
+	// Preserve click counts from PointerPress when PointerRelease reports Clicks=0.
+	if !ov.handlePointerInput(ui.PointerEvent{Kind: ui.PointerPress, Button: 0, Clicks: 1}) {
+		t.Fatal("expected first pointer press handled")
 	}
-	if !ov.handlePointerInput(ui.InputEvent{Kind: ui.InputPointerUp, Button: 0, Clicks: 0}) {
-		t.Fatal("expected first pointer up handled")
+	if !ov.handlePointerInput(ui.PointerEvent{Kind: ui.PointerRelease, Button: 0, Clicks: 0}) {
+		t.Fatal("expected first pointer release handled")
 	}
-	if !ov.handlePointerInput(ui.InputEvent{Kind: ui.InputPointerDown, Button: 0, Clicks: 2}) {
-		t.Fatal("expected second pointer down handled")
+	if !ov.handlePointerInput(ui.PointerEvent{Kind: ui.PointerPress, Button: 0, Clicks: 2}) {
+		t.Fatal("expected second pointer press handled")
 	}
-	if !ov.handlePointerInput(ui.InputEvent{Kind: ui.InputPointerUp, Button: 0, Clicks: 0}) {
-		t.Fatal("expected second pointer up handled")
+	if !ov.handlePointerInput(ui.PointerEvent{Kind: ui.PointerRelease, Button: 0, Clicks: 0}) {
+		t.Fatal("expected second pointer release handled")
 	}
 
 	mu.Lock()
@@ -590,5 +591,119 @@ func TestMusicCardOverlayPointerDownClicksPreservedOnPointerUp(t *testing.T) {
 	defer mu.Unlock()
 	if len(got) != 1 {
 		t.Fatalf("expected closed overlay to suppress actions, got %v", got)
+	}
+}
+
+func TestMusicCardWindowOptionsLayerAnchorAndDisableFocus(t *testing.T) {
+	disp := mygo.Display{
+		ID:       42,
+		Label:    "DP-1",
+		Primary:  true,
+		Bounds:   mygo.Rectangle{X: 0, Y: 0, Width: 2560, Height: 1440},
+		WorkArea: mygo.Rectangle{X: 0, Y: 0, Width: 2560, Height: 1400},
+	}
+
+	cases := []struct {
+		corner      string
+		wantAnchor  mygo.LayerAnchor
+		wantMargins [4]int
+	}{
+		{MusicCardCornerTopLeft, mygo.AnchorTop | mygo.AnchorLeft, [4]int{cardEdgePadY, 0, 0, cardEdgePadX}},
+		{MusicCardCornerTopRight, mygo.AnchorTop | mygo.AnchorRight, [4]int{cardEdgePadY, cardEdgePadX, 0, 0}},
+		{MusicCardCornerBottomLeft, mygo.AnchorBottom | mygo.AnchorLeft, [4]int{0, 0, cardEdgePadY, cardEdgePadX}},
+		{MusicCardCornerBottomRight, mygo.AnchorBottom | mygo.AnchorRight, [4]int{0, cardEdgePadX, cardEdgePadY, 0}},
+	}
+	for _, tc := range cases {
+		cfg := DefaultConfig()
+		cfg.MusicCardCorner = tc.corner
+		opts := buildMusicCardWindowOptions(cfg, disp, true, mygo.Point{X: 10, Y: 20}, true, nil)
+		if !opts.DisableFocus {
+			t.Fatalf("%s: expected DisableFocus=true", tc.corner)
+		}
+		if opts.LayerAnchor != tc.wantAnchor {
+			t.Fatalf("%s: LayerAnchor = %v, want %v", tc.corner, opts.LayerAnchor, tc.wantAnchor)
+		}
+		if opts.LayerExclusiveZone == nil || *opts.LayerExclusiveZone != 0 {
+			t.Fatalf("%s: expected LayerExclusiveZone=0, got %v", tc.corner, opts.LayerExclusiveZone)
+		}
+		if opts.LayerMargins != tc.wantMargins {
+			t.Fatalf("%s: LayerMargins = %v, want %v", tc.corner, opts.LayerMargins, tc.wantMargins)
+		}
+		if opts.LayerDisplayID == nil || *opts.LayerDisplayID != 42 {
+			t.Fatalf("%s: expected LayerDisplayID=42, got %v", tc.corner, opts.LayerDisplayID)
+		}
+	}
+}
+
+func TestMusicCardOverlayRebuildStateResetAndViewMount(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.MusicCardClick = MusicCardActionTogglePlay
+	ov := NewMusicCardOverlay(cfg, nil, nil)
+	defer ov.Close()
+
+	// Mount initial view at winGen=1 while hidden.
+	ov.mu.Lock()
+	ov.winGen = 1
+	ov.pressActive = true
+	ov.pressClicks = 2
+	ov.shownOnce = true
+	v := true
+	ov.lastClickThru = &v
+	ov.lastInputKey = "card"
+	ov.mu.Unlock()
+
+	tt1 := ui.NewTester(func() { ov.viewForGen(1) }, cardWinW, cardWinH)
+	tt1.Frame()
+
+	ov.mu.Lock()
+	if !ov.rootEl.Valid() || ov.cursorSig == nil {
+		ov.mu.Unlock()
+		t.Fatal("expected viewForGen(1) to bind rootEl and cursorSig")
+	}
+	// Simulate corner rebuild resetting UI state and advancing winGen to 2.
+	ov.winGen = 2
+	ov.resetWindowUIStateLocked()
+	if ov.rootEl.Valid() || ov.cursorSig != nil || ov.pressActive || ov.pressClicks != 0 || ov.shownOnce || ov.lastClickThru != nil || ov.lastInputKey != "" {
+		ov.mu.Unlock()
+		t.Fatalf("resetWindowUIStateLocked left stale state: rootValid=%v cursorSig=%v press=%v clicks=%d shown=%v clickThru=%v inputKey=%q",
+			ov.rootEl.Valid(), ov.cursorSig != nil, ov.pressActive, ov.pressClicks, ov.shownOnce, ov.lastClickThru, ov.lastInputKey)
+	}
+	ov.mu.Unlock()
+
+	// A late/stale mount from winGen=1 must NOT clobber winGen=2 state.
+	ttStale := ui.NewTester(func() { ov.viewForGen(1) }, cardWinW, cardWinH)
+	ttStale.Frame()
+	ov.mu.Lock()
+	if ov.rootEl.Valid() || ov.cursorSig != nil {
+		ov.mu.Unlock()
+		t.Fatal("stale viewForGen(1) must not overwrite state after winGen advanced to 2")
+	}
+	ov.mu.Unlock()
+
+	// Show track before newWin's view mounts, then mount viewForGen(2):
+	// view must bind fresh rootEl/cursorSig and paint the visible card on frame.
+	ov.ShowTrack(MusicCardTrack{SongID: "s-rebuild", Title: "Rebuilt Corner", Artist: "Zero Beat"})
+	tt2 := ui.NewTester(func() { ov.viewForGen(2) }, cardWinW, cardWinH)
+	tt2.Advance(200 * time.Millisecond)
+
+	ov.mu.Lock()
+	rootValid := ov.rootEl.Valid()
+	curSig := ov.cursorSig
+	ov.mu.Unlock()
+	if !rootValid || curSig == nil || curSig.Get() != s.CursorPointer {
+		t.Fatalf("expected fresh mount at winGen=2 with pointer cursor, rootValid=%v curSig=%v", rootValid, curSig)
+	}
+
+	img := tt2.Image()
+	opaque := 0
+	for y := 0; y < img.Bounds().Dy(); y++ {
+		for x := 0; x < img.Bounds().Dx(); x++ {
+			if img.RGBAAt(x, y).A > 150 {
+				opaque++
+			}
+		}
+	}
+	if opaque < 10000 {
+		t.Fatalf("expected visible painted card after rebuilding & mounting view, got %d opaque pixels", opaque)
 	}
 }

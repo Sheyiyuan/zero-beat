@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -32,9 +33,29 @@ const (
 	bubbleSubGap   float32 = 3.0
 )
 
+type uiFont struct {
+	Size       float32
+	Weight     int
+	LineHeight float32
+}
+
+func (f uiFont) attr() s.Attr {
+	attrs := make([]s.Attr, 0, 3)
+	if f.Size > 0 {
+		attrs = append(attrs, s.FontSize(f.Size))
+	}
+	if f.Weight > 0 {
+		attrs = append(attrs, s.FontWeight(s.Weight(f.Weight)))
+	}
+	if f.LineHeight > 0 {
+		attrs = append(attrs, s.LineHeight(f.LineHeight))
+	}
+	return s.Of(attrs...)
+}
+
 var (
-	bubbleMainFont = ui.Font{Size: 12.5, Weight: 600, LineHeight: 1.28}
-	bubbleSubFont  = ui.Font{Size: 10.0, Weight: 400, LineHeight: 1.22}
+	bubbleMainFont = uiFont{Size: 12.5, Weight: 600, LineHeight: 1.28}
+	bubbleSubFont  = uiFont{Size: 10.0, Weight: 400, LineHeight: 1.22}
 )
 
 // normalizeBubbleText collapses embedded newlines/tabs/runs of whitespace into single spaces
@@ -48,13 +69,14 @@ func normalizeBubbleText(s string) string {
 
 // shapeSingleLineEllipsis shapes text strictly on a single line (Width: 0) and truncates
 // by actual shaped pixel width with a trailing ellipsis ("…") if it exceeds maxW.
-func shapeSingleLineEllipsis(text string, font ui.Font, maxW float32) (lay *ui.TextLayout, w, h float32) {
+func shapeSingleLineEllipsis(text string, font uiFont, maxW float32) (lay *ui.TextLayout, w, h float32) {
 	if text == "" || maxW <= 0 {
 		return nil, 0, 0
 	}
-	shape := ui.TextShape{Width: 0, Align: ui.Start}
-	lay = ui.ShapeRichTextWith([]ui.Span{{Text: text}}, font, shape)
-	w, h = lay.Size()
+	shape := ui.TextShape{Width: 0, Align: s.Start}
+	fAttr := font.attr()
+	lay = ui.ShapeRichTextWith([]ui.Span{{Text: text}}, fAttr, shape)
+	w, h = lay.Width, lay.Height
 	if w <= maxW {
 		return lay, w, h
 	}
@@ -66,8 +88,8 @@ func shapeSingleLineEllipsis(text string, font ui.Font, maxW float32) (lay *ui.T
 	for lo < hi {
 		mid := (lo + hi + 1) / 2
 		cand := strings.TrimRight(string(runes[:mid]), " ·,，、") + "…"
-		l := ui.ShapeRichTextWith([]ui.Span{{Text: cand}}, font, shape)
-		cw, ch := l.Size()
+		l := ui.ShapeRichTextWith([]ui.Span{{Text: cand}}, fAttr, shape)
+		cw, ch := l.Width, l.Height
 		if cw <= maxW {
 			bestLay, bestW, bestH = l, cw, ch
 			lo = mid
@@ -78,9 +100,8 @@ func shapeSingleLineEllipsis(text string, font ui.Font, maxW float32) (lay *ui.T
 	if bestLay != nil {
 		return bestLay, bestW, bestH
 	}
-	ell := ui.ShapeRichTextWith([]ui.Span{{Text: "…"}}, font, shape)
-	ew, eh := ell.Size()
-	return ell, ew, eh
+	ell := ui.ShapeRichTextWith([]ui.Span{{Text: "…"}}, fAttr, shape)
+	return ell, ell.Width, ell.Height
 }
 
 // shapeBoundedBalancedLines shapes text into at most maxLines lines within maxW:
@@ -89,7 +110,7 @@ func shapeSingleLineEllipsis(text string, font ui.Font, maxW float32) (lay *ui.T
 //     (preventing awkward 1-2 character orphan lines and hugging the bubble tightly around text).
 //   - If it exceeds maxLines, binary-searches the longest rune prefix + "…" that fits cleanly
 //     within maxLines so glyphs are never vertically clipped.
-func shapeBoundedBalancedLines(text string, font ui.Font, maxW float32, maxLines int) (lay *ui.TextLayout, wrapW, w, h float32) {
+func shapeBoundedBalancedLines(text string, font uiFont, maxW float32, maxLines int) (lay *ui.TextLayout, wrapW, w, h float32) {
 	if text == "" || maxW <= 0 {
 		return nil, 0, 0, 0
 	}
@@ -98,15 +119,16 @@ func shapeBoundedBalancedLines(text string, font ui.Font, maxW float32, maxLines
 		return l, 0, sw, sh
 	}
 
-	singleLay := ui.ShapeRichTextWith([]ui.Span{{Text: text}}, font, ui.TextShape{Width: 0, Align: ui.Start})
-	singleW, singleH := singleLay.Size()
+	fAttr := font.attr()
+	singleLay := ui.ShapeRichTextWith([]ui.Span{{Text: text}}, fAttr, ui.TextShape{Width: 0, Align: s.Start})
+	singleW, singleH := singleLay.Width, singleLay.Height
 	if singleW <= maxW || singleH <= 0 {
 		return singleLay, 0, singleW, singleH
 	}
 
 	maxAllowedH := singleH * (float32(maxLines) + 0.35)
-	fullLay := ui.ShapeRichTextWith([]ui.Span{{Text: text}}, font, ui.TextShape{Width: maxW, Align: ui.Center})
-	fullW, fullH := fullLay.Size()
+	fullLay := ui.ShapeRichTextWith([]ui.Span{{Text: text}}, fAttr, ui.TextShape{Width: maxW, Align: s.Center})
+	fullW, fullH := fullLay.Width, fullLay.Height
 
 	if fullH <= maxAllowedH {
 		lines := int(math.Round(float64(fullH / singleH)))
@@ -127,8 +149,8 @@ func shapeBoundedBalancedLines(text string, font ui.Font, maxW float32, maxLines
 		if lo < hi-4 {
 			for i := 0; i < 8; i++ {
 				mid := (lo + hi) * 0.5
-				cand := ui.ShapeRichTextWith([]ui.Span{{Text: text}}, font, ui.TextShape{Width: mid, Align: ui.Center})
-				cw, ch := cand.Size()
+				cand := ui.ShapeRichTextWith([]ui.Span{{Text: text}}, fAttr, ui.TextShape{Width: mid, Align: s.Center})
+				cw, ch := cand.Width, cand.Height
 				if ch <= targetMaxH {
 					bestW = mid
 					bestLay, bestActualW, bestActualH = cand, cw, ch
@@ -140,8 +162,8 @@ func shapeBoundedBalancedLines(text string, font ui.Font, maxW float32, maxLines
 			// Add tiny safety slack (<= maxW) so rounding never triggers an extra wrap.
 			slackW := min(maxW, bestW+2)
 			if slackW > bestW {
-				cand := ui.ShapeRichTextWith([]ui.Span{{Text: text}}, font, ui.TextShape{Width: slackW, Align: ui.Center})
-				cw, ch := cand.Size()
+				cand := ui.ShapeRichTextWith([]ui.Span{{Text: text}}, fAttr, ui.TextShape{Width: slackW, Align: s.Center})
+				cw, ch := cand.Width, cand.Height
 				if ch <= targetMaxH {
 					bestW = slackW
 					bestLay, bestActualW, bestActualH = cand, cw, ch
@@ -159,8 +181,8 @@ func shapeBoundedBalancedLines(text string, font ui.Font, maxW float32, maxLines
 	for lo < hi {
 		mid := (lo + hi + 1) / 2
 		cand := strings.TrimRight(string(runes[:mid]), " ·,，、") + "…"
-		l := ui.ShapeRichTextWith([]ui.Span{{Text: cand}}, font, ui.TextShape{Width: maxW, Align: ui.Center})
-		cw, ch := l.Size()
+		l := ui.ShapeRichTextWith([]ui.Span{{Text: cand}}, fAttr, ui.TextShape{Width: maxW, Align: s.Center})
+		cw, ch := l.Width, l.Height
 		if ch <= maxAllowedH {
 			bestLay, bestW, bestH = l, cw, ch
 			lo = mid
@@ -217,8 +239,8 @@ func (b *BubbleRenderer) Draw(p *ui.Painter, area ui.Rect, mainText, subText str
 			if b.subLayout == nil {
 				maxMainLines = 3
 			}
-			lineProbe := ui.ShapeRichTextWith([]ui.Span{{Text: "测"}}, bubbleMainFont, ui.TextShape{Width: 0, Align: ui.Start})
-			_, singleLineH := lineProbe.Size()
+			lineProbe := ui.ShapeRichTextWith([]ui.Span{{Text: "测"}}, bubbleMainFont.attr(), ui.TextShape{Width: 0, Align: s.Start})
+			singleLineH := lineProbe.Height
 			if singleLineH <= 0 {
 				singleLineH = 16
 			}
@@ -266,20 +288,20 @@ func (b *BubbleRenderer) Draw(p *ui.Painter, area ui.Rect, mainText, subText str
 
 	// Soft drop shadow behind rounded pill body
 	cardRect := ui.Rect{X: cardX, Y: cardY, W: cardW, H: cardH}
-	p.Shadow(cardRect, bubbleRadius, 0, 3, 10, 0, ui.RGBA(28, 24, 34, 0.22*alpha))
+	p.Shadow(cardRect, bubbleRadius, 0, 3, 10, 0, s.RGBA(28, 24, 34, 0.22*alpha))
 
 	// Build unified rounded-pill + smooth pointer-tail vector path (zero seam)
 	b.rebuildPath(cardX, cardY, cardW, cardH, tailCX)
 
-	fillCol := ui.RGBA(252, 249, 247, 0.94*alpha)
-	borderCol := ui.RGBA(224, 212, 216, 0.88*alpha)
-	mainCol := ui.RGBA(38, 35, 44, 0.96*alpha)
-	subCol := ui.RGBA(120, 112, 126, 0.90*alpha)
+	fillCol := s.RGBA(252, 249, 247, 0.94*alpha)
+	borderCol := s.RGBA(224, 212, 216, 0.88*alpha)
+	mainCol := s.RGBA(38, 35, 44, 0.96*alpha)
+	subCol := s.RGBA(120, 112, 126, 0.90*alpha)
 	if isToast {
-		fillCol = ui.RGBA(36, 33, 42, 0.92*alpha)
-		borderCol = ui.RGBA(255, 107, 107, 0.55*alpha)
-		mainCol = ui.RGBA(252, 248, 246, 0.98*alpha)
-		subCol = ui.RGBA(205, 198, 210, 0.88*alpha)
+		fillCol = s.RGBA(36, 33, 42, 0.92*alpha)
+		borderCol = s.RGBA(255, 107, 107, 0.55*alpha)
+		mainCol = s.RGBA(252, 248, 246, 0.98*alpha)
+		subCol = s.RGBA(205, 198, 210, 0.88*alpha)
 	}
 
 	p.FillPath(&b.cardPath, fillCol)
@@ -294,14 +316,14 @@ func (b *BubbleRenderer) Draw(p *ui.Painter, area ui.Rect, mainText, subText str
 		}
 		tx := cardX + (cardW-layoutSpan)*0.5
 		p.Clip(clipRect, 0, func() {
-			p.TextLayout(b.mainLayout, tx, textY, mainCol)
+			p.Text(b.mainLayout, tx, textY, mainCol)
 		})
 		textY += b.mainH + subGap
 	}
 	if b.subLayout != nil {
 		tx := cardX + (cardW-b.subW)*0.5
 		p.Clip(clipRect, 0, func() {
-			p.TextLayout(b.subLayout, tx, textY, subCol)
+			p.Text(b.subLayout, tx, textY, subCol)
 		})
 	}
 

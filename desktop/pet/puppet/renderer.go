@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,11 +14,11 @@ type compiledPart struct {
 	cmds         []PathCmd
 	path         *ui.Path
 	hasFillColor bool
-	fillColor    ui.Color
+	fillColor    s.Color
 	hasFillGrad  bool
 	fillGrad     ui.LinearGradient
 	hasStroke    bool
-	strokeColor  ui.Color
+	strokeColor  s.Color
 	strokeWidth  float32
 }
 
@@ -251,7 +252,7 @@ func (r *Renderer) DrawSmooth(p *ui.Painter, dst ui.Rect, solver *Solver, frame 
 			continue
 		}
 
-		p.Transform(tf, 0, 0, func() {
+		p.Transform(tf, func() {
 			for pi := range cb.parts {
 				cp := &cb.parts[pi]
 				sp := solver.EvalPart(boneIdx, cp.spec, frame.Pose, frame.FX)
@@ -317,7 +318,7 @@ func MapSVGLinearGradient(g LinearGradientDef, minX, minY, maxX, maxY float64) u
 	// along the CSS line is dot(P_i - cssP0, u) / cssLen.
 	type mappedStop struct {
 		pos float64
-		col ui.Color
+		col s.Color
 	}
 	mapped := make([]mappedStop, 0, len(g.Stops))
 	for _, st := range g.Stops {
@@ -332,11 +333,11 @@ func MapSVGLinearGradient(g LinearGradientDef, minX, minY, maxX, maxY float64) u
 	}
 
 	if len(mapped) == 0 {
-		return ui.LinearGradient{Angle: float32(angleDeg), From: ui.Transparent, To: ui.Transparent}
+		return ui.LinearGradient{Angle: float32(angleDeg), From: s.Transparent, To: s.Transparent}
 	}
 
 	// Sample exact interpolated colors at 0 and 1 if stops extend beyond [0, 1] so colors match SVG pad mode.
-	sampleAt := func(p float64) ui.Color {
+	sampleAt := func(p float64) s.Color {
 		if p <= mapped[0].pos {
 			return mapped[0].col
 		}

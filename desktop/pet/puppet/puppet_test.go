@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -81,10 +82,10 @@ func TestMat2DAndQRTransformDecomposition(t *testing.T) {
 		t.Fatalf("expected non-zero shear in test matrix, got %v", shear)
 	}
 
-	tt := ui.NewTester(func(ctx *ui.Context) {
-		ui.Box(ctx).Size(100, 100).Draw(func(p *ui.Painter, _ ui.Rect) {
-			p.Transform(tf, 0, 0, func() {
-				p.Fill(ui.Rect{X: 0, Y: 0, W: 10, H: 10}, ui.RGB(255, 0, 0), 0)
+	tt := ui.NewTester(func() {
+		ui.Box().Style(s.Width(100), s.Height(100)).Draw(func(p *ui.Painter, _ ui.Rect) {
+			p.Transform(tf, func() {
+				p.Fill(ui.Rect{X: 0, Y: 0, W: 10, H: 10}, s.RGB(255, 0, 0), 0)
 			})
 		})
 	}, 100, 100)
@@ -313,9 +314,9 @@ func TestNativeUIRendererDrawsZeroHeadlessly(t *testing.T) {
 	}
 	solver.Solve(frame.Pose, 1.0/30.0, frame.FX)
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Box(c).Size(168, 168).Background(ui.Transparent).Draw(func(p *ui.Painter, r ui.Rect) {
+	tt := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(s.Transparent))
+		ui.Box().Style(s.Width(168), s.Height(168), s.Background(s.Transparent)).Draw(func(p *ui.Painter, r ui.Rect) {
 			renderer.Draw(p, r, solver, frame)
 		})
 	}, 168, 168)
@@ -569,32 +570,32 @@ func TestRigidHaloTwoPanelVisualVerify(t *testing.T) {
 		totalH    = pad*2 + headerH + panelSize
 	)
 
-	bg := ui.RGB(238, 234, 229)
-	cardBG := ui.RGB(250, 248, 245)
-	borderCol := ui.RGB(214, 208, 201)
-	labelCol := ui.RGB(48, 46, 52)
-	subCol := ui.RGB(115, 110, 118)
-	guideCol := ui.RGBA(240, 72, 78, 0.22)
+	bg := s.RGB(238, 234, 229)
+	cardBG := s.RGB(250, 248, 245)
+	borderCol := s.RGB(214, 208, 201)
+	labelCol := s.RGB(48, 46, 52)
+	subCol := s.RGB(115, 110, 118)
+	guideCol := s.RGBA(240, 72, 78, 0.22)
 
 	leftRect := ui.Rect{X: float32(pad), Y: float32(pad + headerH), W: float32(panelSize), H: float32(panelSize)}
 	rightRect := ui.Rect{X: float32(pad + panelSize + gap), Y: float32(pad + headerH), W: float32(panelSize), H: float32(panelSize)}
 
-	drawLabel := func(p *ui.Painter, text string, x, y, w float32, size float32, weight int, col ui.Color) {
+	drawLabel := func(p *ui.Painter, text string, x, y, w float32, size float32, weight int, col s.Color) {
 		lay := ui.ShapeRichTextWith(
 			[]ui.Span{{Text: text}},
-			ui.Font{Size: size, Weight: weight},
-			ui.TextShape{Width: w, Align: ui.Center},
+			s.Of(s.FontSize(size), s.FontWeight(s.Weight(weight))),
+			ui.TextShape{Width: w, Align: s.Center},
 		)
-		p.TextLayout(lay, x, y, col)
+		p.Text(lay, x, y, col)
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(bg)
-		ui.Box(c).Size(float32(totalW), float32(totalH)).Background(bg).Draw(func(p *ui.Painter, _ ui.Rect) {
+	tt := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(bg))
+		ui.Box().Style(s.Width(float32(totalW)), s.Height(float32(totalH)), s.Background(bg)).Draw(func(p *ui.Painter, _ ui.Rect) {
 			// Panel cards
 			for _, card := range []ui.Rect{leftRect, rightRect} {
 				p.Fill(card, cardBG, 16)
-				p.Stroke(card, borderCol, 16, 1)
+				p.Border(card, borderCol, 1, 16)
 				// Bottom anchor reference line (980/1024)
 				ay := card.Y + card.H*(980.0/1024.0)
 				p.Fill(ui.Rect{X: card.X + 20, Y: ay, W: card.W - 40, H: 1}, guideCol, 0)

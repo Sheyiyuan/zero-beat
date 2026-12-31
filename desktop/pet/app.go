@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"zero-beat-pet/audio"
@@ -76,15 +79,31 @@ type announceState struct {
 }
 
 type bodyPressTrack struct {
-	active bool
-	x, y   float32
-	at     time.Time
+	active    bool
+	x, y      float32
+	at        time.Time
+	winX      int
+	winY      int
+	hasWinPos bool
 }
 
 type headPressTrack struct {
 	active bool
 	lastX  float32
 	dist   float32
+}
+
+type petHitZones struct {
+	bubble     ui.Rect
+	head       ui.Rect
+	body       ui.Rect
+	card       ui.Rect
+	menu       ui.Rect
+	bubbleShow bool
+	cardShow   bool
+	menuOpen   bool
+	cardCursor s.CursorShape
+	menuCursor s.CursorShape
 }
 
 // PetApp coordinates the native mygo/ui window, Zero puppet, lyrics bubble,
@@ -134,6 +153,21 @@ type PetApp struct {
 	lastSeenSongID    string
 
 	// Main-thread UI interaction state
+	rootEl            ui.Element
+	bubbleRectSig     *ui.Signal[ui.Rect]
+	headRectSig       *ui.Signal[ui.Rect]
+	bodyRectSig       *ui.Signal[ui.Rect]
+	cardRectSig       *ui.Signal[ui.Rect]
+	menuRectSig       *ui.Signal[ui.Rect]
+	bubbleShowSig     *ui.Signal[bool]
+	cardShowSig       *ui.Signal[bool]
+	menuOpenSig       *ui.Signal[bool]
+	cardCursorSig     *ui.Signal[s.CursorShape]
+	menuCursorSig     *ui.Signal[s.CursorShape]
+	lastHitSync       petHitZones
+	hoverOver         bool
+	hoverX            float32
+	hoverY            float32
 	lastFrameTime     time.Time
 	displayPetSize    float64
 	displayPetSizeVel float64
@@ -156,6 +190,7 @@ type PetApp struct {
 	moveSaveMu        sync.Mutex
 	moveSaveTimer     *time.Timer
 	ignoreMovesUntil  time.Time
+	userMovedWindow   atomic.Bool
 
 	// Custom frosted-dark right-click popover state (rendered directly inside a.win's
 	// transparent click-through left/right wing — zero KWin window placement or flicker)
@@ -167,6 +202,7 @@ type PetApp struct {
 	menuPressedHit  MenuPopupHit
 	menuPressActive bool
 	onOpenMenu      func(x, y float32) // optional test hook
+	onLaunchTUI     func()             // optional test hook
 	getDisplays     func() []mygo.Display
 }
 
@@ -485,11 +521,25 @@ func (a *PetApp) schedulePositionSave() {
 	a.moveSaveMu.Unlock()
 }
 
+func isGDKBackendX11() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("GDK_BACKEND")), "x11")
+}
+
+func (a *PetApp) shouldReapplyStartupPosition(hasRestore bool) bool {
+	if !hasRestore || !isGDKBackendX11() {
+		return false
+	}
+	return !a.userMovedWindow.Load()
+}
+
 func (a *PetApp) enforceWindowSize(win *mygo.Window, winW, winH int) {
 	if win == nil || win.IsDestroyed() {
 		return
 	}
 	curW, curH := win.ContentSize()
+	if curW == winW && curH == winH {
+		return
+	}
 	if winW > curW || winH > curH {
 		win.SetMaximumSize(max(winW, curW), max(winH, curH))
 		win.SetMinimumSize(winW, winH)
@@ -521,6 +571,9 @@ func (a *PetApp) setupWindowAndTray() {
 	// Guard against KWin's initial auto-placement configure events overwriting saved position.
 	a.ignoreMovesUntil = time.Now().Add(700 * time.Millisecond)
 
+	// Always create as an AlwaysOnTop + SkipTaskbar + Frameless + Transparent overlay so
+	// zakochan routes it to zwlr_layer_shell_v1 (cross-workspace floating); if the user
+	// disabled AlwaysOnTop in config, drop it to Layer::Bottom immediately via SetAlwaysOnTop(false).
 	opts := mygo.WindowOptions{
 		Title:             "Zero Beat Pet",
 		Width:             winW,
@@ -532,7 +585,7 @@ func (a *PetApp) setupWindowAndTray() {
 		MaxHeight:         winH,
 		Frameless:         true,
 		Transparent:       true,
-		AlwaysOnTop:       cfg.AlwaysOnTop,
+		AlwaysOnTop:       true,
 		SkipTaskbar:       true,
 		DisableShadow:     true,
 		DisableResize:     true,
@@ -546,6 +599,9 @@ func (a *PetApp) setupWindowAndTray() {
 		opts.Position = &pos
 	}
 	win := mygo.NewWindow(opts)
+	if !cfg.AlwaysOnTop {
+		win.SetAlwaysOnTop(false)
+	}
 	if len(a.iconPNG) > 0 {
 		_ = win.SetIcon(a.iconPNG)
 	}
@@ -563,12 +619,18 @@ func (a *PetApp) setupWindowAndTray() {
 	win.OnBlur(func() {
 		// Auto-close the right-click menu immediately whenever focus leaves Zero's window
 		// (clicking blank desktop, any Wayland/X11 app, panel, or taskbar).
+		a.bodyTrack.active = false
 		a.hideMenuPopup(true)
 	})
 	win.OnMove(func() {
-		if time.Now().Before(a.ignoreMovesUntil) {
+		if a.bodyTrack.active {
+			a.bodyTrack.active = false
+			a.userMovedWindow.Store(true)
+		}
+		if !a.userMovedWindow.Load() && time.Now().Before(a.ignoreMovesUntil) {
 			return
 		}
+		a.userMovedWindow.Store(true)
 		x, y := win.Position()
 		a.mu.Lock()
 		if x == a.cfg.X && y == a.cfg.Y && a.cfg.HasPosition {
@@ -592,6 +654,7 @@ func (a *PetApp) setupWindowAndTray() {
 
 	// Re-apply exact locked geometry & saved coordinates right after KWin maps the window
 	// (KWin XWayland ignores pre-map gtk_window_move and can apply default size rules on map).
+	// Skip SetPosition on native Wayland or once the user has started dragging/moving the pet.
 	go func() {
 		for _, delay := range []time.Duration{60 * time.Millisecond, 240 * time.Millisecond} {
 			select {
@@ -603,7 +666,7 @@ func (a *PetApp) setupWindowAndTray() {
 				return
 			}
 			a.enforceWindowSize(win, winW, winH)
-			if hasRestore {
+			if a.shouldReapplyStartupPosition(hasRestore) {
 				win.SetPosition(restoreX, restoreY)
 			}
 		}
@@ -973,8 +1036,8 @@ func (a *PetApp) pollOnce() {
 
 	if trayChanged {
 		a.refreshUIAndTray()
-	} else if a.win != nil {
-		a.win.Invalidate()
+	} else {
+		a.repaint()
 	}
 }
 
@@ -1086,6 +1149,15 @@ func (a *PetApp) applyCoreStateLocked(info coreclient.CoreInfo, ps coreclient.Pl
 	return prevSongID, songID, vibe, trayChanged, cardTrack, coverUpdatedPath
 }
 
+func (a *PetApp) repaint() {
+	if a.win == nil || a.win.IsDestroyed() {
+		return
+	}
+	a.win.Update(func() {
+		a.rootEl.Repaint()
+	})
+}
+
 func (a *PetApp) refreshUIAndTray() {
 	if a.win == nil || a.win.IsDestroyed() {
 		return
@@ -1097,7 +1169,7 @@ func (a *PetApp) refreshUIAndTray() {
 		if tray != nil {
 			tray.SetMenu(a.buildTrayMenu())
 		}
-		a.invalidateMenu()
+		a.rootEl.Repaint()
 	})
 }
 
@@ -1109,152 +1181,382 @@ func (a *PetApp) showToast(mainText, subText string, dur time.Duration) {
 		until: time.Now().Add(dur),
 	}
 	a.mu.Unlock()
-	if a.win != nil {
-		a.win.Invalidate()
-	}
+	a.repaint()
 }
 
-// view builds the completely transparent native UI tree for each frame.
-func (a *PetApp) view(c *ui.Context) {
-	c.Root().Background(ui.Transparent)
-
-	if a.menuOpen && c.Shortcut(0, ui.KeyEscape) {
-		a.hideMenuPopup(false)
-	}
+// view builds the completely transparent retained-mode native UI tree once per window.
+func (a *PetApp) view() {
+	ui.Current().Root().Style(s.Background(s.Transparent))
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		if a.menuOpen {
+			a.hideMenuPopup(false)
+		}
+	})
 
 	winW, winH, petX, petY, petSize := a.windowDims()
-	bubbleArea := bubbleAreaForMenu(winW, petY, a.menuOpen)
-	petRect := ui.Rect{X: petX, Y: petY, W: petSize, H: petSize}
-	cardBaseRect := playerCardBaseRect(winW, petY, petSize)
-	menuCardRect := a.menuCardCanvasRect()
 	headH := petSize * 0.48
-	bodyY := petY + headH
-	bodyH := petSize - headH
-	bodyRect := ui.Rect{X: petX, Y: bodyY, W: petSize, H: bodyH}
+	initHead := ui.Rect{X: petX, Y: petY, W: petSize, H: headH}
+	initBody := ui.Rect{X: petX, Y: petY + headH, W: petSize, H: petSize - headH}
+	initMenu := a.menuCardCanvasRect()
+
+	a.bubbleRectSig = ui.NewSignal(ui.Rect{})
+	a.headRectSig = ui.NewSignal(initHead)
+	a.bodyRectSig = ui.NewSignal(initBody)
+	a.cardRectSig = ui.NewSignal(ui.Rect{})
+	a.menuRectSig = ui.NewSignal(initMenu)
+	a.bubbleShowSig = ui.NewSignal(false)
+	a.cardShowSig = ui.NewSignal(false)
+	a.menuOpenSig = ui.NewSignal(a.menuOpen)
+	a.cardCursorSig = ui.NewSignal(s.CursorDefault)
+	a.menuCursorSig = ui.NewSignal(s.CursorDefault)
+	a.lastHitSync = petHitZones{
+		head:       initHead,
+		body:       initBody,
+		menu:       initMenu,
+		menuOpen:   a.menuOpen,
+		cardCursor: s.CursorDefault,
+		menuCursor: s.CursorDefault,
+	}
 
 	// Root transparent container: handles scroll wheel (volume), TUI-compatible playback
-	// keyboard shortcuts (InputMethod off so Chinese IME never hijacks single-key bindings),
-	// and pointer observation (including custom right-click menu).
-	root := ui.Box(c.Key("pet-root")).
-		Size(float32(winW), float32(winH)).
-		Background(ui.Transparent).
+	// keyboard shortcuts, hover gaze tracking, and right-click popover menu triggers.
+	root := ui.Box().
+		Style(
+			s.Width(float32(winW)),
+			s.Height(float32(winH)),
+			s.Background(s.Transparent),
+		).
 		Focusable().
 		AutoFocus().
 		FocusRing(false).
-		InputMethod(false).
-		HandleInput(func(ev ui.InputEvent) bool {
-			switch ev.Kind {
-			case ui.InputScroll:
-				if !a.menuOpen {
-					a.handleScroll(ev.DY)
-					return true
-				}
-			case ui.InputKeyDown:
-				if ev.Key == ui.KeyEscape && a.menuOpen {
-					a.hideMenuPopup(false)
-					return true
-				}
-				return a.handleKeyDown(ev)
+		OnScroll(func(ev ui.ScrollEvent) bool {
+			if !a.menuOpen {
+				a.handleScroll(ev.DY)
+				return true
 			}
 			return false
 		}).
+		OnKey(func(ev ui.KeyEvent) bool {
+			if ev.Key == ui.KeyEscape && a.menuOpen {
+				a.hideMenuPopup(false)
+				return true
+			}
+			return a.handleKeyDown(ev)
+		}).
+		OnPointerMove(func(x, y float32) {
+			a.handleRootPointerMove(x, y)
+		}).
+		OnHover(func(in bool) {
+			a.handleRootHover(in)
+		}).
 		ObserveInput(func(ev ui.InputEvent) {
-			a.observePointer(ev, petRect, bodyRect, menuCardRect)
+			a.handleRootObservedInput(ev)
+		}).
+		OnPointer(func(ev ui.PointerEvent) {
+			a.handleRootPointer(ev)
+		}).
+		Draw(func(p *ui.Painter, _ ui.Rect) {
+			a.drawScene(p)
 		})
-
-	// Update hover gaze & bottom control card hover lifecycle from pointer position over root
-	px, py, over := root.PointerPosition()
-	if over {
-		cx := petRect.X + petRect.W*0.5
-		cy := petRect.Y + petRect.H*0.56
-		tx := math.Tanh(float64(px-cx) / math.Max(140, float64(petSize)*1.1))
-		ty := math.Tanh(float64(py-cy) / math.Max(120, float64(petSize)*1.0))
-		a.animator.SetPointer(true, tx, ty)
-	} else if !a.headTrack.active {
-		a.animator.SetPointer(false, 0, 0)
-	}
-	a.updateHoverState(c.Now(), over, px, py, petRect, cardBaseRect, a.bubble.lastCardRect)
-
-	// Draw the entire scene (bubble + Zero puppet + hover control card) in one clean GPU painter pass.
-	root.Draw(func(p *ui.Painter, r ui.Rect) {
-		a.drawScene(p, bubbleArea, petRect, cardBaseRect)
-	})
+	a.rootEl = root
 
 	root.Children(func() {
 		// 1) Interactive Bubble click overlay (click toggles play/pause when bubble is visible)
-		if bRect := a.bubble.lastCardRect; a.bubbleAlpha > 0.02 && bRect.W > 10 && bRect.H > 10 {
-			ui.Box(c.Key("bubble-hit")).
-				Absolute().
-				Left(bRect.X).Top(bRect.Y).
-				Size(bRect.W, bRect.H).
-				Background(ui.Transparent).
-				Cursor(ui.CursorPointer).
-				HandleInput(func(ev ui.InputEvent) bool {
-					return a.handleBubbleInput(ev)
-				})
-		}
-
-		// 2) Top of head hit zone (relY < 0.48): press/rub to squish + happy + blush, double-click opens TUI
-		ui.Box(c.Key("head-hit")).
-			Absolute().
-			Left(petRect.X).Top(petRect.Y).
-			Size(petRect.W, headH).
-			Background(ui.Transparent).
-			HandleInput(func(ev ui.InputEvent) bool {
-				return a.handleHeadInput(ev)
+		ui.Box().
+			Style(
+				s.Position(s.Absolute),
+				s.Left(func() float32 { return a.bubbleRectSig.Get().X }),
+				s.Top(func() float32 { return a.bubbleRectSig.Get().Y }),
+				s.Width(func() float32 { return a.bubbleRectSig.Get().W }),
+				s.Height(func() float32 { return a.bubbleRectSig.Get().H }),
+				s.Background(s.Transparent),
+				s.Cursor(s.CursorPointer),
+			).
+			PassThrough(func() bool { return !a.bubbleShowSig.Get() }).
+			OnPointer(func(ev ui.PointerEvent) {
+				if ev.Button == 1 {
+					a.handleRootPointer(ev)
+					return
+				}
+				if ev.Button == 0 && ev.Kind == ui.PointerPress && a.menuOpen {
+					a.hideMenuPopup(false)
+				}
+				a.handleBubbleInput(ev)
 			})
 
-		// 3) Body hit zone (relY >= 0.48): DragWindow moves smoothly via compositor, double-click opens TUI, quick click pokes (via ObserveInput)
-		body := ui.Box(c.Key("body-hit")).
-			Absolute().
-			Left(bodyRect.X).Top(bodyRect.Y).
-			Size(bodyRect.W, bodyRect.H).
-			Background(ui.Transparent).
-			DragWindow()
-		if body.WindowDoubleClicked() {
-			a.launchTUI()
-		}
+		// 2) Top of head hit zone (relY < 0.48): press/rub to squish + happy + blush, double-click opens TUI
+		ui.Box().
+			Style(
+				s.Position(s.Absolute),
+				s.Left(func() float32 { return a.headRectSig.Get().X }),
+				s.Top(func() float32 { return a.headRectSig.Get().Y }),
+				s.Width(func() float32 { return a.headRectSig.Get().W }),
+				s.Height(func() float32 { return a.headRectSig.Get().H }),
+				s.Background(s.Transparent),
+			).
+			OnPointer(func(ev ui.PointerEvent) {
+				if ev.Button == 1 {
+					a.handleRootPointer(ev)
+					return
+				}
+				if ev.Button == 0 && ev.Kind == ui.PointerPress && a.menuOpen {
+					a.hideMenuPopup(false)
+				}
+				a.handleHeadInput(ev)
+			})
 
-		// 4) Bottom hover mini control card hit overlay (mounted only while visible)
-		if cRect := a.playerCard.lastCardRect; a.cardAlpha > 0.02 && cRect.W > 10 && cRect.H > 10 {
-			cur := ui.CursorDefault
-			if a.cardHoverHit != PlayerCardNone {
-				cur = ui.CursorPointer
-			}
-			ui.Box(c.Key("card-hit")).
-				Absolute().
-				Left(cRect.X).Top(cRect.Y).
-				Size(cRect.W, cRect.H).
-				Background(ui.Transparent).
-				Cursor(cur).
-				HandleInput(func(ev ui.InputEvent) bool {
-					return a.handleCardInput(ev, cRect)
-				})
-		}
+		// 3) Body hit zone (relY >= 0.48): DragWindow moves smoothly via compositor, double-click opens TUI.
+		// Passes through while inline menu is open so a left-click on body closes the menu.
+		ui.Box().
+			Style(
+				s.Position(s.Absolute),
+				s.Left(func() float32 { return a.bodyRectSig.Get().X }),
+				s.Top(func() float32 { return a.bodyRectSig.Get().Y }),
+				s.Width(func() float32 { return a.bodyRectSig.Get().W }),
+				s.Height(func() float32 { return a.bodyRectSig.Get().H }),
+				s.Background(s.Transparent),
+			).
+			PassThrough(a.menuOpenSig).
+			DragWindow().
+			OnWindowDoubleClick(func() {
+				a.launchTUI()
+			})
+
+		// 4) Bottom hover mini control card hit overlay (active only while visible)
+		ui.Box().
+			Style(
+				s.Position(s.Absolute),
+				s.Left(func() float32 { return a.cardRectSig.Get().X }),
+				s.Top(func() float32 { return a.cardRectSig.Get().Y }),
+				s.Width(func() float32 { return a.cardRectSig.Get().W }),
+				s.Height(func() float32 { return a.cardRectSig.Get().H }),
+				s.Background(s.Transparent),
+				s.Cursor(a.cardCursorSig),
+			).
+			PassThrough(func() bool { return !a.cardShowSig.Get() }).
+			OnPointer(func(ev ui.PointerEvent) {
+				if ev.Button == 1 {
+					a.handleRootPointer(ev)
+					return
+				}
+				if ev.Button == 0 && ev.Kind == ui.PointerPress && a.menuOpen {
+					a.hideMenuPopup(false)
+				}
+				a.handleCardInput(ev, a.playerCard.lastCardRect)
+			})
 
 		// 5) Lightweight hit overlay for the inline right-click menu card (rendered directly
 		// inside drawScene's GPU pass without offscreen Opacity/Scale FBO thrashing).
-		if a.menuOpen {
-			st := a.menuState()
-			cur := ui.CursorDefault
-			if a.menuPopup.IsHitEnabled(a.menuHoverHit, st) {
-				cur = ui.CursorPointer
+		ui.Box().
+			Style(
+				s.Position(s.Absolute),
+				s.Left(func() float32 { return a.menuRectSig.Get().X }),
+				s.Top(func() float32 { return a.menuRectSig.Get().Y }),
+				s.Width(func() float32 { return a.menuRectSig.Get().W }),
+				s.Height(func() float32 { return a.menuRectSig.Get().H }),
+				s.Background(s.Transparent),
+				s.Cursor(a.menuCursorSig),
+			).
+			PassThrough(func() bool { return !a.menuOpenSig.Get() }).
+			OnPointerMove(func(x, y float32) {
+				if !a.menuOpen {
+					return
+				}
+				mRect := a.menuCardCanvasRect()
+				hit := a.menuPopup.HitTest(mRect.X+x, mRect.Y+y)
+				if hit != a.menuHoverHit {
+					a.menuHoverHit = hit
+					a.updateMenuCursor()
+					a.rootEl.Repaint()
+				}
+			}).
+			OnHover(func(in bool) {
+				if !in && !a.menuPressActive && a.menuHoverHit != MenuHitNone {
+					a.menuHoverHit = MenuHitNone
+					a.updateMenuCursor()
+					a.rootEl.Repaint()
+				}
+			}).
+			OnPointer(func(ev ui.PointerEvent) {
+				a.handleMenuInput(ev, a.menuCardCanvasRect())
+			})
+	})
+}
+
+func (a *PetApp) updateMenuCursor() {
+	if a.menuCursorSig == nil {
+		return
+	}
+	cur := s.CursorDefault
+	if a.menuOpen && a.menuPopup.IsHitEnabled(a.menuHoverHit, a.menuState()) {
+		cur = s.CursorPointer
+	}
+	a.menuCursorSig.Set(cur)
+}
+
+func (a *PetApp) updateCardCursor() {
+	if a.cardCursorSig == nil {
+		return
+	}
+	cur := s.CursorDefault
+	if a.cardHoverHit != PlayerCardNone {
+		cur = s.CursorPointer
+	}
+	a.cardCursorSig.Set(cur)
+}
+
+func (a *PetApp) handleRootPointerMove(px, py float32) {
+	a.hoverOver = true
+	a.hoverX = px
+	a.hoverY = py
+	winW, _, petX, petY, petSize := a.windowDims()
+	petRect := ui.Rect{X: petX, Y: petY, W: petSize, H: petSize}
+	cardBaseRect := playerCardBaseRect(winW, petY, petSize)
+
+	cx := petRect.X + petRect.W*0.5
+	cy := petRect.Y + petRect.H*0.56
+	tx := math.Tanh(float64(px-cx) / math.Max(140, float64(petSize)*1.1))
+	ty := math.Tanh(float64(py-cy) / math.Max(120, float64(petSize)*1.0))
+	a.animator.SetPointer(true, tx, ty)
+
+	prevHit := a.cardHoverHit
+	a.updateHoverState(ui.Current().Now(), true, px, py, petRect, cardBaseRect, a.bubble.lastCardRect)
+	if a.cardHoverHit != prevHit {
+		a.updateCardCursor()
+	}
+	a.rootEl.Repaint()
+}
+
+func (a *PetApp) handleRootHover(in bool) {
+	if in {
+		a.hoverOver = true
+		return
+	}
+	a.hoverOver = false
+	if !a.headTrack.active {
+		a.animator.SetPointer(false, 0, 0)
+	}
+	winW, _, petX, petY, petSize := a.windowDims()
+	petRect := ui.Rect{X: petX, Y: petY, W: petSize, H: petSize}
+	cardBaseRect := playerCardBaseRect(winW, petY, petSize)
+	prevHit := a.cardHoverHit
+	a.updateHoverState(ui.Current().Now(), false, 0, 0, petRect, cardBaseRect, a.bubble.lastCardRect)
+	if a.cardHoverHit != prevHit {
+		a.updateCardCursor()
+	}
+	a.rootEl.Repaint()
+}
+
+func (a *PetApp) handleRootObservedInput(ev ui.InputEvent) {
+	if ev.Kind != ui.InputPointerDown && ev.Kind != ui.InputPointerUp {
+		return
+	}
+	now := time.Now()
+	if c := ui.Current(); c != nil {
+		now = c.Now()
+	}
+	_, _, petX, petY, petSize := a.windowDims()
+	petRect := ui.Rect{X: petX, Y: petY, W: petSize, H: petSize}
+	headH := petSize * 0.48
+	bodyRect := ui.Rect{X: petX, Y: petY + headH, W: petSize, H: petSize - headH}
+	a.observeBodyTap(ev, now, petRect, bodyRect)
+}
+
+func (a *PetApp) observeBodyTap(ev ui.InputEvent, now time.Time, petRect, bodyRect ui.Rect) {
+	switch ev.Kind {
+	case ui.InputPointerDown:
+		if ev.Button != 0 || a.menuOpen {
+			a.bodyTrack.active = false
+			return
+		}
+		if ev.Clicks == 1 && pointInRect(ev.X, ev.Y, bodyRect) {
+			// User interacted with the draggable body; do not yank window back on startup timer.
+			a.userMovedWindow.Store(true)
+			tr := bodyPressTrack{active: true, x: ev.X, y: ev.Y, at: now}
+			if a.win != nil && !a.win.IsDestroyed() {
+				tr.winX, tr.winY = a.win.Position()
+				tr.hasWinPos = true
 			}
-			menuEl := ui.Box(c.Key("pet-menu-hit")).
-				Absolute().
-				Left(menuCardRect.X).Top(menuCardRect.Y).
-				Size(menuCardRect.W, menuCardRect.H).
-				Background(ui.Transparent).
-				Cursor(cur).
-				HandleInput(func(ev ui.InputEvent) bool {
-					return a.handleMenuInput(ev, menuCardRect)
-				})
-			_, _, overMenu := menuEl.PointerPosition()
-			if !overMenu && !a.menuPressActive && a.menuHoverHit != MenuHitNone {
-				a.menuHoverHit = MenuHitNone
+			a.bodyTrack = tr
+		} else {
+			a.bodyTrack.active = false
+		}
+	case ui.InputPointerUp:
+		if ev.Button != 0 || !a.bodyTrack.active {
+			return
+		}
+		tr := a.bodyTrack
+		a.bodyTrack.active = false
+		if ev.Canceled || ev.Clicks > 1 {
+			return
+		}
+		if tr.hasWinPos && a.win != nil && !a.win.IsDestroyed() {
+			wx, wy := a.win.Position()
+			if wx != tr.winX || wy != tr.winY {
+				return
 			}
 		}
-	})
+		move := math.Hypot(float64(ev.X-tr.x), float64(ev.Y-tr.y))
+		dt := now.Sub(tr.at)
+		if move < 8 && dt < 400*time.Millisecond && pointInRect(ev.X, ev.Y, petRect) {
+			a.animator.TriggerPoke()
+			a.rootEl.Repaint()
+		}
+	}
+}
+
+func (a *PetApp) handleRootPointer(ev ui.PointerEvent) {
+	_, _, petX, petY, petSize := a.windowDims()
+	petRect := ui.Rect{X: petX, Y: petY, W: petSize, H: petSize}
+	headH := petSize * 0.48
+	bodyRect := ui.Rect{X: petX, Y: petY + headH, W: petSize, H: petSize - headH}
+	menuCardRect := a.menuCardCanvasRect()
+	a.observePointer(ev, petRect, bodyRect, menuCardRect)
+}
+
+func (a *PetApp) syncHitZones(petRect, bRect, cRect ui.Rect) {
+	if a.headRectSig == nil {
+		return
+	}
+	headH := petRect.H * 0.48
+	cardCur := s.CursorDefault
+	if a.cardHoverHit != PlayerCardNone {
+		cardCur = s.CursorPointer
+	}
+	menuCur := s.CursorDefault
+	if a.menuOpen && a.menuPopup.IsHitEnabled(a.menuHoverHit, a.menuState()) {
+		menuCur = s.CursorPointer
+	}
+	next := petHitZones{
+		bubble:     bRect,
+		head:       ui.Rect{X: petRect.X, Y: petRect.Y, W: petRect.W, H: headH},
+		body:       ui.Rect{X: petRect.X, Y: petRect.Y + headH, W: petRect.W, H: petRect.H - headH},
+		card:       cRect,
+		menu:       a.menuCardCanvasRect(),
+		bubbleShow: a.bubbleAlpha > 0.02 && bRect.W > 10 && bRect.H > 10,
+		cardShow:   a.cardAlpha > 0.02 && cRect.W > 10 && cRect.H > 10,
+		menuOpen:   a.menuOpen,
+		cardCursor: cardCur,
+		menuCursor: menuCur,
+	}
+	if next == a.lastHitSync {
+		return
+	}
+	a.lastHitSync = next
+	if c := ui.Current(); c != nil {
+		c.Post(func() {
+			a.bubbleRectSig.Set(next.bubble)
+			a.headRectSig.Set(next.head)
+			a.bodyRectSig.Set(next.body)
+			a.cardRectSig.Set(next.card)
+			a.menuRectSig.Set(next.menu)
+			a.bubbleShowSig.Set(next.bubbleShow)
+			a.cardShowSig.Set(next.cardShow)
+			a.menuOpenSig.Set(next.menuOpen)
+			a.cardCursorSig.Set(next.cardCursor)
+			a.menuCursorSig.Set(next.menuCursor)
+		})
+	}
 }
 
 func (a *PetApp) updateHoverState(now time.Time, over bool, px, py float32, petRect, cardBaseRect, bubbleRect ui.Rect) {
@@ -1311,7 +1613,7 @@ func (a *PetApp) stepVisibility(dt float64, now time.Time, wantBubble bool) (wan
 	return wantCard
 }
 
-func (a *PetApp) drawScene(p *ui.Painter, bubbleArea, petRect, cardBaseRect ui.Rect) {
+func (a *PetApp) drawScene(p *ui.Painter) {
 	now := p.Now()
 	dt := 1.0 / 30.0
 	if !a.lastFrameTime.IsZero() {
@@ -1321,6 +1623,16 @@ func (a *PetApp) drawScene(p *ui.Painter, bubbleArea, petRect, cardBaseRect ui.R
 		}
 	}
 	a.lastFrameTime = now
+
+	winW, _, petX, petY, petSize := a.windowDims()
+	petRect := ui.Rect{X: petX, Y: petY, W: petSize, H: petSize}
+	bubbleArea := bubbleAreaForMenu(winW, petY, a.menuOpen)
+	cardBaseRect := playerCardBaseRect(winW, petY, petSize)
+
+	// Keep hover grace alive while pointer rests inside the window.
+	if a.hoverOver {
+		a.updateHoverState(now, true, a.hoverX, a.hoverY, petRect, cardBaseRect, a.bubble.lastCardRect)
+	}
 
 	// Snapshot shared state from Core poller & audio monitor
 	a.mu.Lock()
@@ -1425,18 +1737,18 @@ func (a *PetApp) drawScene(p *ui.Painter, bubbleArea, petRect, cardBaseRect ui.R
 		a.menuPopup.DrawAlpha(p, mRect, a.menuState(), ease)
 	}
 
-	// Update click-through input region whenever interactive rects settle/change
+	// Update click-through input region & retained hit-box signals whenever rects change
 	if !sizeAnimating {
 		var menuInputRect ui.Rect
 		if a.menuOpen {
 			menuInputRect = a.menuCardCanvasRect()
 		}
 		a.syncInputRegion(petRect, bRect, cRect, menuInputRect)
+		a.syncHitZones(petRect, bRect, cRect)
 	}
 
 	// Schedule next animation frame at adaptive FPS (60 during smooth size/menu transitions, 30 while fading).
-	// For sub-60 FPS, use Painter.After so GTK's frame clock sleeps completely between frames instead of
-	// entering cbSurfaceRender and compositing on every skipped VSync tick.
+	// For sub-60 FPS, use Painter.RepaintAfter so the compositor sleeps cleanly between frames.
 	targetFPS := frame.TargetFPS
 	if sizeAnimating || (a.menuAlpha > 0 && a.menuAlpha < 1) {
 		if targetFPS < 60 {
@@ -1448,9 +1760,9 @@ func (a *PetApp) drawScene(p *ui.Painter, bubbleArea, petRect, cardBaseRect ui.R
 		}
 	}
 	if targetFPS >= 60 {
-		p.AnimationFrameRate(targetFPS)
+		p.AnimationFrameRate(float32(targetFPS))
 	} else if targetFPS > 0 {
-		p.After(time.Duration(float64(time.Second) / float64(targetFPS)))
+		p.RepaintAfter(time.Duration(float64(time.Second) / float64(targetFPS)))
 	}
 }
 
@@ -1609,9 +1921,23 @@ func (a *PetApp) syncInputRegion(petRect, bubbleRect, cardRect, menuRect ui.Rect
 	a.win.SetInputRegion(rects)
 }
 
-func (a *PetApp) handleHeadInput(ev ui.InputEvent) bool {
+func pointerWindowPos(ev ui.PointerEvent) (float32, float32) {
+	if ev.Window.X != 0 || ev.Window.Y != 0 {
+		return ev.Window.X, ev.Window.Y
+	}
+	return ev.X, ev.Y
+}
+
+func pointerEventTime(ev ui.PointerEvent) time.Time {
+	if ev.Time > 0 {
+		return time.Unix(0, int64(ev.Time*float64(time.Millisecond)))
+	}
+	return time.Now()
+}
+
+func (a *PetApp) handleHeadInput(ev ui.PointerEvent) bool {
 	switch ev.Kind {
-	case ui.InputPointerDown:
+	case ui.PointerPress:
 		if ev.Button != 0 {
 			return false
 		}
@@ -1623,8 +1949,9 @@ func (a *PetApp) handleHeadInput(ev ui.InputEvent) bool {
 		}
 		a.headTrack = headPressTrack{active: true, lastX: ev.X}
 		a.animator.StartHeadPress()
+		a.rootEl.Repaint()
 		return true
-	case ui.InputPointerMove:
+	case ui.PointerMove:
 		if !a.headTrack.active {
 			return false
 		}
@@ -1634,33 +1961,41 @@ func (a *PetApp) handleHeadInput(ev ui.InputEvent) bool {
 		if a.headTrack.dist > 5 {
 			a.animator.MoveHeadPat(float64(dx))
 		}
+		a.rootEl.Repaint()
 		return true
-	case ui.InputPointerUp:
+	case ui.PointerRelease, ui.PointerCancel:
 		if ev.Button != 0 || !a.headTrack.active {
 			return false
 		}
 		a.headTrack.active = false
 		a.animator.EndHeadPress()
+		a.rootEl.Repaint()
 		return true
 	default:
 		return false
 	}
 }
 
-func (a *PetApp) handleBubbleInput(ev ui.InputEvent) bool {
+func (a *PetApp) handleBubbleInput(ev ui.PointerEvent) bool {
 	switch ev.Kind {
-	case ui.InputPointerDown:
+	case ui.PointerPress:
 		if ev.Button != 0 {
 			return false
 		}
-		a.bubbleTrack = bodyPressTrack{active: true, x: ev.X, y: ev.Y, at: ev.Time}
+		a.bubbleTrack = bodyPressTrack{active: true, x: ev.X, y: ev.Y, at: pointerEventTime(ev)}
 		return true
-	case ui.InputPointerUp:
+	case ui.PointerCancel:
+		if !a.bubbleTrack.active {
+			return false
+		}
+		a.bubbleTrack.active = false
+		return true
+	case ui.PointerRelease:
 		if ev.Button != 0 || !a.bubbleTrack.active {
 			return false
 		}
 		a.bubbleTrack.active = false
-		if !ev.Canceled && math.Hypot(float64(ev.X-a.bubbleTrack.x), float64(ev.Y-a.bubbleTrack.y)) < 10 {
+		if math.Hypot(float64(ev.X-a.bubbleTrack.x), float64(ev.Y-a.bubbleTrack.y)) < 10 {
 			a.togglePlayPause()
 		}
 		return true
@@ -1669,24 +2004,23 @@ func (a *PetApp) handleBubbleInput(ev ui.InputEvent) bool {
 	}
 }
 
-func (a *PetApp) handleCardInput(ev ui.InputEvent, cardRect ui.Rect) bool {
+func (a *PetApp) handleCardInput(ev ui.PointerEvent, cardRect ui.Rect) bool {
 	wx := cardRect.X + ev.X
 	wy := cardRect.Y + ev.Y
-	now := ev.Time
-	if now.IsZero() {
-		now = time.Now()
+	now := time.Now()
+	if c := ui.Current(); c != nil {
+		now = c.Now()
 	}
 
 	switch ev.Kind {
-	case ui.InputPointerMove:
+	case ui.PointerMove:
 		a.cardHoverHit = a.playerCard.HitTest(wx, wy)
 		a.cardHoverX = wx
 		a.extendCardHover(now, cardHoverGrace)
-		if a.win != nil {
-			a.win.Invalidate()
-		}
+		a.updateCardCursor()
+		a.rootEl.Repaint()
 		return true
-	case ui.InputPointerDown:
+	case ui.PointerPress:
 		if ev.Button != 0 {
 			return false
 		}
@@ -1696,11 +2030,18 @@ func (a *PetApp) handleCardInput(ev ui.InputEvent, cardRect ui.Rect) bool {
 		a.cardHoverHit = hit
 		a.cardHoverX = wx
 		a.extendCardHover(now, cardClickExtend)
-		if a.win != nil {
-			a.win.Invalidate()
-		}
+		a.updateCardCursor()
+		a.rootEl.Repaint()
 		return true
-	case ui.InputPointerUp:
+	case ui.PointerCancel:
+		if !a.cardPressActive {
+			return false
+		}
+		a.cardPressActive = false
+		a.cardPressedHit = PlayerCardNone
+		a.rootEl.Repaint()
+		return true
+	case ui.PointerRelease:
 		if ev.Button != 0 {
 			return false
 		}
@@ -1712,79 +2053,86 @@ func (a *PetApp) handleCardInput(ev ui.InputEvent, cardRect ui.Rect) bool {
 			return false
 		}
 		a.extendCardHover(now, cardClickExtend)
-		if !ev.Canceled {
-			if pressed == PlayerCardProgress {
-				a.seekToFraction(a.playerCard.SeekFraction(wx))
-			} else if pressed != PlayerCardNone && a.playerCard.HitTest(wx, wy) == pressed {
-				switch pressed {
-				case PlayerCardMode:
-					a.cyclePlayMode()
-				case PlayerCardPrev:
-					a.prevTrack()
-				case PlayerCardPlay:
-					a.mu.Lock()
-					online := a.core.online
-					a.mu.Unlock()
-					if !online {
-						a.startCore()
-					} else {
-						a.togglePlayPause()
-					}
-				case PlayerCardNext:
-					a.nextTrack()
-				case PlayerCardReplay:
-					a.replayFromStart()
+		if pressed == PlayerCardProgress {
+			a.seekToFraction(a.playerCard.SeekFraction(wx))
+		} else if pressed != PlayerCardNone && a.playerCard.HitTest(wx, wy) == pressed {
+			switch pressed {
+			case PlayerCardMode:
+				a.cyclePlayMode()
+			case PlayerCardPrev:
+				a.prevTrack()
+			case PlayerCardPlay:
+				a.mu.Lock()
+				online := a.core.online
+				a.mu.Unlock()
+				if !online {
+					a.startCore()
+				} else {
+					a.togglePlayPause()
 				}
+			case PlayerCardNext:
+				a.nextTrack()
+			case PlayerCardReplay:
+				a.replayFromStart()
 			}
 		}
-		if a.win != nil {
-			a.win.Invalidate()
-		}
+		a.rootEl.Repaint()
 		return true
 	default:
 		return false
 	}
 }
 
-func (a *PetApp) observePointer(ev ui.InputEvent, petRect, bodyRect, menuCardRect ui.Rect) {
+func (a *PetApp) observePointer(ev ui.PointerEvent, petRect, bodyRect, menuCardRect ui.Rect) {
+	wx, wy := pointerWindowPos(ev)
 	switch ev.Kind {
-	case ui.InputPointerDown:
+	case ui.PointerPress:
 		if ev.Button == 1 {
 			a.bodyTrack.active = false
-			if a.menuOpen && pointInRect(ev.X, ev.Y, menuCardRect) {
-				// Handled by menu card's HandleInput.
+			if a.menuOpen && pointInRect(wx, wy, menuCardRect) {
+				// Handled by menu card's OnPointer.
 				return
 			}
 			a.rightPressActive = true
 			return
 		}
 		if ev.Button == 0 && a.menuOpen {
-			if pointInRect(ev.X, ev.Y, menuCardRect) {
+			if pointInRect(wx, wy, menuCardRect) {
 				return
 			}
 			a.hideMenuPopup(false)
+			a.bodyTrack.active = false
+			return
 		}
-		if ev.Button == 0 && ev.Clicks == 1 && pointInRect(ev.X, ev.Y, bodyRect) {
-			a.bodyTrack = bodyPressTrack{active: true, x: ev.X, y: ev.Y, at: ev.Time}
+		if ev.Button == 0 && ev.Clicks == 1 && pointInRect(wx, wy, bodyRect) {
+			a.bodyTrack = bodyPressTrack{active: true, x: wx, y: wy, at: pointerEventTime(ev)}
 		} else {
 			a.bodyTrack.active = false
 		}
-	case ui.InputPointerUp:
+	case ui.PointerCancel:
+		if ev.Button == 1 {
+			a.rightPressActive = false
+		}
+		if ev.Button == 0 {
+			a.bodyTrack.active = false
+		}
+	case ui.PointerRelease:
 		if ev.Button == 1 {
 			wasRight := a.rightPressActive
 			a.rightPressActive = false
-			if wasRight && !ev.Canceled {
-				a.scheduleOpenOrToggleMenuAt(ev.X, ev.Y)
+			if wasRight {
+				a.scheduleOpenOrToggleMenuAt(wx, wy)
 			}
 			return
 		}
 		if ev.Button == 0 && a.bodyTrack.active {
 			tr := a.bodyTrack
 			a.bodyTrack.active = false
-			move := math.Hypot(float64(ev.X-tr.x), float64(ev.Y-tr.y))
-			dt := ev.Time.Sub(tr.at)
-			if !ev.Canceled && ev.Clicks == 1 && move < 8 && dt < 400*time.Millisecond && pointInRect(ev.X, ev.Y, petRect) {
+			move := math.Hypot(float64(wx-tr.x), float64(wy-tr.y))
+			dt := pointerEventTime(ev).Sub(tr.at)
+			if ev.Clicks <= 1 && move < 8 && dt < 400*time.Millisecond && pointInRect(wx, wy, petRect) {
 				a.animator.TriggerPoke()
+				a.rootEl.Repaint()
 			}
 		}
 	}
@@ -1956,7 +2304,7 @@ func (a *PetApp) toggleMute() {
 	}()
 }
 
-func (a *PetApp) handleKeyDown(ev ui.InputEvent) bool {
+func (a *PetApp) handleKeyDown(ev ui.KeyEvent) bool {
 	if a.keymap == nil {
 		return false
 	}
@@ -2074,9 +2422,7 @@ func (a *PetApp) seekByDelta(deltaMS int64, label string) {
 		sub = fmt.Sprintf("%s / %s", formatMMSS(targetMS), formatMMSS(durMS))
 	}
 	a.showToast(label, sub, 1600*time.Millisecond)
-	if a.win != nil {
-		a.win.Invalidate()
-	}
+	a.repaint()
 	a.enqueueAdjust(func(p *pendingAdjust) {
 		p.hasSeek = true
 		p.seekMS = targetMS
@@ -2279,9 +2625,7 @@ func (a *PetApp) replayFromStart() {
 		a.core.polledAt = time.Now()
 		a.mu.Unlock()
 		a.showToast("从头播放", "", 1600*time.Millisecond)
-		if a.win != nil {
-			a.win.Invalidate()
-		}
+		a.repaint()
 		a.enqueueAdjust(func(p *pendingAdjust) {
 			p.hasSeek = true
 			p.seekMS = 0
@@ -2305,9 +2649,7 @@ func (a *PetApp) seekToFraction(frac float32) {
 		a.core.player.PositionMS = targetMS
 		a.core.polledAt = time.Now()
 		a.mu.Unlock()
-		if a.win != nil {
-			a.win.Invalidate()
-		}
+		a.repaint()
 		a.enqueueAdjust(func(p *pendingAdjust) {
 			p.hasSeek = true
 			p.seekMS = targetMS
@@ -2357,6 +2699,10 @@ func (a *PetApp) stopCore() {
 }
 
 func (a *PetApp) launchTUI() {
+	if a.onLaunchTUI != nil {
+		a.onLaunchTUI()
+		return
+	}
 	if err := coreclient.OpenTUI(); err != nil {
 		a.showToast("无法打开终端", err.Error(), 2400*time.Millisecond)
 	}
@@ -2409,9 +2755,7 @@ func (a *PetApp) setSize(sz int) {
 		a.displayPetSize = float64(oldSize)
 	}
 	a.lastInputKey = ""
-	if a.win != nil && !a.win.IsDestroyed() {
-		a.win.Invalidate()
-	}
+	a.repaint()
 	_ = SaveConfig(a.cfgPath, cfg)
 	a.refreshUIAndTray()
 }
@@ -2507,9 +2851,7 @@ func (a *PetApp) menuState() MenuPopupState {
 }
 
 func (a *PetApp) invalidateMenu() {
-	if a.win != nil && !a.win.IsDestroyed() {
-		a.win.Invalidate()
-	}
+	a.repaint()
 }
 
 func (a *PetApp) scheduleOpenOrToggleMenuAt(localX, localY float32) {
@@ -2580,9 +2922,14 @@ func (a *PetApp) openOrToggleMenuAt(_, _ float32) {
 	}
 	a.lastFrameTime = time.Now()
 	a.lastInputKey = ""
+	if a.menuOpenSig != nil {
+		a.menuOpenSig.Set(true)
+		a.menuRectSig.Set(a.menuCardCanvasRect())
+		a.updateMenuCursor()
+	}
 	if a.win != nil && !a.win.IsDestroyed() {
 		a.win.Focus()
-		a.win.Invalidate()
+		a.rootEl.Repaint()
 	}
 }
 
@@ -2597,29 +2944,26 @@ func (a *PetApp) hideMenuPopup(_ bool) {
 	a.menuPressActive = false
 	a.lastFrameTime = time.Now()
 	a.lastInputKey = ""
-	if a.win != nil && !a.win.IsDestroyed() {
-		a.win.Invalidate()
+	if a.menuOpenSig != nil {
+		a.menuOpenSig.Set(false)
+		a.updateMenuCursor()
 	}
+	a.repaint()
 }
 
-func (a *PetApp) handleMenuInput(ev ui.InputEvent, cardRect ui.Rect) bool {
+func (a *PetApp) handleMenuInput(ev ui.PointerEvent, cardRect ui.Rect) bool {
 	wx := cardRect.X + ev.X
 	wy := cardRect.Y + ev.Y
 	switch ev.Kind {
-	case ui.InputKeyDown:
-		if ev.Key == ui.KeyEscape {
-			a.hideMenuPopup(false)
-			return true
-		}
-		return false
-	case ui.InputPointerMove:
+	case ui.PointerMove:
 		hit := a.menuPopup.HitTest(wx, wy)
 		if hit != a.menuHoverHit {
 			a.menuHoverHit = hit
-			a.invalidateMenu()
+			a.updateMenuCursor()
+			a.rootEl.Repaint()
 		}
 		return true
-	case ui.InputPointerDown:
+	case ui.PointerPress:
 		if ev.Button == 1 {
 			a.hideMenuPopup(false)
 			return true
@@ -2639,19 +2983,29 @@ func (a *PetApp) handleMenuInput(ev ui.InputEvent, cardRect ui.Rect) bool {
 		a.menuPressActive = true
 		a.menuPressedHit = hit
 		a.menuHoverHit = hit
-		a.invalidateMenu()
+		a.updateMenuCursor()
+		a.rootEl.Repaint()
 		return true
-	case ui.InputPointerUp:
+	case ui.PointerCancel:
+		if !a.menuPressActive {
+			return false
+		}
+		a.menuPressActive = false
+		a.menuPressedHit = MenuHitNone
+		a.rootEl.Repaint()
+		return true
+	case ui.PointerRelease:
 		if ev.Button != 0 || !a.menuPressActive {
 			return false
 		}
 		pressed := a.menuPressedHit
 		a.menuPressActive = false
 		a.menuPressedHit = MenuHitNone
-		if !ev.Canceled && a.menuPopup.HitTest(wx, wy) == pressed {
+		if a.menuPopup.HitTest(wx, wy) == pressed {
 			a.handleMenuAction(pressed)
 		}
-		a.invalidateMenu()
+		a.updateMenuCursor()
+		a.rootEl.Repaint()
 		return true
 	default:
 		return false

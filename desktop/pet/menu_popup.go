@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"zero-beat-pet/puppet"
@@ -13,7 +14,7 @@ import (
 
 const (
 	menuCardW      float32 = 232
-	menuCardH      float32 = 356
+	menuCardH      float32 = 362
 	menuCardRadius float32 = 15
 	menuPadX       float32 = 10
 	menuPadTop     float32 = 8
@@ -295,7 +296,7 @@ func ComputeMenuPopupLayout(cardRect ui.Rect, online bool) MenuPopupLayout {
 	const (
 		innerPadX  float32 = 12
 		topPad     float32 = 9
-		headerH    float32 = 28
+		headerH    float32 = 34
 		tuiBtnH    float32 = 26
 		coreBtnH   float32 = 25
 		coreGap    float32 = 6
@@ -509,7 +510,7 @@ type menuTextKey struct {
 	weight     int
 	lineHeight float32
 	width      float32
-	align      ui.Align
+	align      s.Alignment
 }
 
 // MenuPopupRenderer draws the custom native frosted-dark popover menu using mygo/ui.Painter.
@@ -521,14 +522,14 @@ type MenuPopupRenderer struct {
 	textCache        map[menuTextKey]*ui.TextLayout
 }
 
-func (r *MenuPopupRenderer) a(col ui.Color) ui.Color {
+func (r *MenuPopupRenderer) a(col s.Color) s.Color {
 	if r.alpha >= 0.999 {
 		return col
 	}
 	return col.Alpha(r.alpha)
 }
 
-func (r *MenuPopupRenderer) textLayout(text string, font ui.Font, shape ui.TextShape) *ui.TextLayout {
+func (r *MenuPopupRenderer) textLayout(text string, font uiFont, shape ui.TextShape) *ui.TextLayout {
 	if r.textCache == nil {
 		r.textCache = make(map[menuTextKey]*ui.TextLayout, 64)
 	}
@@ -546,7 +547,7 @@ func (r *MenuPopupRenderer) textLayout(text string, font ui.Font, shape ui.TextS
 	if len(r.textCache) > 160 {
 		clear(r.textCache)
 	}
-	lay := ui.ShapeRichTextWith([]ui.Span{{Text: text}}, font, shape)
+	lay := ui.ShapeRichTextWith([]ui.Span{{Text: text}}, font.attr(), shape)
 	r.textCache[k] = lay
 	return lay
 }
@@ -558,37 +559,37 @@ func (r *MenuPopupRenderer) Prewarm() {
 	lay := ComputeMenuPopupLayout(base, true)
 	nlay := ComputeMenuNotifyLayout(base)
 
-	r.textLayout("打开 Zero TUI", ui.Font{Size: 12.0, Weight: 500, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: ui.Start})
-	r.textLayout("重启核心", ui.Font{Size: 11.5, Weight: 500, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: ui.Start})
-	r.textLayout("停止核心", ui.Font{Size: 11.5, Weight: 500, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: ui.Start})
-	r.textLayout("启动核心守护进程", ui.Font{Size: 11.5, Weight: 600, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: ui.Start})
+	r.textLayout("打开 Zero TUI", uiFont{Size: 12.0, Weight: 500, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: s.Start})
+	r.textLayout("重启核心", uiFont{Size: 11.5, Weight: 500, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: s.Start})
+	r.textLayout("停止核心", uiFont{Size: 11.5, Weight: 500, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: s.Start})
+	r.textLayout("启动核心守护进程", uiFont{Size: 11.5, Weight: 600, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: s.Start})
 	for _, capText := range []string{"曲风节奏", "桌宠尺寸", "通知通道", "卡片位置"} {
-		r.textLayout(capText, ui.Font{Size: 10.0, Weight: 500, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: ui.Start})
+		r.textLayout(capText, uiFont{Size: 10.0, Weight: 500, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: s.Start})
 	}
 	for i, lbl := range []string{"自动", "轻柔", "流行", "Q弹"} {
 		for _, w := range []int{500, 600} {
-			r.textLayout(lbl, ui.Font{Size: 11.2, Weight: w, LineHeight: 1.18}, ui.TextShape{Width: lay.VibePills[i].W, Align: ui.Center})
+			r.textLayout(lbl, uiFont{Size: 11.2, Weight: w, LineHeight: 1.18}, ui.TextShape{Width: lay.VibePills[i].W, Align: s.Center})
 		}
 	}
 	for i, lbl := range []string{"小", "中", "大"} {
 		for _, w := range []int{500, 600} {
-			r.textLayout(lbl, ui.Font{Size: 11.2, Weight: w, LineHeight: 1.18}, ui.TextShape{Width: lay.SizePills[i].W, Align: ui.Center})
+			r.textLayout(lbl, uiFont{Size: 11.2, Weight: w, LineHeight: 1.18}, ui.TextShape{Width: lay.SizePills[i].W, Align: s.Center})
 		}
 	}
 	for i, lbl := range []string{"左上", "右上", "左下", "右下"} {
 		for _, w := range []int{500, 600} {
-			r.textLayout(lbl, ui.Font{Size: 11.0, Weight: w, LineHeight: 1.18}, ui.TextShape{Width: nlay.CornerPills[i].W, Align: ui.Center})
+			r.textLayout(lbl, uiFont{Size: 11.0, Weight: w, LineHeight: 1.18}, ui.TextShape{Width: nlay.CornerPills[i].W, Align: s.Center})
 		}
 	}
 	for _, lbl := range []string{"切歌通知", "常驻歌词气泡", "始终置顶", "静音"} {
-		r.textLayout(lbl, ui.Font{Size: 11.8, Weight: 400, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: ui.Start})
+		r.textLayout(lbl, uiFont{Size: 11.8, Weight: 400, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: s.Start})
 	}
-	r.textLayout("切歌通知", ui.Font{Size: 12.0, Weight: 600, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: ui.Start})
-	r.textLayout("预览", ui.Font{Size: 10.5, Weight: 600, LineHeight: 1.18}, ui.TextShape{Width: nlay.PreviewBtn.W, Align: ui.Center})
+	r.textLayout("切歌通知", uiFont{Size: 12.0, Weight: 600, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: s.Start})
+	r.textLayout("预览", uiFont{Size: 10.5, Weight: 600, LineHeight: 1.18}, ui.TextShape{Width: nlay.PreviewBtn.W, Align: s.Center})
 	for _, lbl := range []string{"系统通知", "通知提示音", "桌宠气泡", "音乐卡片", "显示屏幕", "悬停", "单击", "双击"} {
-		r.textLayout(lbl, ui.Font{Size: 11.4, Weight: 400, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: ui.Start})
+		r.textLayout(lbl, uiFont{Size: 11.4, Weight: 400, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: s.Start})
 	}
-	r.textLayout("退出桌宠", ui.Font{Size: 11.8, Weight: 500, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: ui.Start})
+	r.textLayout("退出桌宠", uiFont{Size: 11.8, Weight: 500, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: s.Start})
 }
 
 // Draw renders the entire frosted-dark popover card inside cardRect at full opacity.
@@ -609,9 +610,9 @@ func (r *MenuPopupRenderer) DrawAlpha(p *ui.Painter, cardRect ui.Rect, st MenuPo
 	r.lastPage = st.Page
 
 	// Soft drop shadow + frosted dark slate card + crisp hairline border
-	p.Shadow(cardRect, menuCardRadius, 0, 5, 12, 0, r.a(ui.RGBA(10, 8, 16, 0.44)))
-	p.Fill(cardRect, r.a(ui.RGBA(24, 22, 30, 0.95)), menuCardRadius)
-	p.Stroke(cardRect, r.a(ui.RGBA(255, 255, 255, 0.14)), menuCardRadius, 1.0)
+	p.Shadow(cardRect, menuCardRadius, 0, 5, 12, 0, r.a(s.RGBA(10, 8, 16, 0.44)))
+	p.Fill(cardRect, r.a(s.RGBA(24, 22, 30, 0.95)), menuCardRadius)
+	p.Border(cardRect, r.a(s.RGBA(255, 255, 255, 0.14)), 1.0, menuCardRadius)
 
 	if st.Page == MenuPageNotify {
 		r.drawNotifyPage(p, cardRect, st)
@@ -651,7 +652,7 @@ func (r *MenuPopupRenderer) DrawAlpha(p *ui.Painter, cardRect ui.Rect, st MenuPo
 		{puppet.VibePop, "流行", MenuHitVibePop},
 		{puppet.VibeRock, "Q弹", MenuHitVibeRock},
 	}
-	p.Fill(lay.VibeTrack, r.a(ui.RGBA(255, 255, 255, 0.055)), 8.5)
+	p.Fill(lay.VibeTrack, r.a(s.RGBA(255, 255, 255, 0.055)), 8.5)
 	for i, item := range vibeItems {
 		r.drawSegPill(
 			p,
@@ -675,7 +676,7 @@ func (r *MenuPopupRenderer) DrawAlpha(p *ui.Painter, cardRect ui.Rect, st MenuPo
 		{SizeMedium, "中", MenuHitSizeMedium},
 		{SizeLarge, "大", MenuHitSizeLarge},
 	}
-	p.Fill(lay.SizeTrack, r.a(ui.RGBA(255, 255, 255, 0.055)), 8.5)
+	p.Fill(lay.SizeTrack, r.a(s.RGBA(255, 255, 255, 0.055)), 8.5)
 	for i, item := range sizeItems {
 		r.drawSegPill(
 			p,
@@ -740,7 +741,7 @@ func (r *MenuPopupRenderer) drawNotifyPage(p *ui.Painter, cardRect ui.Rect, st M
 		{MusicCardCornerBottomRight, "右下", MenuHitCardCornerBR},
 	}
 	curCorner := normalizeCardCorner(st.MusicCardCorner)
-	p.Fill(lay.CornerTrack, r.a(ui.RGBA(255, 255, 255, 0.055)), 8.5)
+	p.Fill(lay.CornerTrack, r.a(s.RGBA(255, 255, 255, 0.055)), 8.5)
 	for i, item := range cornerItems {
 		r.drawSegPill(
 			p,
@@ -865,7 +866,7 @@ func (r *MenuPopupRenderer) IsHitEnabled(hit MenuPopupHit, st MenuPopupState) bo
 }
 
 func (r *MenuPopupRenderer) drawDivider(p *ui.Painter, cardRect ui.Rect, y float32) {
-	p.Fill(ui.Rect{X: cardRect.X + 12, Y: y, W: cardRect.W - 24, H: 1}, r.a(ui.RGBA(255, 255, 255, 0.085)), 0.5)
+	p.Fill(ui.Rect{X: cardRect.X + 12, Y: y, W: cardRect.W - 24, H: 1}, r.a(s.RGBA(255, 255, 255, 0.085)), 0.5)
 }
 
 func (r *MenuPopupRenderer) drawHeader(p *ui.Painter, lay MenuPopupLayout, st MenuPopupState) {
@@ -892,17 +893,19 @@ func (r *MenuPopupRenderer) drawHeader(p *ui.Painter, lay MenuPopupLayout, st Me
 	maxW := lay.HeaderRect.W
 	titleLayout := r.textLayout(
 		title,
-		ui.Font{Size: 12.0, Weight: 600, LineHeight: 1.2},
-		ui.TextShape{Width: 0, Align: ui.Start},
+		uiFont{Size: 12.0, Weight: 600, LineHeight: 1.2},
+		ui.TextShape{Width: 0, Align: s.Start},
 	)
 	subLayout := r.textLayout(
 		sub,
-		ui.Font{Size: 10.0, Weight: 400, LineHeight: 1.2},
-		ui.TextShape{Width: 0, Align: ui.Start},
+		uiFont{Size: 10.0, Weight: 400, LineHeight: 1.2},
+		ui.TextShape{Width: 0, Align: s.Start},
 	)
-	p.Clip(ui.Rect{X: textX, Y: lay.HeaderRect.Y - 1, W: maxW, H: lay.HeaderRect.H + 2}, 0, func() {
-		p.TextLayout(titleLayout, textX, lay.HeaderRect.Y, r.a(ui.RGBA(248, 245, 252, 0.96)))
-		p.TextLayout(subLayout, textX, lay.HeaderRect.Y+15, r.a(ui.RGBA(188, 182, 200, 0.68)))
+	subY := lay.HeaderRect.Y + max(titleLayout.Height+2, 17)
+	clipH := max(lay.HeaderRect.H+4, (subY-lay.HeaderRect.Y)+subLayout.Height+4)
+	p.Clip(ui.Rect{X: textX, Y: lay.HeaderRect.Y - 2, W: maxW, H: clipH}, 0, func() {
+		p.Text(titleLayout, textX, lay.HeaderRect.Y, r.a(s.RGBA(248, 245, 252, 0.96)))
+		p.Text(subLayout, textX, subY, r.a(s.RGBA(188, 182, 200, 0.68)))
 	})
 }
 
@@ -910,117 +913,117 @@ func (r *MenuPopupRenderer) drawNotifyHeader(p *ui.Painter, lay MenuNotifyLayout
 	backHover := st.HoverHit == MenuHitNotifyBack
 	backPress := st.PressedHit == MenuHitNotifyBack
 	if backPress {
-		p.Fill(lay.BackBtn, r.a(ui.RGBA(255, 255, 255, 0.13)), 7)
+		p.Fill(lay.BackBtn, r.a(s.RGBA(255, 255, 255, 0.13)), 7)
 	} else if backHover {
-		p.Fill(lay.BackBtn, r.a(ui.RGBA(255, 255, 255, 0.075)), 7)
+		p.Fill(lay.BackBtn, r.a(s.RGBA(255, 255, 255, 0.075)), 7)
 	}
 
-	arrowCol := ui.RGBA(224, 218, 236, 0.85)
-	titleCol := ui.RGBA(248, 245, 252, 0.96)
+	arrowCol := s.RGBA(224, 218, 236, 0.85)
+	titleCol := s.RGBA(248, 245, 252, 0.96)
 	if backHover || backPress {
-		arrowCol = ui.RGBA(255, 255, 255, 0.98)
-		titleCol = ui.RGBA(255, 255, 255, 0.99)
+		arrowCol = s.RGBA(255, 255, 255, 0.98)
+		titleCol = s.RGBA(255, 255, 255, 0.99)
 	}
 	drawMiniBackIcon(p, lay.BackBtn.X+9, lay.BackBtn.Y+lay.BackBtn.H*0.5, r.a(arrowCol))
 
 	titleLay := r.textLayout(
 		"切歌通知",
-		ui.Font{Size: 12.0, Weight: 600, LineHeight: 1.2},
-		ui.TextShape{Width: 0, Align: ui.Start},
+		uiFont{Size: 12.0, Weight: 600, LineHeight: 1.2},
+		ui.TextShape{Width: 0, Align: s.Start},
 	)
-	_, th := titleLay.Size()
-	p.TextLayout(titleLay, lay.BackBtn.X+22, lay.BackBtn.Y+(lay.BackBtn.H-th)*0.5, r.a(titleCol))
+	th := titleLay.Height
+	p.Text(titleLay, lay.BackBtn.X+22, lay.BackBtn.Y+(lay.BackBtn.H-th)*0.5, r.a(titleCol))
 
 	// Compact "预览" pill button on the right
 	prevHover := st.HoverHit == MenuHitNotifyPreview
 	prevPress := st.PressedHit == MenuHitNotifyPreview
-	prevBG := ui.RGBA(242, 95, 92, 0.18)
-	prevStroke := ui.RGBA(242, 95, 92, 0.42)
-	prevText := ui.RGBA(255, 148, 144, 0.96)
+	prevBG := s.RGBA(242, 95, 92, 0.18)
+	prevStroke := s.RGBA(242, 95, 92, 0.42)
+	prevText := s.RGBA(255, 148, 144, 0.96)
 	if prevPress {
-		prevBG = ui.RGBA(242, 95, 92, 0.36)
-		prevStroke = ui.RGBA(255, 128, 124, 0.70)
-		prevText = ui.RGBA(255, 255, 255, 0.98)
+		prevBG = s.RGBA(242, 95, 92, 0.36)
+		prevStroke = s.RGBA(255, 128, 124, 0.70)
+		prevText = s.RGBA(255, 255, 255, 0.98)
 	} else if prevHover {
-		prevBG = ui.RGBA(242, 95, 92, 0.28)
-		prevStroke = ui.RGBA(255, 128, 124, 0.58)
-		prevText = ui.RGBA(255, 226, 224, 0.98)
+		prevBG = s.RGBA(242, 95, 92, 0.28)
+		prevStroke = s.RGBA(255, 128, 124, 0.58)
+		prevText = s.RGBA(255, 226, 224, 0.98)
 	}
 	rad := lay.PreviewBtn.H * 0.5
 	p.Fill(lay.PreviewBtn, r.a(prevBG), rad)
-	p.Stroke(lay.PreviewBtn, r.a(prevStroke), rad, 1.0)
+	p.Border(lay.PreviewBtn, r.a(prevStroke), 1.0, rad)
 	prevLay := r.textLayout(
 		"预览",
-		ui.Font{Size: 10.5, Weight: 600, LineHeight: 1.18},
-		ui.TextShape{Width: lay.PreviewBtn.W, Align: ui.Center},
+		uiFont{Size: 10.5, Weight: 600, LineHeight: 1.18},
+		ui.TextShape{Width: lay.PreviewBtn.W, Align: s.Center},
 	)
-	_, pth := prevLay.Size()
-	p.TextLayout(prevLay, lay.PreviewBtn.X, lay.PreviewBtn.Y+(lay.PreviewBtn.H-pth)*0.5, r.a(prevText))
+	pth := prevLay.Height
+	p.Text(prevLay, lay.PreviewBtn.X, lay.PreviewBtn.Y+(lay.PreviewBtn.H-pth)*0.5, r.a(prevText))
 }
 
 func (r *MenuPopupRenderer) drawTUIRow(p *ui.Painter, rect ui.Rect, hovered, pressed bool) {
-	bg := ui.RGBA(255, 255, 255, 0.045)
+	bg := s.RGBA(255, 255, 255, 0.045)
 	if pressed {
-		bg = ui.RGBA(255, 255, 255, 0.14)
+		bg = s.RGBA(255, 255, 255, 0.14)
 	} else if hovered {
-		bg = ui.RGBA(255, 255, 255, 0.095)
+		bg = s.RGBA(255, 255, 255, 0.095)
 	}
 	p.Fill(rect, r.a(bg), 8)
 	if hovered || pressed {
-		p.Stroke(rect, r.a(ui.RGBA(255, 255, 255, 0.10)), 8, 1)
+		p.Border(rect, r.a(s.RGBA(255, 255, 255, 0.10)), 1, 8)
 	}
 
 	iconRect := ui.Rect{X: rect.X + 7, Y: rect.Y + (rect.H-18)*0.5, W: 18, H: 18}
-	iconCol := ui.RGBA(238, 232, 246, 0.90)
+	iconCol := s.RGBA(238, 232, 246, 0.90)
 	if hovered {
-		iconCol = ui.RGBA(255, 255, 255, 0.98)
+		iconCol = s.RGBA(255, 255, 255, 0.98)
 	}
 	drawTUIIcon(p, iconRect, r.a(iconCol))
 
 	lbl := r.textLayout(
 		"打开 Zero TUI",
-		ui.Font{Size: 12.0, Weight: 500, LineHeight: 1.2},
-		ui.TextShape{Width: 0, Align: ui.Start},
+		uiFont{Size: 12.0, Weight: 500, LineHeight: 1.2},
+		ui.TextShape{Width: 0, Align: s.Start},
 	)
-	_, th := lbl.Size()
-	p.TextLayout(lbl, rect.X+31, rect.Y+(rect.H-th)*0.5, r.a(ui.RGBA(246, 243, 252, 0.95)))
+	th := lbl.Height
+	p.Text(lbl, rect.X+31, rect.Y+(rect.H-th)*0.5, r.a(s.RGBA(246, 243, 252, 0.95)))
 
 	r.drawRightChevron(p, rect.X+rect.W-12, rect.Y+rect.H*0.5, hovered)
 }
 
 func (r *MenuPopupRenderer) drawNavRow(p *ui.Painter, rect ui.Rect, label, summary string, hovered, pressed bool) {
 	if pressed {
-		p.Fill(rect, r.a(ui.RGBA(255, 255, 255, 0.13)), 7.5)
+		p.Fill(rect, r.a(s.RGBA(255, 255, 255, 0.13)), 7.5)
 	} else if hovered {
-		p.Fill(rect, r.a(ui.RGBA(255, 255, 255, 0.08)), 7.5)
+		p.Fill(rect, r.a(s.RGBA(255, 255, 255, 0.08)), 7.5)
 	}
 
-	iconCol := ui.RGBA(218, 212, 228, 0.80)
-	textCol := ui.RGBA(238, 234, 246, 0.92)
-	sumCol := ui.RGBA(182, 176, 196, 0.72)
+	iconCol := s.RGBA(218, 212, 228, 0.80)
+	textCol := s.RGBA(238, 234, 246, 0.92)
+	sumCol := s.RGBA(182, 176, 196, 0.72)
 	if hovered {
-		iconCol = ui.RGBA(248, 245, 252, 0.96)
-		textCol = ui.RGBA(255, 253, 255, 0.98)
-		sumCol = ui.RGBA(228, 222, 240, 0.90)
+		iconCol = s.RGBA(248, 245, 252, 0.96)
+		textCol = s.RGBA(255, 253, 255, 0.98)
+		sumCol = s.RGBA(228, 222, 240, 0.90)
 	}
 	drawMiniBellIcon(p, rect.X+12, rect.Y+rect.H*0.5, r.a(iconCol))
 
 	lbl := r.textLayout(
 		label,
-		ui.Font{Size: 11.8, Weight: 400, LineHeight: 1.2},
-		ui.TextShape{Width: 0, Align: ui.Start},
+		uiFont{Size: 11.8, Weight: 400, LineHeight: 1.2},
+		ui.TextShape{Width: 0, Align: s.Start},
 	)
-	_, th := lbl.Size()
-	p.TextLayout(lbl, rect.X+25, rect.Y+(rect.H-th)*0.5, r.a(textCol))
+	th := lbl.Height
+	p.Text(lbl, rect.X+25, rect.Y+(rect.H-th)*0.5, r.a(textCol))
 
 	if summary != "" {
 		sumLay := r.textLayout(
 			summary,
-			ui.Font{Size: 10.0, Weight: 500, LineHeight: 1.2},
-			ui.TextShape{Width: 0, Align: ui.Start},
+			uiFont{Size: 10.0, Weight: 500, LineHeight: 1.2},
+			ui.TextShape{Width: 0, Align: s.Start},
 		)
-		sw, sth := sumLay.Size()
-		p.TextLayout(sumLay, rect.X+rect.W-17-sw, rect.Y+(rect.H-sth)*0.5, r.a(sumCol))
+		sw, sth := sumLay.Width, sumLay.Height
+		p.Text(sumLay, rect.X+rect.W-17-sw, rect.Y+(rect.H-sth)*0.5, r.a(sumCol))
 	}
 
 	r.drawRightChevron(p, rect.X+rect.W-10, rect.Y+rect.H*0.5, hovered)
@@ -1030,35 +1033,35 @@ func (r *MenuPopupRenderer) drawRightChevron(p *ui.Painter, cx, cy float32, hove
 	var chev ui.Path
 	chev.Cap(ui.RoundCap).Join(ui.RoundJoin)
 	chev.MoveTo(cx-2.2, cy-3.4).LineTo(cx+1.5, cy).LineTo(cx-2.2, cy+3.4)
-	chevCol := ui.RGBA(205, 198, 216, 0.48)
+	chevCol := s.RGBA(205, 198, 216, 0.48)
 	if hovered {
-		chevCol = ui.RGBA(235, 230, 244, 0.85)
+		chevCol = s.RGBA(235, 230, 244, 0.85)
 	}
 	p.StrokePath(&chev, 1.4, r.a(chevCol))
 }
 
 func (r *MenuPopupRenderer) drawCoreInlineBtn(p *ui.Painter, rect ui.Rect, label string, dangerHover, hovered, pressed bool) {
-	bg := ui.RGBA(255, 255, 255, 0.05)
-	textCol := ui.RGBA(232, 226, 240, 0.88)
-	iconCol := ui.RGBA(218, 212, 228, 0.82)
+	bg := s.RGBA(255, 255, 255, 0.05)
+	textCol := s.RGBA(232, 226, 240, 0.88)
+	iconCol := s.RGBA(218, 212, 228, 0.82)
 	if pressed {
 		if dangerHover {
-			bg = ui.RGBA(255, 91, 91, 0.24)
-			textCol = ui.RGBA(255, 148, 148, 0.98)
+			bg = s.RGBA(255, 91, 91, 0.24)
+			textCol = s.RGBA(255, 148, 148, 0.98)
 			iconCol = textCol
 		} else {
-			bg = ui.RGBA(255, 255, 255, 0.15)
-			textCol = ui.RGBA(255, 255, 255, 0.98)
+			bg = s.RGBA(255, 255, 255, 0.15)
+			textCol = s.RGBA(255, 255, 255, 0.98)
 			iconCol = textCol
 		}
 	} else if hovered {
 		if dangerHover {
-			bg = ui.RGBA(255, 91, 91, 0.15)
-			textCol = ui.RGBA(255, 138, 138, 0.96)
+			bg = s.RGBA(255, 91, 91, 0.15)
+			textCol = s.RGBA(255, 138, 138, 0.96)
 			iconCol = textCol
 		} else {
-			bg = ui.RGBA(255, 255, 255, 0.10)
-			textCol = ui.RGBA(252, 250, 255, 0.96)
+			bg = s.RGBA(255, 255, 255, 0.10)
+			textCol = s.RGBA(252, 250, 255, 0.96)
 			iconCol = textCol
 		}
 	}
@@ -1066,10 +1069,10 @@ func (r *MenuPopupRenderer) drawCoreInlineBtn(p *ui.Painter, rect ui.Rect, label
 
 	lbl := r.textLayout(
 		label,
-		ui.Font{Size: 11.5, Weight: 500, LineHeight: 1.2},
-		ui.TextShape{Width: 0, Align: ui.Start},
+		uiFont{Size: 11.5, Weight: 500, LineHeight: 1.2},
+		ui.TextShape{Width: 0, Align: s.Start},
 	)
-	tw, th := lbl.Size()
+	tw, th := lbl.Width, lbl.Height
 	const iconSlot float32 = 13
 	const gap float32 = 4
 	contentW := iconSlot + gap + tw
@@ -1081,83 +1084,83 @@ func (r *MenuPopupRenderer) drawCoreInlineBtn(p *ui.Painter, rect ui.Rect, label
 	} else {
 		drawRestartIcon(p, startX+iconSlot*0.5, cy, r.a(iconCol))
 	}
-	p.TextLayout(lbl, startX+iconSlot+gap, rect.Y+(rect.H-th)*0.5, r.a(textCol))
+	p.Text(lbl, startX+iconSlot+gap, rect.Y+(rect.H-th)*0.5, r.a(textCol))
 }
 
 func (r *MenuPopupRenderer) drawCoreStartBtn(p *ui.Painter, rect ui.Rect, hovered, pressed bool) {
-	bg := ui.RGBA(255, 91, 91, 0.92)
+	bg := s.RGBA(255, 91, 91, 0.92)
 	if pressed {
-		bg = ui.RGBA(224, 68, 68, 0.98)
+		bg = s.RGBA(224, 68, 68, 0.98)
 	} else if hovered {
-		bg = ui.RGBA(255, 110, 110, 0.98)
+		bg = s.RGBA(255, 110, 110, 0.98)
 	}
-	p.Shadow(rect, 8, 0, 2, 6, 0, r.a(ui.RGBA(255, 91, 91, 0.24)))
+	p.Shadow(rect, 8, 0, 2, 6, 0, r.a(s.RGBA(255, 91, 91, 0.24)))
 	p.Fill(rect, r.a(bg), 8)
 
 	lbl := r.textLayout(
 		"启动核心守护进程",
-		ui.Font{Size: 11.5, Weight: 600, LineHeight: 1.2},
-		ui.TextShape{Width: 0, Align: ui.Start},
+		uiFont{Size: 11.5, Weight: 600, LineHeight: 1.2},
+		ui.TextShape{Width: 0, Align: s.Start},
 	)
-	tw, th := lbl.Size()
+	tw, th := lbl.Width, lbl.Height
 	const iconSlot float32 = 12
 	const gap float32 = 5
 	contentW := iconSlot + gap + tw
 	startX := rect.X + (rect.W-contentW)*0.5
 	cy := rect.Y + rect.H*0.5
 
-	col := r.a(ui.RGBA(255, 255, 255, 0.98))
+	col := r.a(s.RGBA(255, 255, 255, 0.98))
 	drawMiniPlayIcon(p, startX+iconSlot*0.5, cy, col)
-	p.TextLayout(lbl, startX+iconSlot+gap, rect.Y+(rect.H-th)*0.5, col)
+	p.Text(lbl, startX+iconSlot+gap, rect.Y+(rect.H-th)*0.5, col)
 }
 
 func (r *MenuPopupRenderer) drawSectionCaption(p *ui.Painter, x, y float32, text string) {
 	lbl := r.textLayout(
 		text,
-		ui.Font{Size: 10.0, Weight: 500, LineHeight: 1.2},
-		ui.TextShape{Width: 0, Align: ui.Start},
+		uiFont{Size: 10.0, Weight: 500, LineHeight: 1.2},
+		ui.TextShape{Width: 0, Align: s.Start},
 	)
-	p.TextLayout(lbl, x, y, r.a(ui.RGBA(182, 176, 196, 0.72)))
+	p.Text(lbl, x, y, r.a(s.RGBA(182, 176, 196, 0.72)))
 }
 
 func (r *MenuPopupRenderer) drawSegPill(p *ui.Painter, rect ui.Rect, label string, fontSize float32, active, hovered, pressed bool) {
 	const rad float32 = 6.5
-	textCol := ui.RGBA(218, 212, 228, 0.80)
+	textCol := s.RGBA(218, 212, 228, 0.80)
 	weight := 500
 	if active {
-		fillCol := ui.RGBA(255, 91, 91, 0.95)
+		fillCol := s.RGBA(255, 91, 91, 0.95)
 		if pressed {
-			fillCol = ui.RGBA(230, 72, 72, 0.98)
+			fillCol = s.RGBA(230, 72, 72, 0.98)
 		} else if hovered {
-			fillCol = ui.RGBA(255, 108, 108, 0.98)
+			fillCol = s.RGBA(255, 108, 108, 0.98)
 		}
-		p.Shadow(rect, rad, 0, 1.5, 4, 0, r.a(ui.RGBA(255, 91, 91, 0.22)))
+		p.Shadow(rect, rad, 0, 1.5, 4, 0, r.a(s.RGBA(255, 91, 91, 0.22)))
 		p.Fill(rect, r.a(fillCol), rad)
-		textCol = ui.RGBA(255, 255, 255, 0.98)
+		textCol = s.RGBA(255, 255, 255, 0.98)
 		weight = 600
 	} else if pressed {
-		p.Fill(rect, r.a(ui.RGBA(255, 255, 255, 0.14)), rad)
-		textCol = ui.RGBA(248, 246, 252, 0.96)
+		p.Fill(rect, r.a(s.RGBA(255, 255, 255, 0.14)), rad)
+		textCol = s.RGBA(248, 246, 252, 0.96)
 	} else if hovered {
-		p.Fill(rect, r.a(ui.RGBA(255, 255, 255, 0.08)), rad)
-		textCol = ui.RGBA(244, 240, 250, 0.94)
+		p.Fill(rect, r.a(s.RGBA(255, 255, 255, 0.08)), rad)
+		textCol = s.RGBA(244, 240, 250, 0.94)
 	}
 
 	lbl := r.textLayout(
 		label,
-		ui.Font{Size: fontSize, Weight: weight, LineHeight: 1.18},
-		ui.TextShape{Width: rect.W, Align: ui.Center},
+		uiFont{Size: fontSize, Weight: weight, LineHeight: 1.18},
+		ui.TextShape{Width: rect.W, Align: s.Center},
 	)
-	_, th := lbl.Size()
-	p.TextLayout(lbl, rect.X, rect.Y+(rect.H-th)*0.5, r.a(textCol))
+	th := lbl.Height
+	p.Text(lbl, rect.X, rect.Y+(rect.H-th)*0.5, r.a(textCol))
 }
 
 func (r *MenuPopupRenderer) drawToggleRow(p *ui.Painter, rect ui.Rect, label, iconKind string, on, enabled, hovered, pressed bool) {
 	if enabled {
 		if pressed {
-			p.Fill(rect, r.a(ui.RGBA(255, 255, 255, 0.13)), 7.5)
+			p.Fill(rect, r.a(s.RGBA(255, 255, 255, 0.13)), 7.5)
 		} else if hovered {
-			p.Fill(rect, r.a(ui.RGBA(255, 255, 255, 0.08)), 7.5)
+			p.Fill(rect, r.a(s.RGBA(255, 255, 255, 0.08)), 7.5)
 		}
 	}
 
@@ -1165,11 +1168,11 @@ func (r *MenuPopupRenderer) drawToggleRow(p *ui.Painter, rect ui.Rect, label, ic
 	if !enabled {
 		alpha = 0.36
 	}
-	iconCol := r.a(ui.RGBA(218, 212, 228, 0.80*alpha))
-	textCol := r.a(ui.RGBA(238, 234, 246, 0.92*alpha))
+	iconCol := r.a(s.RGBA(218, 212, 228, 0.80*alpha))
+	textCol := r.a(s.RGBA(238, 234, 246, 0.92*alpha))
 	if enabled && hovered {
-		iconCol = r.a(ui.RGBA(248, 245, 252, 0.96))
-		textCol = r.a(ui.RGBA(255, 253, 255, 0.98))
+		iconCol = r.a(s.RGBA(248, 245, 252, 0.96))
+		textCol = r.a(s.RGBA(255, 253, 255, 0.98))
 	}
 
 	iconCX := rect.X + 12
@@ -1185,11 +1188,11 @@ func (r *MenuPopupRenderer) drawToggleRow(p *ui.Painter, rect ui.Rect, label, ic
 
 	lbl := r.textLayout(
 		label,
-		ui.Font{Size: 11.8, Weight: 400, LineHeight: 1.2},
-		ui.TextShape{Width: 0, Align: ui.Start},
+		uiFont{Size: 11.8, Weight: 400, LineHeight: 1.2},
+		ui.TextShape{Width: 0, Align: s.Start},
 	)
-	_, th := lbl.Size()
-	p.TextLayout(lbl, rect.X+25, rect.Y+(rect.H-th)*0.5, textCol)
+	th := lbl.Height
+	p.Text(lbl, rect.X+25, rect.Y+(rect.H-th)*0.5, textCol)
 
 	const (
 		swW float32 = 28
@@ -1207,9 +1210,9 @@ func (r *MenuPopupRenderer) drawToggleRow(p *ui.Painter, rect ui.Rect, label, ic
 func (r *MenuPopupRenderer) drawCompactToggleRow(p *ui.Painter, rect ui.Rect, label string, on, enabled, hovered, pressed bool) {
 	if enabled {
 		if pressed {
-			p.Fill(rect, r.a(ui.RGBA(255, 255, 255, 0.13)), 7)
+			p.Fill(rect, r.a(s.RGBA(255, 255, 255, 0.13)), 7)
 		} else if hovered {
-			p.Fill(rect, r.a(ui.RGBA(255, 255, 255, 0.08)), 7)
+			p.Fill(rect, r.a(s.RGBA(255, 255, 255, 0.08)), 7)
 		}
 	}
 
@@ -1217,18 +1220,18 @@ func (r *MenuPopupRenderer) drawCompactToggleRow(p *ui.Painter, rect ui.Rect, la
 	if !enabled {
 		alpha = 0.36
 	}
-	textCol := r.a(ui.RGBA(238, 234, 246, 0.92*alpha))
+	textCol := r.a(s.RGBA(238, 234, 246, 0.92*alpha))
 	if enabled && hovered {
-		textCol = r.a(ui.RGBA(255, 253, 255, 0.98))
+		textCol = r.a(s.RGBA(255, 253, 255, 0.98))
 	}
 
 	lbl := r.textLayout(
 		label,
-		ui.Font{Size: 11.4, Weight: 400, LineHeight: 1.2},
-		ui.TextShape{Width: 0, Align: ui.Start},
+		uiFont{Size: 11.4, Weight: 400, LineHeight: 1.2},
+		ui.TextShape{Width: 0, Align: s.Start},
 	)
-	_, th := lbl.Size()
-	p.TextLayout(lbl, rect.X+6, rect.Y+(rect.H-th)*0.5, textCol)
+	th := lbl.Height
+	p.Text(lbl, rect.X+6, rect.Y+(rect.H-th)*0.5, textCol)
 
 	const (
 		swW float32 = 26
@@ -1244,40 +1247,40 @@ func (r *MenuPopupRenderer) drawCompactToggleRow(p *ui.Painter, rect ui.Rect, la
 }
 
 func (r *MenuPopupRenderer) drawCyclerRow(p *ui.Painter, rect ui.Rect, label, value string, hovered, pressed bool) {
-	bg := ui.RGBA(255, 255, 255, 0.04)
+	bg := s.RGBA(255, 255, 255, 0.04)
 	if pressed {
-		bg = ui.RGBA(255, 255, 255, 0.14)
+		bg = s.RGBA(255, 255, 255, 0.14)
 	} else if hovered {
-		bg = ui.RGBA(255, 255, 255, 0.09)
+		bg = s.RGBA(255, 255, 255, 0.09)
 	}
 	p.Fill(rect, r.a(bg), 7.5)
 	if hovered || pressed {
-		p.Stroke(rect, r.a(ui.RGBA(255, 255, 255, 0.10)), 7.5, 1)
+		p.Border(rect, r.a(s.RGBA(255, 255, 255, 0.10)), 1, 7.5)
 	}
 
-	lblCol := ui.RGBA(218, 212, 230, 0.86)
-	valCol := ui.RGBA(246, 243, 252, 0.95)
+	lblCol := s.RGBA(218, 212, 230, 0.86)
+	valCol := s.RGBA(246, 243, 252, 0.95)
 	if hovered {
-		lblCol = ui.RGBA(244, 240, 252, 0.96)
-		valCol = ui.RGBA(255, 255, 255, 0.99)
+		lblCol = s.RGBA(244, 240, 252, 0.96)
+		valCol = s.RGBA(255, 255, 255, 0.99)
 	}
 
 	lbl := r.textLayout(
 		label,
-		ui.Font{Size: 11.4, Weight: 400, LineHeight: 1.2},
-		ui.TextShape{Width: 0, Align: ui.Start},
+		uiFont{Size: 11.4, Weight: 400, LineHeight: 1.2},
+		ui.TextShape{Width: 0, Align: s.Start},
 	)
-	_, th := lbl.Size()
-	p.TextLayout(lbl, rect.X+8, rect.Y+(rect.H-th)*0.5, r.a(lblCol))
+	th := lbl.Height
+	p.Text(lbl, rect.X+8, rect.Y+(rect.H-th)*0.5, r.a(lblCol))
 
 	valText := value + " ▸"
 	valLay := r.textLayout(
 		valText,
-		ui.Font{Size: 11.0, Weight: 500, LineHeight: 1.2},
-		ui.TextShape{Width: 0, Align: ui.Start},
+		uiFont{Size: 11.0, Weight: 500, LineHeight: 1.2},
+		ui.TextShape{Width: 0, Align: s.Start},
 	)
-	vw, vth := valLay.Size()
-	p.TextLayout(valLay, rect.X+rect.W-8-vw, rect.Y+(rect.H-vth)*0.5, r.a(valCol))
+	vw, vth := valLay.Width, valLay.Height
+	p.Text(valLay, rect.X+rect.W-8-vw, rect.Y+(rect.H-vth)*0.5, r.a(valCol))
 }
 
 func (r *MenuPopupRenderer) drawToggleSwitch(p *ui.Painter, rect ui.Rect, on, enabled bool) {
@@ -1286,53 +1289,53 @@ func (r *MenuPopupRenderer) drawToggleSwitch(p *ui.Painter, rect ui.Rect, on, en
 		alpha = 0.36
 	}
 	rad := rect.H * 0.5
-	trackCol := ui.RGBA(255, 255, 255, 0.16*alpha)
+	trackCol := s.RGBA(255, 255, 255, 0.16*alpha)
 	if on && enabled {
-		trackCol = ui.RGBA(255, 91, 91, 0.95)
+		trackCol = s.RGBA(255, 91, 91, 0.95)
 	}
 	p.Fill(rect, r.a(trackCol), rad)
 
 	const knobInset float32 = 2.0
 	knobD := rect.H - knobInset*2
 	knobX := rect.X + knobInset
-	knobCol := ui.RGBA(232, 228, 240, 0.86*alpha)
+	knobCol := s.RGBA(232, 228, 240, 0.86*alpha)
 	if on && enabled {
 		knobX = rect.X + rect.W - knobInset - knobD
-		knobCol = ui.RGBA(255, 255, 255, 0.99)
+		knobCol = s.RGBA(255, 255, 255, 0.99)
 	}
 	knobRect := ui.Rect{X: knobX, Y: rect.Y + knobInset, W: knobD, H: knobD}
 	if enabled {
-		p.Shadow(knobRect, knobD*0.5, 0, 1, 2.5, 0, r.a(ui.RGBA(0, 0, 0, 0.25)))
+		p.Shadow(knobRect, knobD*0.5, 0, 1, 2.5, 0, r.a(s.RGBA(0, 0, 0, 0.25)))
 	}
 	p.Fill(knobRect, r.a(knobCol), knobD*0.5)
 }
 
 func (r *MenuPopupRenderer) drawQuitRow(p *ui.Painter, rect ui.Rect, hovered, pressed bool) {
 	if pressed {
-		p.Fill(rect, r.a(ui.RGBA(255, 91, 91, 0.24)), 7.5)
+		p.Fill(rect, r.a(s.RGBA(255, 91, 91, 0.24)), 7.5)
 	} else if hovered {
-		p.Fill(rect, r.a(ui.RGBA(255, 91, 91, 0.15)), 7.5)
+		p.Fill(rect, r.a(s.RGBA(255, 91, 91, 0.15)), 7.5)
 	}
 
-	col := ui.RGBA(255, 126, 126, 0.90)
+	col := s.RGBA(255, 126, 126, 0.90)
 	if hovered || pressed {
-		col = ui.RGBA(255, 152, 152, 0.99)
+		col = s.RGBA(255, 152, 152, 0.99)
 	}
 	col = r.a(col)
 	drawQuitIcon(p, rect.X+12, rect.Y+rect.H*0.5, col)
 
 	lbl := r.textLayout(
 		"退出桌宠",
-		ui.Font{Size: 11.8, Weight: 500, LineHeight: 1.2},
-		ui.TextShape{Width: 0, Align: ui.Start},
+		uiFont{Size: 11.8, Weight: 500, LineHeight: 1.2},
+		ui.TextShape{Width: 0, Align: s.Start},
 	)
-	_, th := lbl.Size()
-	p.TextLayout(lbl, rect.X+25, rect.Y+(rect.H-th)*0.5, col)
+	th := lbl.Height
+	p.Text(lbl, rect.X+25, rect.Y+(rect.H-th)*0.5, col)
 }
 
 // --- Pure ui.Path vector icons ---
 
-func drawMiniBackIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
+func drawMiniBackIcon(p *ui.Painter, cx, cy float32, col s.Color) {
 	var arr ui.Path
 	arr.Cap(ui.RoundCap).Join(ui.RoundJoin)
 	arr.MoveTo(cx+3.6, cy).LineTo(cx-3.4, cy)
@@ -1340,7 +1343,7 @@ func drawMiniBackIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
 	p.StrokePath(&arr, 1.45, col)
 }
 
-func drawMiniBellIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
+func drawMiniBellIcon(p *ui.Painter, cx, cy float32, col s.Color) {
 	var bell ui.Path
 	bell.Cap(ui.RoundCap).Join(ui.RoundJoin)
 	bell.MoveTo(cx-4.2, cy+2.4).
@@ -1358,7 +1361,7 @@ func drawMiniBellIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
 	p.StrokePath(&clapper, 1.25, col)
 }
 
-func drawMiniPlayIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
+func drawMiniPlayIcon(p *ui.Painter, cx, cy float32, col s.Color) {
 	var tri ui.Path
 	tri.Join(ui.RoundJoin).
 		MoveTo(cx-2.6, cy-4.0).
@@ -1368,11 +1371,11 @@ func drawMiniPlayIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
 	p.FillPath(&tri, col)
 }
 
-func drawStopSquareIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
+func drawStopSquareIcon(p *ui.Painter, cx, cy float32, col s.Color) {
 	p.Fill(ui.Rect{X: cx - 3.6, Y: cy - 3.6, W: 7.2, H: 7.2}, col, 1.5)
 }
 
-func drawRestartIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
+func drawRestartIcon(p *ui.Painter, cx, cy float32, col s.Color) {
 	const r float32 = 4.3
 	var arc ui.Path
 	arc.Cap(ui.RoundCap).Join(ui.RoundJoin)
@@ -1398,7 +1401,7 @@ func drawRestartIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
 	p.StrokePath(&arc, 1.4, col)
 }
 
-func drawMiniBubbleIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
+func drawMiniBubbleIcon(p *ui.Painter, cx, cy float32, col s.Color) {
 	var b ui.Path
 	b.Cap(ui.RoundCap).Join(ui.RoundJoin)
 	b.MoveTo(cx-3.2, cy-4.0).
@@ -1417,7 +1420,7 @@ func drawMiniBubbleIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
 	p.StrokePath(&b, 1.3, col)
 }
 
-func drawMiniPinIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
+func drawMiniPinIcon(p *ui.Painter, cx, cy float32, col s.Color) {
 	var pin ui.Path
 	pin.Cap(ui.RoundCap).Join(ui.RoundJoin)
 	pin.MoveTo(cx-3.2, cy-4.2).LineTo(cx+3.2, cy-4.2)
@@ -1426,7 +1429,7 @@ func drawMiniPinIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
 	p.StrokePath(&pin, 1.3, col)
 }
 
-func drawMiniSpeakerIcon(p *ui.Painter, cx, cy float32, muted bool, col ui.Color) {
+func drawMiniSpeakerIcon(p *ui.Painter, cx, cy float32, muted bool, col s.Color) {
 	var sp ui.Path
 	sp.Cap(ui.RoundCap).Join(ui.RoundJoin)
 	sp.MoveTo(cx-5.0, cy-1.8).
@@ -1450,7 +1453,7 @@ func drawMiniSpeakerIcon(p *ui.Painter, cx, cy float32, muted bool, col ui.Color
 	p.StrokePath(&detail, 1.3, col)
 }
 
-func drawQuitIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
+func drawQuitIcon(p *ui.Painter, cx, cy float32, col s.Color) {
 	var ex ui.Path
 	ex.Cap(ui.RoundCap).Join(ui.RoundJoin)
 	ex.MoveTo(cx+0.2, cy-4.2).

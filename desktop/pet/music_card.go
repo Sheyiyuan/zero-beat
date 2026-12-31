@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	_ "golang.org/x/image/webp"
 )
@@ -346,16 +347,42 @@ func (s *musicCardState) Visuals() (alpha, offsetX, holdRemain, contentAlpha flo
 	}
 }
 
-// ComputeMusicCardPosition resolves the target monitor and top-left screen coordinate (x, y)
-// for the Galgame Music Card overlay window of size winW×winH.
-func ComputeMusicCardPosition(
+// musicCardLayerAnchor maps the configured card corner to native zwlr_layer_shell_v1 edge anchors.
+func musicCardLayerAnchor(corner string) mygo.LayerAnchor {
+	switch normalizeCardCorner(corner) {
+	case MusicCardCornerTopRight:
+		return mygo.AnchorTop | mygo.AnchorRight
+	case MusicCardCornerBottomLeft:
+		return mygo.AnchorBottom | mygo.AnchorLeft
+	case MusicCardCornerBottomRight:
+		return mygo.AnchorBottom | mygo.AnchorRight
+	default:
+		return mygo.AnchorTop | mygo.AnchorLeft
+	}
+}
+
+// musicCardLayerMargins returns [top, right, bottom, left] DIP margins matching corner placement.
+func musicCardLayerMargins(corner string) [4]int {
+	switch normalizeCardCorner(corner) {
+	case MusicCardCornerTopRight:
+		return [4]int{cardEdgePadY, cardEdgePadX, 0, 0}
+	case MusicCardCornerBottomLeft:
+		return [4]int{0, 0, cardEdgePadY, cardEdgePadX}
+	case MusicCardCornerBottomRight:
+		return [4]int{0, cardEdgePadX, cardEdgePadY, 0}
+	default:
+		return [4]int{cardEdgePadY, 0, 0, cardEdgePadX}
+	}
+}
+
+// ResolveMusicCardDisplay resolves the target monitor for the Galgame Music Card.
+func ResolveMusicCardDisplay(
 	displays []mygo.Display,
 	primary mygo.Display,
 	cursor mygo.Point,
 	petRect mygo.Rectangle,
-	screenPref, corner string,
-	winW, winH int,
-) (x, y int) {
+	screenPref string,
+) (mygo.Display, bool) {
 	workOf := func(d mygo.Display) mygo.Rectangle {
 		if d.WorkArea.Width > 0 && d.WorkArea.Height > 0 {
 			return d.WorkArea
@@ -472,8 +499,27 @@ func ComputeMusicCardPosition(
 			target = fallbackPrimary()
 		}
 	}
+	return target, hasArea(target)
+}
 
-	area := workOf(target)
+// ComputeMusicCardPosition resolves the target monitor and top-left screen coordinate (x, y)
+// for the Galgame Music Card overlay window of size winW×winH.
+func ComputeMusicCardPosition(
+	displays []mygo.Display,
+	primary mygo.Display,
+	cursor mygo.Point,
+	petRect mygo.Rectangle,
+	screenPref, corner string,
+	winW, winH int,
+) (x, y int) {
+	target, ok := ResolveMusicCardDisplay(displays, primary, cursor, petRect, screenPref)
+	if !ok {
+		return 0, 0
+	}
+	area := target.WorkArea
+	if area.Width <= 0 || area.Height <= 0 {
+		area = target.Bounds
+	}
 	if area.Width <= 0 || area.Height <= 0 {
 		return 0, 0
 	}
@@ -493,6 +539,56 @@ func ComputeMusicCardPosition(
 		y = area.Y + cardEdgePadY
 	}
 	return x, y
+}
+
+// buildMusicCardWindowOptions constructs the native mygo.WindowOptions for the Galgame Music Card,
+// including DisableFocus (non-focusable ZAKO_KEYBOARD_NONE), native zwlr_layer_shell_v1 edge anchors,
+// exclusive_zone=0 (avoid panels/taskbars), margins, and optional target Display.ID.
+func buildMusicCardWindowOptions(
+	cfg Config,
+	targetDisp mygo.Display,
+	hasDisp bool,
+	pos mygo.Point,
+	hasPos bool,
+	content mygo.Content,
+) mygo.WindowOptions {
+	exclusiveZone := 0
+	opts := mygo.WindowOptions{
+		Title:              "Zero Beat Music Card",
+		Width:              cardWinW,
+		Height:             cardWinH,
+		UseContentSize:     true,
+		MinWidth:           cardWinW,
+		MinHeight:          cardWinH,
+		MaxWidth:           cardWinW,
+		MaxHeight:          cardWinH,
+		Hidden:             true,
+		Frameless:          true,
+		Transparent:        true,
+		AlwaysOnTop:        true,
+		SkipTaskbar:        true,
+		DisableFocus:       true,
+		DisableShadow:      true,
+		DisableResize:      true,
+		DisableMove:        true,
+		DisableMinimize:    true,
+		DisableMaximize:    true,
+		DisableFullScreen:  true,
+		IgnoreMouseEvents:  cfg.CardClickThrough(),
+		LayerAnchor:        musicCardLayerAnchor(cfg.MusicCardCorner),
+		LayerExclusiveZone: &exclusiveZone,
+		LayerMargins:       musicCardLayerMargins(cfg.MusicCardCorner),
+		Content:            content,
+	}
+	if hasDisp && targetDisp.ID != 0 {
+		id := targetDisp.ID
+		opts.LayerDisplayID = &id
+	}
+	if hasPos {
+		p := pos
+		opts.Position = &p
+	}
+	return opts
 }
 
 // cardClickController dispatches orthogonal single-click and double-click card actions:
@@ -771,7 +867,7 @@ type MusicCardRenderer struct {
 	lastRect  ui.Rect
 }
 
-func (r *MusicCardRenderer) textLayout(text string, font ui.Font) *ui.TextLayout {
+func (r *MusicCardRenderer) textLayout(text string, font uiFont) *ui.TextLayout {
 	if r.textCache == nil {
 		r.textCache = make(map[cardTextKey]*ui.TextLayout, 24)
 	}
@@ -787,18 +883,18 @@ func (r *MusicCardRenderer) textLayout(text string, font ui.Font) *ui.TextLayout
 	if len(r.textCache) > 48 {
 		clear(r.textCache)
 	}
-	lay := ui.ShapeRichTextWith([]ui.Span{{Text: text}}, font, ui.TextShape{Width: 0, Align: ui.Start})
+	lay := ui.ShapeRichTextWith([]ui.Span{{Text: text}}, font.attr(), ui.TextShape{Width: 0, Align: s.Start})
 	r.textCache[k] = lay
 	return lay
 }
 
-func (r *MusicCardRenderer) ellipsizeLayout(text string, font ui.Font, maxW float32) *ui.TextLayout {
+func (r *MusicCardRenderer) ellipsizeLayout(text string, font uiFont, maxW float32) *ui.TextLayout {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return r.textLayout("", font)
 	}
 	lay := r.textLayout(text, font)
-	if w, _ := lay.Size(); w <= maxW || maxW <= 12 {
+	if lay.Width <= maxW || maxW <= 12 {
 		return lay
 	}
 	runes := []rune(text)
@@ -807,8 +903,7 @@ func (r *MusicCardRenderer) ellipsizeLayout(text string, font ui.Font, maxW floa
 	for lo <= hi {
 		mid := (lo + hi) / 2
 		cand := strings.TrimSpace(string(runes[:mid])) + "…"
-		w, _ := r.textLayout(cand, font).Size()
-		if w <= maxW {
+		if r.textLayout(cand, font).Width <= maxW {
 			best = cand
 			lo = mid + 1
 		} else {
@@ -847,13 +942,13 @@ func (r *MusicCardRenderer) Draw(p *ui.Painter, params MusicCardDrawParams) ui.R
 	} else if contentAlpha > 1 {
 		contentAlpha = 1
 	}
-	a := func(c ui.Color) ui.Color {
+	a := func(c s.Color) s.Color {
 		if alpha >= 0.999 {
 			return c
 		}
 		return c.Alpha(alpha)
 	}
-	ca := func(c ui.Color) ui.Color {
+	ca := func(c s.Color) s.Color {
 		mul := alpha * contentAlpha
 		if mul >= 0.999 {
 			return c
@@ -870,8 +965,8 @@ func (r *MusicCardRenderer) Draw(p *ui.Painter, params MusicCardDrawParams) ui.R
 	r.lastRect = cardRect
 
 	// Soft elevation shadow + translucent dark obsidian surface (#14161CEB)
-	p.Shadow(cardRect, cardBodyRadius, 0, 5, 12, 0, a(ui.RGBA(6, 8, 14, 0.50)))
-	p.Fill(cardRect, a(ui.RGBA(20, 22, 28, 0.922)), cardBodyRadius)
+	p.Shadow(cardRect, cardBodyRadius, 0, 5, 12, 0, a(s.RGBA(6, 8, 14, 0.50)))
+	p.Fill(cardRect, a(s.RGBA(20, 22, 28, 0.922)), cardBodyRadius)
 
 	rightAccent := isRightCorner(params.Corner)
 
@@ -882,7 +977,7 @@ func (r *MusicCardRenderer) Draw(p *ui.Painter, params MusicCardDrawParams) ui.R
 		if rightAccent {
 			barX = cardRect.X + cardRect.W - cardAccentBarW
 		}
-		p.Fill(ui.Rect{X: barX, Y: cardRect.Y, W: cardAccentBarW, H: cardRect.H}, a(ui.RGB(242, 95, 92)), 0)
+		p.Fill(ui.Rect{X: barX, Y: cardRect.Y, W: cardAccentBarW, H: cardRect.H}, a(s.RGB(242, 95, 92)), 0)
 
 		// 2) Subtle 2px bottom countdown hairline bar (#F25F5C88; softly highlighted when hover-paused)
 		if params.HoldRemain > 0.002 {
@@ -892,9 +987,9 @@ func (r *MusicCardRenderer) Draw(p *ui.Painter, params MusicCardDrawParams) ui.R
 			if rightAccent {
 				progX = cardRect.X + barMaxW - barW
 			}
-			barCol := ui.RGBA(242, 95, 92, 0.533)
+			barCol := s.RGBA(242, 95, 92, 0.533)
 			if params.HoldPaused {
-				barCol = ui.RGBA(255, 120, 117, 0.78)
+				barCol = s.RGBA(255, 120, 117, 0.78)
 			}
 			p.Fill(ui.Rect{X: progX, Y: cardRect.Y + cardRect.H - 2, W: barW, H: 2}, a(barCol), 0)
 		}
@@ -914,13 +1009,13 @@ func (r *MusicCardRenderer) Draw(p *ui.Painter, params MusicCardDrawParams) ui.R
 			imgAlpha := alpha * contentAlpha
 			opts := ui.ImageOptions{}
 			if imgAlpha < 0.999 {
-				opts.Tint = ui.RGBA(255, 255, 255, imgAlpha)
+				opts.Tint = s.RGBA(255, 255, 255, imgAlpha)
 			}
 			p.Clip(coverRect, cardCoverRad, func() {
-				p.Fill(coverRect, ca(ui.RGB(32, 26, 34)), 0)
+				p.Fill(coverRect, ca(s.RGB(32, 26, 34)), 0)
 				p.ImageRegion(params.Cover, ui.Rect{}, coverRect, opts)
 			})
-			p.Stroke(coverRect, ca(ui.RGBA(255, 255, 255, 0.10)), cardCoverRad, 1)
+			p.Border(coverRect, ca(s.RGBA(255, 255, 255, 0.10)), 1, cardCoverRad)
 		} else {
 			r.drawCoverPlaceholder(p, coverRect, alpha*contentAlpha)
 		}
@@ -936,38 +1031,38 @@ func (r *MusicCardRenderer) Draw(p *ui.Painter, params MusicCardDrawParams) ui.R
 			textMaxW = 60
 		}
 
-		kickerFont := ui.Font{Size: 10.0, Weight: 700, LineHeight: 1.15}
+		kickerFont := uiFont{Size: 10.0, Weight: 700, LineHeight: 1.15}
 		kicker := r.textLayout("♪ BGM", kickerFont)
-		p.TextLayout(kicker, textX, cardRect.Y+8.5, ca(ui.RGB(255, 120, 117)))
+		p.Text(kicker, textX, cardRect.Y+8.5, ca(s.RGB(255, 120, 117)))
 
 		badge := strings.TrimSpace(params.Track.Badge)
 		if params.HoldPaused && badge == "" {
 			badge = "已暂停倒计时"
 		}
 		if badge != "" {
-			badgeFont := ui.Font{Size: 9.5, Weight: 500, LineHeight: 1.15}
-			kw, _ := kicker.Size()
+			badgeFont := uiFont{Size: 9.5, Weight: 500, LineHeight: 1.15}
+			kw := kicker.Width
 			badgeLay := r.ellipsizeLayout(badge, badgeFont, textMaxW-kw-8)
-			bw, _ := badgeLay.Size()
-			p.TextLayout(badgeLay, textX+textMaxW-bw, cardRect.Y+9.0, ca(ui.RGBA(158, 165, 180, 0.78)))
+			bw := badgeLay.Width
+			p.Text(badgeLay, textX+textMaxW-bw, cardRect.Y+9.0, ca(s.RGBA(158, 165, 180, 0.78)))
 		}
 
-		titleFont := ui.Font{Size: 13.5, Weight: 600, LineHeight: 1.2}
+		titleFont := uiFont{Size: 13.5, Weight: 600, LineHeight: 1.2}
 		titleLay := r.ellipsizeLayout(params.Track.Title, titleFont, textMaxW)
-		p.TextLayout(titleLay, textX, cardRect.Y+23.0, ca(ui.RGB(245, 246, 250)))
+		p.Text(titleLay, textX, cardRect.Y+23.0, ca(s.RGB(245, 246, 250)))
 
-		subFont := ui.Font{Size: 11.5, Weight: 400, LineHeight: 1.2}
+		subFont := uiFont{Size: 11.5, Weight: 400, LineHeight: 1.2}
 		subLay := r.ellipsizeLayout(params.Track.Subtitle(), subFont, textMaxW)
-		p.TextLayout(subLay, textX, cardRect.Y+42.5, ca(ui.RGB(158, 165, 180)))
+		p.Text(subLay, textX, cardRect.Y+42.5, ca(s.RGB(158, 165, 180)))
 	})
 
 	// Crisp 1px outer hairline border (#FFFFFF1A)
-	p.Stroke(cardRect, a(ui.RGBA(255, 255, 255, 0.102)), cardBodyRadius, 1.0)
+	p.Border(cardRect, a(s.RGBA(255, 255, 255, 0.102)), 1.0, cardBodyRadius)
 	return cardRect
 }
 
 func (r *MusicCardRenderer) drawCoverPlaceholder(p *ui.Painter, rect ui.Rect, alpha float32) {
-	a := func(c ui.Color) ui.Color {
+	a := func(c s.Color) s.Color {
 		if alpha >= 0.999 {
 			return c
 		}
@@ -975,15 +1070,15 @@ func (r *MusicCardRenderer) drawCoverPlaceholder(p *ui.Painter, rect ui.Rect, al
 	}
 	p.FillGradient(rect, ui.LinearGradient{
 		Angle: 135,
-		From:  a(ui.RGB(46, 27, 37)),
-		To:    a(ui.RGB(28, 22, 32)),
+		From:  a(s.RGB(46, 27, 37)),
+		To:    a(s.RGB(28, 22, 32)),
 	}, cardCoverRad)
-	p.Stroke(rect, a(ui.RGBA(242, 95, 92, 0.24)), cardCoverRad, 1.0)
+	p.Border(rect, a(s.RGBA(242, 95, 92, 0.24)), 1.0, cardCoverRad)
 
 	// Minimalist vector beamed eighth-note motif in Zero coral-rose
 	cx := rect.X + rect.W*0.5
 	cy := rect.Y + rect.H*0.5
-	noteCol := a(ui.RGBA(255, 128, 124, 0.92))
+	noteCol := a(s.RGBA(255, 128, 124, 0.92))
 
 	// Two note heads (small rounded ovals)
 	p.Fill(ui.Rect{X: cx - 10.5, Y: cy + 3.5, W: 7.2, H: 5.4}, noteCol, 2.7)
@@ -999,7 +1094,7 @@ func (r *MusicCardRenderer) drawCoverPlaceholder(p *ui.Painter, rect ui.Rect, al
 	var beam ui.Path
 	beam.Cap(ui.RoundCap)
 	beam.MoveTo(cx-4.2, cy-5.0).LineTo(cx+8.5, cy-7.4)
-	p.StrokePath(&beam, 1.6, a(ui.RGBA(255, 128, 124, 0.65)))
+	p.StrokePath(&beam, 1.6, a(s.RGBA(255, 128, 124, 0.65)))
 }
 
 // MusicCardOverlay manages the standalone hidden/shown overlay window for the Galgame Music Card.
@@ -1008,11 +1103,16 @@ type MusicCardOverlay struct {
 	cfg           Config
 	state         musicCardState
 	win           *mygo.Window
+	winCorner     string
+	winGen        uint64
+	rootEl        ui.Element
+	cursorSig     *ui.Signal[s.CursorShape]
 	renderer      MusicCardRenderer
 	covers        *musicCardCoverCache
 	clicks        *cardClickController
 	getPetRect    func() mygo.Rectangle
 	onAction      func(action string)
+	runOnMainFn   func(func()) // optional test hook; defaults to mygo.RunOnMain
 	lastFrameTime time.Time
 	shownOnce     bool
 	lastClickThru *bool
@@ -1038,6 +1138,58 @@ func NewMusicCardOverlay(cfg Config, getPetRect func() mygo.Rectangle, onAction 
 	return o
 }
 
+func (o *MusicCardOverlay) resolvePlacement(cfg Config) (disp mygo.Display, hasDisp bool, pos mygo.Point, hasPos bool) {
+	var petRect mygo.Rectangle
+	if o.getPetRect != nil {
+		petRect = o.getPetRect()
+	}
+	displays := mygo.Screen.Displays()
+	primary := mygo.Screen.PrimaryDisplay()
+	cursor := mygo.Screen.CursorScreenPoint()
+	disp, hasDisp = ResolveMusicCardDisplay(displays, primary, cursor, petRect, cfg.MusicCardScreen)
+	if hasDisp {
+		x, y := ComputeMusicCardPosition(
+			displays,
+			primary,
+			cursor,
+			petRect,
+			cfg.MusicCardScreen,
+			cfg.MusicCardCorner,
+			cardWinW,
+			cardWinH,
+		)
+		pos = mygo.Point{X: x, Y: y}
+		hasPos = true
+	}
+	return disp, hasDisp, pos, hasPos
+}
+
+func (o *MusicCardOverlay) runOnMain(fn func()) {
+	if o.runOnMainFn != nil {
+		o.runOnMainFn(fn)
+		return
+	}
+	mygo.RunOnMain(fn)
+}
+
+func (o *MusicCardOverlay) resetWindowUIStateLocked() {
+	o.rootEl = ui.Element{}
+	o.cursorSig = nil
+	o.pressActive = false
+	o.pressClicks = 0
+	o.shownOnce = false
+	o.lastClickThru = nil
+	o.lastInputKey = ""
+}
+
+func (o *MusicCardOverlay) createWindowOnMain(cfg Config, gen uint64) *mygo.Window {
+	disp, hasDisp, pos, hasPos := o.resolvePlacement(cfg)
+	opts := buildMusicCardWindowOptions(cfg, disp, hasDisp, pos, hasPos, ui.View(func() {
+		o.viewForGen(gen)
+	}))
+	return mygo.NewWindow(opts)
+}
+
 // Init creates the hidden frameless overlay window on the MyGo UI thread.
 func (o *MusicCardOverlay) Init() {
 	o.mu.Lock()
@@ -1046,32 +1198,11 @@ func (o *MusicCardOverlay) Init() {
 		return
 	}
 	cfg := o.cfg
+	nextGen := o.winGen + 1
+	o.winGen = nextGen
 	o.mu.Unlock()
 
-	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:             "Zero Beat Music Card",
-		Width:             cardWinW,
-		Height:            cardWinH,
-		UseContentSize:    true,
-		MinWidth:          cardWinW,
-		MinHeight:         cardWinH,
-		MaxWidth:          cardWinW,
-		MaxHeight:         cardWinH,
-		Hidden:            true,
-		Frameless:         true,
-		Transparent:       true,
-		AlwaysOnTop:       true,
-		SkipTaskbar:       true,
-		DisableShadow:     true,
-		DisableResize:     true,
-		DisableMove:       true,
-		DisableMinimize:   true,
-		DisableMaximize:   true,
-		DisableFullScreen: true,
-		IgnoreMouseEvents: cfg.CardClickThrough(),
-		Content:           ui.View(o.view),
-	})
-	configureNonFocusableOverlayWindow(win.NativeHandle())
+	win := o.createWindowOnMain(cfg, nextGen)
 
 	o.mu.Lock()
 	if o.closed {
@@ -1080,7 +1211,34 @@ func (o *MusicCardOverlay) Init() {
 		return
 	}
 	o.win = win
+	o.winCorner = normalizeCardCorner(cfg.MusicCardCorner)
 	o.mu.Unlock()
+}
+
+func (o *MusicCardOverlay) cardCursorFor(cfg Config) s.CursorShape {
+	if !cfg.CardClickThrough() && (cfg.MusicCardClick != MusicCardActionNone || cfg.MusicCardDoubleClick != MusicCardActionNone) {
+		return s.CursorPointer
+	}
+	return s.CursorDefault
+}
+
+func (o *MusicCardOverlay) repaint() {
+	o.mu.Lock()
+	win := o.win
+	o.mu.Unlock()
+	if win == nil || win.IsDestroyed() {
+		return
+	}
+	win.Update(func() {
+		o.mu.Lock()
+		if o.closed || o.win != win {
+			o.mu.Unlock()
+			return
+		}
+		el := o.rootEl
+		o.mu.Unlock()
+		el.Repaint()
+	})
 }
 
 // ApplyConfig updates card position/duration/interaction settings live.
@@ -1091,28 +1249,94 @@ func (o *MusicCardOverlay) ApplyConfig(cfg Config) {
 	o.state.corner = cfg.MusicCardCorner
 	o.state.holdDuration = normalizeCardDuration(cfg.MusicCardDurationMS)
 	o.state.SetHoverBehavior(cfg.MusicCardHover)
-	win := o.win
+	hasWin := !o.closed && o.win != nil && !o.win.IsDestroyed()
 	o.mu.Unlock()
 
-	if win == nil || win.IsDestroyed() {
+	if !hasWin {
 		return
 	}
-	win.Update(func() {
+	o.runOnMain(o.applyConfigOnMain)
+}
+
+func (o *MusicCardOverlay) applyConfigOnMain() {
+	o.mu.Lock()
+	if o.closed {
+		o.mu.Unlock()
+		return
+	}
+	latestCfg := o.cfg
+	stillVisible := o.state.phase != cardPhaseHidden
+	prevCorner := o.winCorner
+	curWin := o.win
+	nextGen := o.winGen + 1
+	o.mu.Unlock()
+
+	if curWin == nil || curWin.IsDestroyed() {
+		return
+	}
+	newCorner := normalizeCardCorner(latestCfg.MusicCardCorner)
+	if newCorner != prevCorner {
+		newWin := o.createWindowOnMain(latestCfg, nextGen)
 		o.mu.Lock()
 		if o.closed {
 			o.mu.Unlock()
+			newWin.Destroy()
 			return
 		}
-		latestCfg := o.cfg
-		stillVisible := o.state.phase != cardPhaseHidden
+		oldWin := o.win
+		o.win = newWin
+		o.winCorner = newCorner
+		o.winGen = nextGen
+		o.resetWindowUIStateLocked()
+		latestCfg = o.cfg
+		stillVisible = o.state.phase != cardPhaseHidden
 		o.mu.Unlock()
 
-		if win.IsDestroyed() {
+		// Hide oldWin immediately and defer its native Destroy to the next main-loop turn
+		// so we never destroy a window from inside its own Update callback stack.
+		if oldWin != nil && !oldWin.IsDestroyed() {
+			oldWin.Hide()
+			newWin.Update(func() {
+				if !oldWin.IsDestroyed() {
+					oldWin.Destroy()
+				}
+			})
+		}
+		if stillVisible {
+			o.syncWindowInputMode(newWin, latestCfg, true)
+			o.positionWindow(newWin, latestCfg)
+			o.mu.Lock()
+			if o.win == newWin {
+				o.shownOnce = true
+			}
+			o.mu.Unlock()
+			newWin.ShowInactive()
+		}
+		return
+	}
+
+	curWin.Update(func() {
+		o.mu.Lock()
+		if o.closed || o.win != curWin {
+			o.mu.Unlock()
 			return
 		}
-		o.syncWindowInputMode(win, latestCfg, stillVisible)
-		if stillVisible {
-			o.positionWindow(win, latestCfg)
+		cfg := o.cfg
+		visible := o.state.phase != cardPhaseHidden
+		curSig := o.cursorSig
+		el := o.rootEl
+		o.mu.Unlock()
+
+		if curWin.IsDestroyed() {
+			return
+		}
+		if curSig != nil {
+			curSig.Set(o.cardCursorFor(cfg))
+		}
+		o.syncWindowInputMode(curWin, cfg, visible)
+		if visible {
+			o.positionWindow(curWin, cfg)
+			el.Repaint()
 		}
 	})
 }
@@ -1128,7 +1352,7 @@ func (o *MusicCardOverlay) ShowTrack(track MusicCardTrack) {
 	cfg := o.cfg
 	_ = o.state.Show(track, cfg.MusicCardDurationMS, cfg.MusicCardCorner, cfg.MusicCardHover)
 	o.lastFrameTime = time.Now()
-	win := o.win
+	hasWin := o.win != nil && !o.win.IsDestroyed()
 	coverPath := strings.TrimSpace(track.CoverPath)
 	o.mu.Unlock()
 
@@ -1136,33 +1360,58 @@ func (o *MusicCardOverlay) ShowTrack(track MusicCardTrack) {
 		o.covers.LoadAsync(coverPath, o.onCoverDecoded)
 	}
 
-	if win == nil || win.IsDestroyed() {
+	if !hasWin {
 		return
 	}
-	win.Update(func() {
+	// Serialize through the main thread so a ShowTrack immediately following ApplyConfig
+	// always targets the newly created window rather than a stale/destroyed oldWin.
+	o.runOnMain(o.presentTrackOnMain)
+}
+
+func (o *MusicCardOverlay) presentTrackOnMain() {
+	o.mu.Lock()
+	if o.closed || o.state.phase == cardPhaseHidden {
+		o.mu.Unlock()
+		return
+	}
+	curWin := o.win
+	o.mu.Unlock()
+
+	if curWin == nil || curWin.IsDestroyed() {
+		return
+	}
+	curWin.Update(func() {
 		o.mu.Lock()
-		if o.closed || o.state.phase == cardPhaseHidden {
+		if o.closed || o.state.phase == cardPhaseHidden || o.win != curWin {
 			o.mu.Unlock()
 			return
 		}
 		latestCfg := o.cfg
+		el := o.rootEl
+		curSig := o.cursorSig
+		wasShown := o.shownOnce
 		o.mu.Unlock()
 
-		if win.IsDestroyed() {
+		if curWin.IsDestroyed() {
 			return
 		}
-		o.syncWindowInputMode(win, latestCfg, true)
-		o.positionWindow(win, latestCfg)
-		if !o.shownOnce {
-			// Map the overlay window only once and keep it soft-hidden (transparent,
-			// click-through, zero frame scheduling) between tracks instead of repeatedly
-			// calling ShowInactive/Hide, which tears down and recreates XWayland
-			// GtkGLArea/GLX DRI3 drawables and can deadlock the GTK main thread.
-			o.shownOnce = true
-			win.ShowInactive()
-			// Re-apply position immediately after first map for KWin XWayland consistency.
-			o.positionWindow(win, latestCfg)
+		if curSig != nil {
+			curSig.Set(o.cardCursorFor(latestCfg))
 		}
+		o.syncWindowInputMode(curWin, latestCfg, true)
+		o.positionWindow(curWin, latestCfg)
+		if !wasShown {
+			// Map the overlay window only once and keep it soft-hidden (transparent,
+			// click-through, zero frame scheduling) between tracks.
+			o.mu.Lock()
+			if o.win == curWin {
+				o.shownOnce = true
+			}
+			o.mu.Unlock()
+			curWin.ShowInactive()
+			o.positionWindow(curWin, latestCfg)
+		}
+		el.Repaint()
 	})
 }
 
@@ -1175,25 +1424,23 @@ func (o *MusicCardOverlay) UpdateCover(songID, coverPath string) {
 		return
 	}
 	updated := o.state.UpdateCover(songID, coverPath)
-	win := o.win
 	o.mu.Unlock()
 
 	if !updated {
 		return
 	}
 	o.covers.LoadAsync(coverPath, o.onCoverDecoded)
-	if _, cached := o.covers.Get(coverPath); cached && win != nil && !win.IsDestroyed() {
-		win.Invalidate()
+	if _, cached := o.covers.Get(coverPath); cached {
+		o.repaint()
 	}
 }
 
 func (o *MusicCardOverlay) onCoverDecoded(loadedPath string) {
 	o.mu.Lock()
 	active := !o.closed && o.state.phase != cardPhaseHidden && o.state.track.CoverPath == loadedPath
-	win := o.win
 	o.mu.Unlock()
-	if active && win != nil && !win.IsDestroyed() {
-		win.Invalidate()
+	if active {
+		o.repaint()
 	}
 }
 
@@ -1207,12 +1454,9 @@ func (o *MusicCardOverlay) Dismiss() {
 	}
 	o.state.Dismiss()
 	o.lastFrameTime = time.Now()
-	win := o.win
 	o.mu.Unlock()
 
-	if win != nil && !win.IsDestroyed() {
-		win.Invalidate()
-	}
+	o.repaint()
 }
 
 // Close stops pending timers and hides/destroys the overlay window.
@@ -1221,8 +1465,10 @@ func (o *MusicCardOverlay) Close() {
 	o.mu.Lock()
 	o.closed = true
 	o.state.phase = cardPhaseHidden
+	o.winGen++
 	win := o.win
 	o.win = nil
+	o.resetWindowUIStateLocked()
 	o.mu.Unlock()
 
 	if win != nil && !win.IsDestroyed() {
@@ -1305,66 +1551,100 @@ func (o *MusicCardOverlay) syncWindowInputMode(win *mygo.Window, cfg Config, vis
 	}
 }
 
-func (o *MusicCardOverlay) view(c *ui.Context) {
-	c.Root().Background(ui.Transparent)
+func (o *MusicCardOverlay) view() {
+	o.mu.Lock()
+	gen := o.winGen
+	o.mu.Unlock()
+	o.viewForGen(gen)
+}
+
+func (o *MusicCardOverlay) viewForGen(gen uint64) {
+	ui.Current().Root().Style(s.Background(s.Transparent))
 
 	o.mu.Lock()
 	cfg := o.cfg
-	phase := o.state.phase
 	o.mu.Unlock()
 
-	if phase == cardPhaseHidden {
+	cursorSig := ui.NewSignal(o.cardCursorFor(cfg))
+	root := ui.Box().
+		Style(
+			s.Width(float32(cardWinW)),
+			s.Height(float32(cardWinH)),
+			s.Background(s.Transparent),
+		).
+		Draw(func(p *ui.Painter, _ ui.Rect) {
+			o.drawFrame(p)
+		})
+
+	cardRestRect := ui.Rect{X: cardBaseX, Y: cardBaseY, W: cardBodyW, H: cardBodyH}
+	root.Children(func() {
+		ui.Box().
+			Style(
+				s.Position(s.Absolute),
+				s.Left(cardRestRect.X),
+				s.Top(cardRestRect.Y),
+				s.Width(cardRestRect.W),
+				s.Height(cardRestRect.H),
+				s.Background(s.Transparent),
+				s.Cursor(cursorSig),
+			).
+			OnHover(func(in bool) {
+				o.handleHover(in)
+			}).
+			OnPointer(func(ev ui.PointerEvent) {
+				o.handlePointerInput(ev)
+			})
+	})
+
+	o.mu.Lock()
+	if o.closed || o.winGen != gen {
+		o.mu.Unlock()
 		return
 	}
+	o.rootEl = root
+	o.cursorSig = cursorSig
+	visible := o.state.phase != cardPhaseHidden
+	latestCfg := o.cfg
+	curWin := o.win
+	o.mu.Unlock()
 
-	interactive := !cfg.CardClickThrough()
-	root := ui.Box(c.Key("music-card-root")).
-		Size(float32(cardWinW), float32(cardWinH)).
-		Background(ui.Transparent)
-
-	if interactive {
-		cardRestRect := ui.Rect{X: cardBaseX, Y: cardBaseY, W: cardBodyW, H: cardBodyH}
-		px, py, over := root.PointerPosition()
-		onCard := over && pointInRect(px, py, cardRestRect)
-		o.mu.Lock()
-		prevHover := o.state.hovered
-		dismissed := o.state.SetHovered(onCard)
-		if dismissed || (prevHover && !onCard) {
-			o.lastFrameTime = c.Now()
+	if visible {
+		cursorSig.Set(o.cardCursorFor(latestCfg))
+		if curWin != nil && !curWin.IsDestroyed() {
+			o.syncWindowInputMode(curWin, latestCfg, true)
 		}
-		win := o.win
-		o.mu.Unlock()
-		if prevHover != onCard || dismissed {
-			if win != nil && !win.IsDestroyed() {
-				win.Invalidate()
-			}
-		}
-
-		cur := ui.CursorDefault
-		if cfg.MusicCardClick != MusicCardActionNone || cfg.MusicCardDoubleClick != MusicCardActionNone {
-			cur = ui.CursorPointer
-		}
-		root.Children(func() {
-			ui.Box(c.Key("music-card-hit")).
-				Absolute().
-				Left(cardRestRect.X).Top(cardRestRect.Y).
-				Size(cardRestRect.W, cardRestRect.H).
-				Background(ui.Transparent).
-				Cursor(cur).
-				HandleInput(func(ev ui.InputEvent) bool {
-					return o.handlePointerInput(ev)
-				})
-		})
+		root.Repaint()
 	}
-
-	root.Draw(func(p *ui.Painter, _ ui.Rect) {
-		o.drawFrame(p)
-	})
 }
 
-func (o *MusicCardOverlay) handlePointerInput(ev ui.InputEvent) bool {
+func (o *MusicCardOverlay) handleHover(in bool) {
+	o.mu.Lock()
+	if o.closed || o.state.phase == cardPhaseHidden || o.cfg.CardClickThrough() {
+		o.mu.Unlock()
+		return
+	}
+	prevHover := o.state.hovered
+	dismissed := o.state.SetHovered(in)
+	if dismissed || (prevHover && !in) {
+		o.lastFrameTime = ui.Current().Now()
+	}
+	el := o.rootEl
+	o.mu.Unlock()
+
+	if prevHover != in || dismissed {
+		el.Repaint()
+	}
+}
+
+func (o *MusicCardOverlay) handlePointerInput(ev ui.PointerEvent) bool {
+	o.mu.Lock()
+	inactive := o.closed || o.state.phase == cardPhaseHidden || o.cfg.CardClickThrough()
+	o.mu.Unlock()
+	if inactive {
+		return false
+	}
 	switch ev.Kind {
-	case ui.InputPointerDown:
+	case ui.PointerPress:
 		if ev.Button != 0 {
 			return false
 		}
@@ -1374,7 +1654,14 @@ func (o *MusicCardOverlay) handlePointerInput(ev ui.InputEvent) bool {
 			o.pressClicks = 1
 		}
 		return true
-	case ui.InputPointerUp:
+	case ui.PointerCancel:
+		if !o.pressActive {
+			return false
+		}
+		o.pressActive = false
+		o.pressClicks = 0
+		return true
+	case ui.PointerRelease:
 		if ev.Button != 0 || !o.pressActive {
 			return false
 		}
@@ -1384,9 +1671,6 @@ func (o *MusicCardOverlay) handlePointerInput(ev ui.InputEvent) bool {
 		}
 		o.pressActive = false
 		o.pressClicks = 0
-		if ev.Canceled {
-			return true
-		}
 		o.mu.Lock()
 		clickAct := o.cfg.MusicCardClick
 		dblClickAct := o.cfg.MusicCardDoubleClick
@@ -1430,7 +1714,7 @@ func (o *MusicCardOverlay) drawFrame(p *ui.Painter) {
 			// switching an interactive card back to click-through without unmapping the OS window.
 			win.Update(func() {
 				o.mu.Lock()
-				stillHidden := o.state.phase == cardPhaseHidden
+				stillHidden := !o.closed && o.win == win && o.state.phase == cardPhaseHidden
 				latestCfg := o.cfg
 				o.mu.Unlock()
 				if stillHidden && !win.IsDestroyed() {
@@ -1457,13 +1741,13 @@ func (o *MusicCardOverlay) drawFrame(p *ui.Painter) {
 		HoldPaused:   holdPaused,
 	})
 
-	// Schedule smooth 60 FPS during active slide/swap; use Painter.After during hold so GTK's frame clock
-	// sleeps between 30 FPS countdown updates, and stop completely when hold is hover-paused.
+	// Schedule smooth 60 FPS during active slide/swap; use Painter.RepaintAfter during hold so the
+	// compositor sleeps between 30 FPS countdown updates, and stop completely when hover-paused.
 	if phase == cardPhaseSlideIn || phase == cardPhaseSlideOut || contentAlpha < 0.999 {
 		p.AnimationFrameRate(60)
 	} else if phase == cardPhaseHold {
 		if !holdPaused {
-			p.After(33 * time.Millisecond)
+			p.RepaintAfter(33 * time.Millisecond)
 		}
 	}
 }
