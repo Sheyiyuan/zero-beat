@@ -2,4 +2,6 @@
 
 package main
 
+func configureLinuxDisplayEnv() {}
+
 func configureNonFocusableOverlayWindow(uintptr) {}

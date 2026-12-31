@@ -21,6 +21,8 @@ var embeddedRigJSON []byte
 var embeddedAppIconPNG []byte
 
 func main() {
+	configureLinuxDisplayEnv()
+
 	rigFlag := flag.String("rig", "", "Optional override path to zero.puppet.json")
 	socketFlag := flag.String("socket", "", "Optional override path to Zero Core control.sock")
 	sizeFlag := flag.Int("size", 0, "Optional initial pet size (120, 168, or 224)")

@@ -3,10 +3,28 @@
 package main
 
 import (
+	"os"
+	"strings"
 	"sync"
 
 	"github.com/ebitengine/purego"
 )
+
+// configureLinuxDisplayEnv disables Mesa GLX DRI3 Present when running GTK3 under XWayland
+// (WAYLAND_DISPLAY set + GDK_BACKEND=x11), avoiding indefinite xcb_wait_for_special_event
+// freezes while preserving Intel/AMD hardware OpenGL acceleration.
+// Respects any explicit LIBGL_DRI3_DISABLE value set by the caller.
+func configureLinuxDisplayEnv() {
+	if _, explicit := os.LookupEnv("LIBGL_DRI3_DISABLE"); explicit {
+		return
+	}
+	if strings.TrimSpace(os.Getenv("WAYLAND_DISPLAY")) == "" {
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("GDK_BACKEND")), "x11") {
+		_ = os.Setenv("LIBGL_DRI3_DISABLE", "1")
+	}
+}
 
 const gdkWindowTypeHintNotification int32 = 11 // GDK_WINDOW_TYPE_HINT_NOTIFICATION
 

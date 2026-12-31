@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -367,6 +368,64 @@ func TestConfigCardClickThrough(t *testing.T) {
 	if c3.CardClickThrough() {
 		t.Fatal("double_click=next must disable full click-through")
 	}
+
+	// Soft-hidden card must ALWAYS remain fully click-through regardless of interactive settings.
+	for _, tc := range []struct {
+		name string
+		cfg  Config
+	}{
+		{"default", cfg},
+		{"hover_pause", c1},
+		{"click_toggle", c2},
+		{"double_click_next", c3},
+	} {
+		if !musicCardClickThroughForState(tc.cfg, false) {
+			t.Fatalf("%s: soft-hidden card must force click-through", tc.name)
+		}
+		if musicCardClickThroughForState(tc.cfg, true) != tc.cfg.CardClickThrough() {
+			t.Fatalf("%s: visible card click-through mismatch", tc.name)
+		}
+	}
+}
+
+func TestConfigureLinuxDisplayEnv(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux-only XWayland env guard")
+	}
+	t.Run("xwayland_sets_dri3_disable_when_unset", func(t *testing.T) {
+		t.Setenv("WAYLAND_DISPLAY", "wayland-1")
+		t.Setenv("GDK_BACKEND", "x11")
+		t.Setenv("LIBGL_DRI3_DISABLE", "")
+		_ = os.Unsetenv("LIBGL_DRI3_DISABLE")
+
+		configureLinuxDisplayEnv()
+		if got := os.Getenv("LIBGL_DRI3_DISABLE"); got != "1" {
+			t.Fatalf("LIBGL_DRI3_DISABLE = %q, want 1", got)
+		}
+	})
+
+	t.Run("respects_explicit_user_override", func(t *testing.T) {
+		t.Setenv("WAYLAND_DISPLAY", "wayland-1")
+		t.Setenv("GDK_BACKEND", "x11")
+		t.Setenv("LIBGL_DRI3_DISABLE", "0")
+
+		configureLinuxDisplayEnv()
+		if got := os.Getenv("LIBGL_DRI3_DISABLE"); got != "0" {
+			t.Fatalf("LIBGL_DRI3_DISABLE = %q, want 0", got)
+		}
+	})
+
+	t.Run("noop_on_native_wayland", func(t *testing.T) {
+		t.Setenv("WAYLAND_DISPLAY", "wayland-1")
+		t.Setenv("GDK_BACKEND", "wayland")
+		t.Setenv("LIBGL_DRI3_DISABLE", "")
+		_ = os.Unsetenv("LIBGL_DRI3_DISABLE")
+
+		configureLinuxDisplayEnv()
+		if _, ok := os.LookupEnv("LIBGL_DRI3_DISABLE"); ok {
+			t.Fatalf("expected LIBGL_DRI3_DISABLE to remain unset on native wayland")
+		}
+	})
 }
 
 func TestMusicCardRendererHeadlessAndCoverDecode(t *testing.T) {

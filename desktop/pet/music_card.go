@@ -1014,6 +1014,7 @@ type MusicCardOverlay struct {
 	getPetRect    func() mygo.Rectangle
 	onAction      func(action string)
 	lastFrameTime time.Time
+	shownOnce     bool
 	lastClickThru *bool
 	lastInputKey  string
 	pressActive   bool
@@ -1109,7 +1110,7 @@ func (o *MusicCardOverlay) ApplyConfig(cfg Config) {
 		if win.IsDestroyed() {
 			return
 		}
-		o.syncWindowInputMode(win, latestCfg)
+		o.syncWindowInputMode(win, latestCfg, stillVisible)
 		if stillVisible {
 			o.positionWindow(win, latestCfg)
 		}
@@ -1125,7 +1126,7 @@ func (o *MusicCardOverlay) ShowTrack(track MusicCardTrack) {
 		return
 	}
 	cfg := o.cfg
-	needShow := o.state.Show(track, cfg.MusicCardDurationMS, cfg.MusicCardCorner, cfg.MusicCardHover)
+	_ = o.state.Show(track, cfg.MusicCardDurationMS, cfg.MusicCardCorner, cfg.MusicCardHover)
 	o.lastFrameTime = time.Now()
 	win := o.win
 	coverPath := strings.TrimSpace(track.CoverPath)
@@ -1150,13 +1151,16 @@ func (o *MusicCardOverlay) ShowTrack(track MusicCardTrack) {
 		if win.IsDestroyed() {
 			return
 		}
-		o.syncWindowInputMode(win, latestCfg)
+		o.syncWindowInputMode(win, latestCfg, true)
 		o.positionWindow(win, latestCfg)
-		if needShow {
-			// Anti-flash guard: position & input mode are set BEFORE ShowInactive(),
-			// and frame 0 renders at alpha=0 while sliding in.
+		if !o.shownOnce {
+			// Map the overlay window only once and keep it soft-hidden (transparent,
+			// click-through, zero frame scheduling) between tracks instead of repeatedly
+			// calling ShowInactive/Hide, which tears down and recreates XWayland
+			// GtkGLArea/GLX DRI3 drawables and can deadlock the GTK main thread.
+			o.shownOnce = true
 			win.ShowInactive()
-			// Re-apply position immediately after mapping for KWin XWayland consistency.
+			// Re-apply position immediately after first map for KWin XWayland consistency.
 			o.positionWindow(win, latestCfg)
 		}
 	})
@@ -1264,11 +1268,18 @@ func (o *MusicCardOverlay) positionWindow(win *mygo.Window, cfg Config) {
 	win.SetPosition(x, y)
 }
 
-func (o *MusicCardOverlay) syncWindowInputMode(win *mygo.Window, cfg Config) {
+func musicCardClickThroughForState(cfg Config, visible bool) bool {
+	if !visible {
+		return true
+	}
+	return cfg.CardClickThrough()
+}
+
+func (o *MusicCardOverlay) syncWindowInputMode(win *mygo.Window, cfg Config, visible bool) {
 	if win == nil || win.IsDestroyed() {
 		return
 	}
-	clickThrough := cfg.CardClickThrough()
+	clickThrough := musicCardClickThroughForState(cfg, visible)
 	if o.lastClickThru == nil || *o.lastClickThru != clickThrough {
 		v := clickThrough
 		o.lastClickThru = &v
@@ -1414,19 +1425,20 @@ func (o *MusicCardOverlay) drawFrame(p *ui.Painter) {
 	if justHidden {
 		o.clicks.Cancel()
 		o.pressActive = false
-		if win != nil && !win.IsDestroyed() {
-			// Defer Hide to the next main-loop tick after this paint pass finishes,
-			// re-checking phase so a concurrent ShowTrack is never hidden.
+		if win != nil && !win.IsDestroyed() && (o.lastClickThru == nil || !*o.lastClickThru || o.lastInputKey != "empty") {
+			// Soft-hide on the next main-loop tick after this transparent frame finishes,
+			// switching an interactive card back to click-through without unmapping the OS window.
 			win.Update(func() {
 				o.mu.Lock()
 				stillHidden := o.state.phase == cardPhaseHidden
+				latestCfg := o.cfg
 				o.mu.Unlock()
 				if stillHidden && !win.IsDestroyed() {
-					win.Hide()
+					o.syncWindowInputMode(win, latestCfg, false)
 				}
 			})
 		}
-		// Zero CPU / GPU wakeups while hidden: do not schedule another frame.
+		// Zero CPU / GPU wakeups while soft-hidden: do not schedule another frame.
 		return
 	}
 	if !visible {
