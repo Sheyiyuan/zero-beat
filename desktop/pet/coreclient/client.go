@@ -468,11 +468,26 @@ func (c *Client) SubscribeEvents(ctx context.Context, after string, onBatch func
 	}
 }
 
+// resolveZeroBinary prefers a sibling `zero` binary next to the current executable
+// (e.g. `./bin/zero` next to `./bin/zero-pet`, or bundled installs) before falling back to PATH.
+func resolveZeroBinary() (string, error) {
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil && resolved != "" {
+			exe = resolved
+		}
+		cand := filepath.Join(filepath.Dir(exe), "zero")
+		if info, serr := os.Stat(cand); serr == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return cand, nil
+		}
+	}
+	return exec.LookPath("zero")
+}
+
 // StartDaemon starts `zero daemon` in a detached session.
 func StartDaemon() error {
-	bin, err := exec.LookPath("zero")
+	bin, err := resolveZeroBinary()
 	if err != nil {
-		return fmt.Errorf("coreclient: zero binary not found in PATH: %w", err)
+		return fmt.Errorf("coreclient: zero binary not found next to zero-pet or in PATH: %w", err)
 	}
 	cmd := exec.Command(bin, "daemon")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -513,7 +528,7 @@ func (c *Client) RestartDaemon(ctx context.Context) error {
 
 // OpenTUI launches Zero Beat TUI in Kitty (with fallback to $TERMINAL or xdg-terminal-exec).
 func OpenTUI() error {
-	zeroBin, err := exec.LookPath("zero")
+	zeroBin, err := resolveZeroBinary()
 	if err != nil {
 		zeroBin = "zero"
 	}

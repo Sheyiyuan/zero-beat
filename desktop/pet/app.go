@@ -929,24 +929,38 @@ func (a *PetApp) pollOnce() {
 	}
 
 	// Fetch lyrics (including saved offset_ms) and tag energy whenever the track changes or lyrics update.
+	// Use a dedicated 8s timeout for lyrics.get because uncached online lyric fetches (NetEase/LRCLIB)
+	// can exceed pollOnce's 1.8s fast RPC budget.
 	if needLyrics {
+		lyricsCtx, lyricsCancel := context.WithTimeout(a.stopCtx, 8*time.Second)
 		var parsedLyrics []coreclient.LyricLine
 		var lyricOffsetMS int64
-		if lyr, lerr := a.client.Lyrics(ctx, songID); lerr == nil {
+		lyricsOK := false
+		if lyr, lerr := a.client.Lyrics(lyricsCtx, songID); lerr == nil {
 			parsedLyrics = lyr.ParsedLines()
 			lyricOffsetMS = int64(lyr.OffsetMS)
+			lyricsOK = true
 		}
+		lyricsCancel()
 		var tagE float64
 		var hasTagE bool
-		if tags, terr := a.client.Tags(ctx, songID); terr == nil && tags.Found {
-			tagE, hasTagE = coreclient.ParseEnergyValue(tags.Energy)
+		tagsOK := false
+		if tags, terr := a.client.Tags(ctx, songID); terr == nil {
+			tagsOK = true
+			if tags.Found {
+				tagE, hasTagE = coreclient.ParseEnergyValue(tags.Energy)
+			}
 		}
 		a.mu.Lock()
 		if a.core.online && a.core.songID == songID {
-			a.core.lyrics = parsedLyrics
-			a.core.lyricOffsetMS = lyricOffsetMS
-			a.core.tagEnergy = tagE
-			a.core.hasTagEnergy = hasTagE
+			if lyricsOK {
+				a.core.lyrics = parsedLyrics
+				a.core.lyricOffsetMS = lyricOffsetMS
+			}
+			if tagsOK {
+				a.core.tagEnergy = tagE
+				a.core.hasTagEnergy = hasTagE
+			}
 		}
 		a.mu.Unlock()
 	}
