@@ -18,20 +18,21 @@ import (
 )
 
 type rpcControlSong struct {
-	ID            string `json:"id"`
-	Title         string `json:"title"`
-	CustomTitle   string `json:"custom_title,omitempty"`
-	OriginalTitle string `json:"original_title,omitempty"`
-	Artist        string `json:"artist"`
-	Album         string `json:"album,omitempty"`
-	Duration      int    `json:"duration,omitempty"`
-	Cover         string `json:"cover,omitempty"`
-	CoverPath     string `json:"cover_path,omitempty"`
-	Source        string `json:"source"`
-	RemoteID      string `json:"remote_id,omitempty"`
-	Page          int    `json:"page,omitempty"`
-	CID           int64  `json:"cid,omitempty"`
-	PartCount     int    `json:"part_count,omitempty"`
+	ID            string         `json:"id"`
+	Title         string         `json:"title"`
+	CustomTitle   string         `json:"custom_title,omitempty"`
+	OriginalTitle string         `json:"original_title,omitempty"`
+	Artist        string         `json:"artist"`
+	Album         string         `json:"album,omitempty"`
+	Duration      int            `json:"duration,omitempty"`
+	Cover         string         `json:"cover,omitempty"`
+	CoverPath     string         `json:"cover_path,omitempty"`
+	Source        string         `json:"source"`
+	RemoteID      string         `json:"remote_id,omitempty"`
+	Page          int            `json:"page,omitempty"`
+	CID           int64          `json:"cid,omitempty"`
+	Extra         map[string]any `json:"extra,omitempty"`
+	PartCount     int            `json:"part_count,omitempty"`
 }
 
 func rpcSongInfo(song store.Song) *rpcControlSong {
@@ -52,6 +53,7 @@ func rpcSongInfo(song store.Song) *rpcControlSong {
 		RemoteID:      remoteID,
 		Page:          song.Page,
 		CID:           song.CID,
+		Extra:         source.CloneExtra(song.Extra),
 		PartCount:     song.PartCount,
 	}
 }

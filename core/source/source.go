@@ -8,10 +8,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sheyiyuan/zero-beat/core/lyrics"
+	"github.com/sheyiyuan/zero-beat/core/netguard"
 )
 
 // ErrSessionExpired 表示本地保存的登录态仍存在，但平台已判定失效。
@@ -92,7 +95,42 @@ type Ref struct {
 	Page       int
 	CID        int64 // 平台扩展字段；B 站分 P 为 cid，其他音源为 0
 	// 使用指针保持 Ref 可比较，扩展信息不参与 Key。
-	Extra *map[string]string `json:"extra,omitempty"`
+	Extra *map[string]any `json:"extra,omitempty"`
+}
+
+// CloneExtra copies the JSON object carried by a plugin reference, including
+// nested dictionaries and arrays. Empty metadata is equivalent to omission.
+func CloneExtra(extra map[string]any) map[string]any {
+	if len(extra) == 0 {
+		return nil
+	}
+	return cloneJSON(extra).(map[string]any)
+}
+
+func cloneJSON(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, item := range v {
+			out[k] = cloneJSON(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = cloneJSON(item)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+func (r Ref) CloneExtra() map[string]any {
+	if r.Extra == nil {
+		return nil
+	}
+	return CloneExtra(*r.Extra)
 }
 
 // Key 返回稳定 ID，格式与 store.SongID 保持一致。
@@ -116,22 +154,23 @@ type Track struct {
 	Album      string
 	Duration   int // 秒
 	Cover      string
-	Kind       TrackKind         `json:"kind,omitempty"`
-	Extra      map[string]string `json:"extra,omitempty"`
+	Kind       TrackKind      `json:"kind,omitempty"`
+	Extra      map[string]any `json:"extra,omitempty"`
 }
 
 // Ref 返回曲目的定位信息。
 func (t Track) Ref() Ref {
 	ref := Ref{Source: t.Source, ExternalID: t.ExternalID, Page: t.Page, CID: t.CID}
-	if t.Extra != nil {
-		extra := t.Extra
+	if extra := CloneExtra(t.Extra); extra != nil {
 		ref.Extra = &extra
 	}
 	return ref
 }
 
 // Key 返回稳定 ID。
-func (t Track) Key() string { return t.Ref().Key() }
+func (t Track) Key() string {
+	return (Ref{Source: t.Source, ExternalID: t.ExternalID, Page: t.Page}).Key()
+}
 
 // TrackReader 只读取曲目元数据，不请求播放流。
 type TrackReader interface {
@@ -337,6 +376,7 @@ type LoginNamer interface {
 
 // Stream 是音源交给播放引擎的最终音频地址。
 type Stream struct {
+	Policy    *netguard.StreamPolicy `json:"-"` // 非空时所有 HTTP 请求都必须执行该策略。
 	URL       string
 	Headers   map[string]string
 	Codec     string
@@ -417,37 +457,134 @@ type SessionRefresher interface {
 	RefreshSession(ctx context.Context) error
 }
 
+// AccountStore is the writable account state used by dynamic sources.
+type AccountStore interface {
+	LoadAccount(string) ([]byte, error)
+	SaveAccount(string, []byte) error
+	DeleteAccount(string) error
+}
+
+// SessionPersister lets a source distinguish an explicit cookie deletion from
+// an uninitialized session, and serialize writes with its own retirement.
+type SessionPersister interface {
+	PersistSession(AccountStore) (bool, error)
+}
+
 // Registry 保存按 ID 索引的音源，顺序决定界面展示顺序。
 type Registry struct {
-	order     []Source
-	byID      map[ID]Source
-	aliases   map[string]ID
-	manifests map[ID]SourceManifest
+	mu             sync.RWMutex
+	order          []ID
+	byID           map[ID]registration
+	nextGeneration uint64
+	aliases        map[string]ID
+	manifests      map[ID]SourceManifest
+}
+
+type registration struct {
+	src        Source
+	generation uint64
+}
+
+// SourceInfo pairs a source with its manifest from the same registration.
+type SourceInfo struct {
+	Source   Source
+	Manifest SourceManifest
+}
+
+func (r *Registry) Snapshot() []SourceInfo {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]SourceInfo, 0, len(r.order))
+	for _, id := range r.order {
+		out = append(out, SourceInfo{Source: r.byID[id].src, Manifest: r.manifests[id].clone()})
+	}
+	return out
+}
+
+// Lookup returns a token that changes even if the same ID is re-registered.
+func (r *Registry) Lookup(id ID) (Source, uint64) {
+	if r == nil {
+		return nil, 0
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	item := r.byID[id]
+	return item.src, item.generation
 }
 
 // NewRegistry 创建注册表；nil 音源会被忽略。
 func NewRegistry(sources ...Source) *Registry {
-	r := &Registry{
-		byID:      map[ID]Source{},
-		aliases:   map[string]ID{},
-		manifests: map[ID]SourceManifest{},
+	r := &Registry{}
+	for _, src := range sources {
+		r.Register(src)
 	}
-	for _, s := range sources {
-		if s == nil {
-			continue
-		}
-		id := s.ID()
-		r.order = append(r.order, s)
-		r.byID[id] = s
-		r.bindAlias(string(id), id)
-		r.bindAlias(s.Name(), id)
-		m := manifestFor(s)
-		r.manifests[id] = m
+	return r
+}
+
+// Register 原位替换相同 ID 的音源。调用音源代码时不持有注册表锁。
+func (r *Registry) Register(src Source) {
+	if r == nil || src == nil {
+		return
+	}
+	m := manifestFor(src)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.byID == nil {
+		r.byID = make(map[ID]registration)
+		r.manifests = make(map[ID]SourceManifest)
+	}
+	if _, ok := r.byID[m.ID]; !ok {
+		r.order = append(r.order, m.ID)
+	}
+	r.nextGeneration++
+	r.byID[m.ID] = registration{src: src, generation: r.nextGeneration}
+	r.manifests[m.ID] = m
+	r.rebuildAliases()
+}
+
+func (r *Registry) Unregister(id ID) bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i := slices.Index(r.order, id)
+	if i < 0 {
+		return false
+	}
+	r.order = slices.Delete(r.order, i, i+1)
+	delete(r.byID, id)
+	delete(r.manifests, id)
+	r.rebuildAliases()
+	return true
+}
+
+// 按原顺序恢复被覆盖的别名，保证 ID 本身始终可查。
+func (r *Registry) rebuildAliases() {
+	r.aliases = make(map[string]ID)
+	for _, id := range r.order {
+		m := r.manifests[id]
+		r.bindAlias(m.Name, id)
 		for _, alias := range m.Aliases {
 			r.bindAlias(alias, id)
 		}
 	}
-	return r
+	for _, id := range r.order {
+		r.bindAlias(string(id), id)
+	}
+}
+
+// 缓存清单只在注册时写入，内部只读访问不需要复制整个清单。
+func (r *Registry) metadata(id ID) SourceManifest {
+	if r == nil {
+		return SourceManifest{}
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.manifests[id]
 }
 
 func (r *Registry) bindAlias(alias string, id ID) {
@@ -470,17 +607,19 @@ func (r *Registry) All() []Source {
 	if r == nil {
 		return nil
 	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	out := make([]Source, len(r.order))
-	copy(out, r.order)
+	for i, id := range r.order {
+		out[i] = r.byID[id].src
+	}
 	return out
 }
 
 // Get 按 ID 查找音源。
 func (r *Registry) Get(id ID) Source {
-	if r == nil {
-		return nil
-	}
-	return r.byID[id]
+	src, _ := r.Lookup(id)
+	return src
 }
 
 // GetString 按字符串查找音源，便于从数据库字段直接取。
@@ -493,10 +632,13 @@ func (r *Registry) GetByName(name string) Source {
 	if r == nil {
 		return nil
 	}
-	if id, ok := r.aliases[normalizeName(name)]; ok {
-		return r.Get(id)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	id, ok := r.aliases[normalizeName(name)]
+	if !ok {
+		return nil
 	}
-	return r.GetString(name)
+	return r.byID[id].src
 }
 
 // Name 返回音源显示名；未注册时退回原始 ID。
@@ -517,8 +659,8 @@ func (r *Registry) Mark(id ID) string {
 
 // LyricName 返回歌词来源展示名。
 func (r *Registry) LyricName(id ID) string {
-	if r != nil && r.manifests[id].LyricName != "" {
-		return r.manifests[id].LyricName
+	if name := r.metadata(id).LyricName; name != "" {
+		return name
 	}
 	return "平台歌词"
 }
@@ -532,8 +674,8 @@ func lyricName(src Source) string {
 
 // LoginAppName 返回扫码登录页提示的 App 名称。
 func (r *Registry) LoginAppName(id ID) string {
-	if r != nil && r.manifests[id].LoginAppName != "" {
-		return r.manifests[id].LoginAppName
+	if name := r.metadata(id).LoginAppName; name != "" {
+		return name
 	}
 	return "手机 App"
 }
@@ -554,8 +696,8 @@ func (r *Registry) ParseTarget(input string, pageOverride int) (Ref, bool, error
 	if input == "" {
 		return Ref{}, false, nil
 	}
-	for _, src := range r.order {
-		p, ok := src.(TargetParser)
+	for _, src := range r.All() {
+		p, ok := AsTargetParser(src)
 		if !ok {
 			continue
 		}
@@ -577,8 +719,9 @@ func (r *Registry) AccountIDs() []ID {
 	if r == nil {
 		return nil
 	}
-	out := make([]ID, 0, len(r.order))
-	for _, s := range r.order {
+	sources := r.All()
+	out := make([]ID, 0, len(sources))
+	for _, s := range sources {
 		if s.Caps().Has(CapAccount) {
 			out = append(out, s.ID())
 		}
@@ -592,7 +735,7 @@ func (r *Registry) AccountSources() []Source {
 		return nil
 	}
 	var out []Source
-	for _, s := range r.order {
+	for _, s := range r.All() {
 		if s.Caps().Has(CapAccount) {
 			out = append(out, s)
 		}
@@ -605,9 +748,7 @@ func (r *Registry) IDs() []ID {
 	if r == nil {
 		return nil
 	}
-	out := make([]ID, 0, len(r.order))
-	for _, s := range r.order {
-		out = append(out, s.ID())
-	}
-	return out
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return append([]ID{}, r.order...)
 }

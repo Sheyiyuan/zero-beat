@@ -24,7 +24,7 @@ func (v TrackRef) Core() (source.Ref, error) {
 	if err != nil || cid < 0 || strconv.FormatInt(cid, 10) != string(v.CID) {
 		return source.Ref{}, fmt.Errorf("track reference cid must be a canonical nonnegative int64 string")
 	}
-	return source.Ref{Source: source.ID(v.Source), ExternalID: v.ExternalID, Page: v.Page, CID: cid}, nil
+	return source.Track{Source: source.ID(v.Source), ExternalID: v.ExternalID, Page: v.Page, CID: cid, Extra: v.Extra}.Ref(), nil
 }
 func (v BrowseRef) Core() (source.BrowseRef, error) {
 	return v.CoreFor(nil)

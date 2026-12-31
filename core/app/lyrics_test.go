@@ -832,3 +832,19 @@ func TestLyricsBindNoneSuppressesOfficialLRCLIBLocalAndCache(t *testing.T) {
 		t.Fatalf("解除绑定后应恢复自动查找: %+v", restored)
 	}
 }
+
+func TestPlainLyricsCachePreservesUntimedLines(t *testing.T) {
+	lines := []lyrics.Line{{Text: "one", Translation: "一"}, {Text: "two", Translation: "二"}, {Text: "three"}}
+	for _, official := range []bool{true, false} {
+		raw := encodeCachedSynced(lines, official)
+		got := parseCachedLyrics(store.LyricCacheEntry{SyncedLRC: raw})
+		if len(got) != len(lines) {
+			t.Fatal(raw, got)
+		}
+		for i, want := range lines {
+			if got[i].Text != want.Text || got[i].Translation != want.Translation || got[i].StartMS != 0 {
+				t.Fatal(got)
+			}
+		}
+	}
+}

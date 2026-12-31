@@ -51,6 +51,7 @@ func (r daemonDownloadRecord) toDownloadItem() downloadItem {
 			RemoteID:    r.Song.RemoteID,
 			Page:        r.Song.Page,
 			CID:         r.Song.CID,
+			Extra:       r.Song.Extra,
 			PartCount:   r.Song.PartCount,
 		})
 	}

@@ -40,6 +40,7 @@ type RemoteEngine struct {
 	duration   time.Duration
 	state      media.State
 	stream     media.Stream
+	proxy      *media.HeaderProxy
 	gens       map[string]genState
 }
 
@@ -85,6 +86,9 @@ func (e *RemoteEngine) Shutdown() {
 	e.stopOnce.Do(func() {
 		close(e.done)
 		e.in.shutdown()
+		e.cacheMu.Lock()
+		e.closeProxyLocked()
+		e.cacheMu.Unlock()
 	})
 }
 
@@ -101,8 +105,31 @@ func (e *RemoteEngine) SetCapabilities(caps []string) {
 }
 
 func (e *RemoteEngine) Load(ctx context.Context, playbackID string, stream media.Stream, at time.Duration, intent session.PlayIntent) error {
+	// Native players follow redirects themselves. Keep plugin streams behind
+	// the same checked HTTP transport as desktop playback.
 	stream.Headers = cloneHeaders(stream.Headers)
+	url, headers := stream.URL, stream.Headers
+	var proxy *media.HeaderProxy
+	if stream.Policy != nil {
+		var err error
+		proxy, err = media.NewHeaderProxy(stream.URL, stream.Headers, *stream.Policy)
+		if err != nil {
+			return err
+		}
+		url, headers = proxy.URL(), map[string]string{}
+	}
 	e.cacheMu.Lock()
+	select {
+	case <-e.done:
+		e.cacheMu.Unlock()
+		if proxy != nil {
+			_ = proxy.Close()
+		}
+		return session.ErrClosed
+	default:
+	}
+	e.closeProxyLocked()
+	e.proxy = proxy
 	e.playbackID = playbackID
 	e.stream = stream
 	e.state = media.StateBuffering
@@ -119,8 +146,8 @@ func (e *RemoteEngine) Load(ctx context.Context, playbackID string, stream media
 
 	params := map[string]any{
 		"playback_id":     playbackID,
-		"url":             stream.URL,
-		"headers":         stream.Headers,
+		"url":             url,
+		"headers":         headers,
 		"codec":           stream.Codec,
 		"duration_ms":     stream.DurationMS,
 		"quality":         stream.Quality,
@@ -151,6 +178,13 @@ func (e *RemoteEngine) Load(ctx context.Context, playbackID string, stream media
 	return nil
 }
 
+func (e *RemoteEngine) closeProxyLocked() {
+	if e.proxy != nil {
+		_ = e.proxy.Close()
+		e.proxy = nil
+	}
+}
+
 func (e *RemoteEngine) failLoad(playbackID string) {
 	e.cacheMu.Lock()
 	defer e.cacheMu.Unlock()
@@ -158,6 +192,7 @@ func (e *RemoteEngine) failLoad(playbackID string) {
 		e.playbackID = ""
 		e.state = media.StateIdle
 		e.stream = media.Stream{}
+		e.closeProxyLocked()
 	}
 }
 
@@ -170,7 +205,13 @@ func (e *RemoteEngine) Resume(ctx context.Context, playbackID string) error {
 }
 
 func (e *RemoteEngine) Stop(ctx context.Context, playbackID string) error {
-	return e.simple(ctx, MethodEngineStop, playbackID, nil)
+	err := e.simple(ctx, MethodEngineStop, playbackID, nil)
+	e.cacheMu.Lock()
+	if e.playbackID == playbackID {
+		e.closeProxyLocked()
+	}
+	e.cacheMu.Unlock()
+	return err
 }
 
 func (e *RemoteEngine) Seek(ctx context.Context, playbackID string, at time.Duration) error {
@@ -386,6 +427,9 @@ func (e *RemoteEngine) apply(item eventItem) bool {
 	case item.position:
 	default:
 		e.state = item.ev.State
+	}
+	if gen.terminal {
+		e.closeProxyLocked()
 	}
 	e.gens[id] = gen
 	return true

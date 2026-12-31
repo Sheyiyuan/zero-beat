@@ -24,12 +24,16 @@ func daemonTrackRefParam(song store.Song) map[string]any {
 }
 
 func daemonRefParam(ref source.Ref) map[string]any {
-	return map[string]any{
+	params := map[string]any{
 		"source":      string(ref.Source),
 		"external_id": ref.ExternalID,
 		"page":        max(1, ref.Page),
 		"cid":         strconv.FormatInt(ref.CID, 10),
 	}
+	if ref.Extra != nil {
+		params["extra"] = ref.CloneExtra()
+	}
+	return params
 }
 
 func (m *Model) daemonSongParam(song store.Song) map[string]any {
@@ -334,6 +338,7 @@ type rpcLibrarySong struct {
 	Page       int             `json:"page"`
 	PartCount  int             `json:"part_count,omitempty"`
 	CID        rpcLibraryCID   `json:"cid,omitempty"`
+	Extra      map[string]any  `json:"extra,omitempty"`
 	Title      string          `json:"title,omitempty"`
 	Artist     string          `json:"artist,omitempty"`
 	Album      string          `json:"album,omitempty"`
@@ -392,6 +397,7 @@ func (t daemonManagedTrack) toSong() store.Song {
 		BVID:        source.LegacyBVID(source.ID(t.Source), extID),
 		Page:        t.TrackRef.Page,
 		CID:         int64(t.TrackRef.CID),
+		Extra:       t.TrackRef.Extra,
 		PartCount:   t.PartCount,
 		Title:       title,
 		CustomTitle: strings.TrimSpace(t.CustomTitle),

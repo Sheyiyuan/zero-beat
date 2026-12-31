@@ -32,6 +32,7 @@ type rpcLibrarySong struct {
 	Page       int             `json:"page"`
 	PartCount  int             `json:"part_count,omitempty"`
 	CID        rpcLibraryCID   `json:"cid,omitempty"`
+	Extra      map[string]any  `json:"extra,omitempty"`
 	Title      string          `json:"title,omitempty"`
 	Artist     string          `json:"artist,omitempty"`
 	Album      string          `json:"album,omitempty"`
@@ -99,6 +100,7 @@ func libraryTrack(song store.Song) rpcLibraryTrack {
 			ExternalID: song.ExternalID(),
 			Page:       song.Page,
 			CID:        rpcLibraryCID(song.CID),
+			Extra:      source.CloneExtra(song.Extra),
 		},
 	}
 }
@@ -415,7 +417,7 @@ func queryLibrary(ctx context.Context, method string, p rpcLibraryParams, svc *a
 		id := source.ID(p.Source)
 		if p.Write {
 			src := svc.Sources().Get(id)
-			if _, ok := src.(source.PlaylistWriter); !ok || !src.Caps().Has(source.CapPlaylistWrite) {
+			if _, ok := source.AsPlaylistWriter(src); !ok || !src.Caps().Has(source.CapPlaylistWrite) {
 				return map[string]any{"playlists": []rpcLibraryPlaylist{}}, nil
 			}
 			playlists, err = svc.CloudPlaylists(ctx, id)

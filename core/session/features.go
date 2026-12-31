@@ -166,7 +166,7 @@ func (f *Features) OpenTrackLink(ctx context.Context, ref source.Ref, positionSe
 func (f *Features) Comments(ctx context.Context, ref source.Ref, page int) (source.CommentPage, error) {
 	return feature(f, ctx, func(ctx context.Context) (source.CommentPage, error) {
 		src := f.s.svc.Sources().Get(ref.Source)
-		r, ok := src.(source.CommentReader)
+		r, ok := source.AsCommentReader(src)
 		if !ok || !src.Caps().Has(source.CapComments) {
 			return source.CommentPage{}, ErrUnsupported
 		}
@@ -178,7 +178,7 @@ func (f *Features) Comments(ctx context.Context, ref source.Ref, page int) (sour
 func (f *Features) CommentReplies(ctx context.Context, ref source.Ref, rootID string, page int) (source.CommentPage, error) {
 	return feature(f, ctx, func(ctx context.Context) (source.CommentPage, error) {
 		src := f.s.svc.Sources().Get(ref.Source)
-		r, ok := src.(source.CommentReplyReader)
+		r, ok := source.AsCommentReplyReader(src)
 		if !ok || !src.Caps().Has(source.CapComments) {
 			return source.CommentPage{}, ErrUnsupported
 		}
@@ -189,7 +189,7 @@ func (f *Features) CommentReplies(ctx context.Context, ref source.Ref, rootID st
 func (f *Features) Related(ctx context.Context, ref source.Ref) ([]source.Candidate, error) {
 	return feature(f, ctx, func(ctx context.Context) ([]source.Candidate, error) {
 		src := f.s.svc.Sources().Get(ref.Source)
-		r, ok := src.(source.RelatedRecommender)
+		r, ok := source.AsRelatedRecommender(src)
 		if !ok || !src.Caps().Has(source.CapRelated) || !f.s.svc.Sources().SupportsRelated(ref) {
 			return nil, ErrUnsupported
 		}
@@ -200,7 +200,7 @@ func (f *Features) Related(ctx context.Context, ref source.Ref) ([]source.Candid
 func (f *Features) Browse(ctx context.Context, ref source.BrowseRef, page int) (source.BrowsePage, error) {
 	return feature(f, ctx, func(ctx context.Context) (source.BrowsePage, error) {
 		src := f.s.svc.Sources().Get(ref.Source)
-		r, ok := src.(source.Browser)
+		r, ok := source.AsBrowser(src)
 		if !ok || !src.Caps().Has(source.CapBrowse) {
 			return source.BrowsePage{}, ErrUnsupported
 		}
@@ -215,7 +215,7 @@ func (f *Features) Roots(ctx context.Context) ([]source.BrowseEntry, error) {
 	return feature(f, ctx, func(context.Context) ([]source.BrowseEntry, error) {
 		out := []source.BrowseEntry{}
 		for _, src := range f.s.svc.Sources().All() {
-			if b, ok := src.(source.Browser); ok && src.Caps().Has(source.CapBrowse) {
+			if b, ok := source.AsBrowser(src); ok && src.Caps().Has(source.CapBrowse) {
 				out = append(out, b.BrowseRoots()...)
 			}
 		}
@@ -226,7 +226,7 @@ func (f *Features) Roots(ctx context.Context) ([]source.BrowseEntry, error) {
 func (f *Features) Profiles(ctx context.Context, ref source.Ref, authorsOnly bool) ([]source.BrowseEntry, error) {
 	return feature(f, ctx, func(ctx context.Context) ([]source.BrowseEntry, error) {
 		src := f.s.svc.Sources().Get(ref.Source)
-		b, ok := src.(source.Browser)
+		b, ok := source.AsBrowser(src)
 		if !ok || !src.Caps().Has(source.CapBrowse) {
 			return nil, ErrUnsupported
 		}

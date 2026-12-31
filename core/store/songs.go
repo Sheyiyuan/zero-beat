@@ -2,6 +2,8 @@ package store
 
 import (
 	"database/sql"
+	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -27,6 +29,7 @@ type Song struct {
 	Duration    int // 秒
 	Cover       string
 	AddedAt     time.Time
+	Extra       map[string]any `json:"extra,omitempty"`
 }
 
 // DisplayTitle 返回面向展示的有效标题：设置了非空歌名别名时优先返回别名，否则返回原始标题。
@@ -68,15 +71,41 @@ func SongID(source, externalID string, page int) string {
 	return fmt.Sprintf("%s:%s:%d", source, externalID, page)
 }
 
+// All song projections use this order, followed by the song or playlist timestamp.
+const songColumns = `s.id, s.source, s.remote_id, s.bvid, s.page, s.part_count, s.cid, s.title, s.artist, s.album, s.duration, s.cover, s.extra_json`
+
+type songExtra map[string]any
+
+func (e songExtra) Value() (driver.Value, error) {
+	if len(e) == 0 {
+		return "", nil
+	}
+	b, err := json.Marshal(e)
+	return string(b), err
+}
+
+func (e *songExtra) Scan(value any) error {
+	*e = nil
+	if value == nil || value == "" { // absent song in a history LEFT JOIN
+		return nil
+	}
+	raw, ok := value.(string)
+	if !ok {
+		return fmt.Errorf("store: invalid extra_json type %T", value)
+	}
+	return json.Unmarshal([]byte(raw), e)
+}
+
 const upsertSongSQL = `
-INSERT INTO songs (id, source, remote_id, bvid, page, part_count, cid, title, artist, album, duration, cover, added_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO songs (id, source, remote_id, bvid, page, part_count, cid, title, artist, album, duration, cover, extra_json, added_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(source, remote_id, page) DO UPDATE SET
 	title = excluded.title,
 	artist = excluded.artist,
 	album = excluded.album,
 	duration = excluded.duration,
 	cover = excluded.cover,
+	extra_json = CASE WHEN excluded.extra_json <> '' THEN excluded.extra_json ELSE songs.extra_json END,
 	bvid = CASE WHEN excluded.bvid <> '' THEN excluded.bvid ELSE songs.bvid END,
 	part_count = CASE WHEN excluded.part_count > 0 THEN excluded.part_count ELSE songs.part_count END,
 	cid = CASE WHEN excluded.cid > 0 THEN excluded.cid ELSE songs.cid END`
@@ -92,7 +121,7 @@ func (s *Store) UpsertSong(song Song) (Song, error) {
 	}
 	_, err := s.db.Exec(upsertSongSQL,
 		song.ID, song.Source, song.RemoteID, song.BVID, song.Page, song.PartCount, song.CID, song.Title,
-		song.Artist, song.Album, song.Duration, song.Cover, song.AddedAt.Unix())
+		song.Artist, song.Album, song.Duration, song.Cover, songExtra(song.Extra), song.AddedAt.Unix())
 	if err != nil {
 		return Song{}, fmt.Errorf("store: 写入歌曲: %w", err)
 	}
@@ -101,7 +130,7 @@ func (s *Store) UpsertSong(song Song) (Song, error) {
 
 // Song 按 ID 取一首歌。
 func (s *Store) Song(id string) (Song, error) {
-	row := s.db.QueryRow(`SELECT id, source, remote_id, bvid, page, part_count, cid, title, artist, album, duration, cover, added_at FROM songs WHERE id = ?`, id)
+	row := s.db.QueryRow(`SELECT `+songColumns+`, s.added_at FROM songs s WHERE id = ?`, id)
 	song, err := scanSong(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Song{}, ErrNotFound
@@ -119,7 +148,7 @@ func scanSong(r rowScanner) (Song, error) {
 		added int64
 	)
 	err := r.Scan(&song.ID, &song.Source, &song.RemoteID, &song.BVID, &song.Page, &song.PartCount, &song.CID,
-		&song.Title, &song.Artist, &song.Album, &song.Duration, &song.Cover, &added)
+		&song.Title, &song.Artist, &song.Album, &song.Duration, &song.Cover, (*songExtra)(&song.Extra), &added)
 	if err != nil {
 		return Song{}, err
 	}
@@ -153,7 +182,7 @@ func (s *Store) SearchSongs(query string, limit int) ([]Song, error) {
 		limit = 500
 	}
 	rows, err := s.db.Query(`
-SELECT s.id, s.source, s.remote_id, s.bvid, s.page, s.part_count, s.cid, s.title, s.artist, s.album, s.duration, s.cover, s.added_at
+SELECT `+songColumns+`, s.added_at
 FROM songs s
 LEFT JOIN settings ct ON ct.key = 'custom_title:' || s.id
 WHERE instr(lower(s.title), ?) > 0

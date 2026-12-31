@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+func SocketPath(dir string) string { return "" }
+
 // Server 在非 Unix 平台没有实现；保留空壳让调用方无需分支。
 type Server struct{}
 

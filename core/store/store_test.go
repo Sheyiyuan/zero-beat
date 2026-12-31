@@ -780,3 +780,76 @@ VALUES ('bilibili:BV1old:1', 'bilibili', 'BV1old', 'BV1old', 1, 99, '旧库曲�
 		t.Fatalf("迁移后写入 PartCount 失败: %+v err=%v", updated, err)
 	}
 }
+
+func TestSongExtraMigrationAndPartialUpserts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := st.UpsertSong(Song{Source: "radio", RemoteID: "42", Title: "Demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.db.Exec("ALTER TABLE songs DROP COLUMN extra_json"); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		st, err = Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		song, err := st.Song(old.ID)
+		if err != nil || song.Extra != nil {
+			t.Fatalf("legacy row: %+v %v", song, err)
+		}
+		var raw string
+		if err = st.db.QueryRow("SELECT extra_json FROM songs").Scan(&raw); err != nil || raw != "" {
+			t.Fatalf("default %q %v", raw, err)
+		}
+		if i == 0 {
+			if err = st.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	defer st.Close()
+	if _, err := st.EnsurePlaylist(Playlist{ID: "list", Title: "List", Kind: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	track := old
+	track.Extra = map[string]any{"variant": "live", "details": map[string]any{"available": true}}
+	if err = st.AddSongToPlaylist("list", track); err != nil {
+		t.Fatal(err)
+	}
+	for _, extra := range []map[string]any{nil, {}, {"variant": "studio"}} {
+		old.Extra = extra
+		got, err := st.UpsertSong(old)
+		want := "live"
+		if len(extra) > 0 {
+			want = "studio"
+		}
+		if err != nil || got.ID != "radio:42:1" || got.Extra["variant"] != want {
+			t.Fatalf("upsert: %+v %v", got, err)
+		}
+	}
+	for _, read := range []func() ([]Song, error){
+		func() ([]Song, error) { return st.SearchSongs("Demo", 10) },
+		func() ([]Song, error) { return st.PlaylistSongs("list") },
+		func() ([]Song, error) { return st.PlaylistSongsPage("list", 0, 1) },
+		func() ([]Song, error) { snap, e := st.PlaylistSnapshot("list"); return snap.Songs, e },
+		func() ([]Song, error) { rows, _, e := st.SampleSongs("", 10); return rows, e },
+	} {
+		rows, err := read()
+		if err != nil || len(rows) != 1 || rows[0].Extra["variant"] != "studio" {
+			t.Fatalf("projection: %+v %v", rows, err)
+		}
+	}
+	old.Extra = map[string]any{"bad": make(chan int)}
+	if _, err = st.UpsertSong(old); err == nil {
+		t.Fatal("non-JSON metadata accepted")
+	}
+}

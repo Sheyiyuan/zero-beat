@@ -1503,26 +1503,33 @@ final class TrackRef {
   final String externalId;
   final int page;
   final BigInt cid;
+  final Map<String, Object?>? extra;
   TrackRef({
     required SourceID source,
     required String externalId,
     required int page,
     required BigInt cid,
+    Map<String, Object?>? extra,
   }) : source = source,
        externalId = externalId,
        page = page,
-       cid = cid;
+       cid = cid,
+       extra = extra == null ? null : Map<String, Object?>.unmodifiable(extra);
   factory TrackRef.fromJson(Map<String, Object?> json) => TrackRef(
     source: SourceID(readString(json['source'], 'TrackRef.source')),
     externalId: readString(json['external_id'], 'TrackRef.external_id'),
     page: readInt(json['page'], 'TrackRef.page'),
     cid: readDecimal(json['cid'], 'TrackRef.cid'),
+    extra: json['extra'] == null
+        ? null
+        : readObject(json['extra'], 'TrackRef.extra'),
   );
   Map<String, Object?> toJson() => {
     'source': source.value,
     'external_id': externalId,
     'page': writeInt(page),
     'cid': writeDecimal(cid),
+    if (extra != null) 'extra': extra,
   };
 }
 
@@ -1538,6 +1545,7 @@ final class Track {
   final String album;
   final int durationMs;
   final String cover;
+  final Map<String, Object?>? extra;
   Track({
     required String id,
     required SourceID source,
@@ -1550,6 +1558,7 @@ final class Track {
     required String album,
     required int durationMs,
     required String cover,
+    Map<String, Object?>? extra,
   }) : id = id,
        source = source,
        externalId = externalId,
@@ -1560,7 +1569,8 @@ final class Track {
        artist = artist,
        album = album,
        durationMs = durationMs,
-       cover = cover;
+       cover = cover,
+       extra = extra == null ? null : Map<String, Object?>.unmodifiable(extra);
   factory Track.fromJson(Map<String, Object?> json) => Track(
     id: readString(json['id'], 'Track.id'),
     source: SourceID(readString(json['source'], 'Track.source')),
@@ -1573,6 +1583,9 @@ final class Track {
     album: readString(json['album'], 'Track.album'),
     durationMs: readInt(json['duration_ms'], 'Track.duration_ms'),
     cover: readString(json['cover'], 'Track.cover'),
+    extra: json['extra'] == null
+        ? null
+        : readObject(json['extra'], 'Track.extra'),
   );
   Map<String, Object?> toJson() => {
     'id': id,
@@ -1586,6 +1599,7 @@ final class Track {
     'album': album,
     'duration_ms': writeInt(durationMs),
     'cover': cover,
+    if (extra != null) 'extra': extra,
   };
 }
 
@@ -1603,6 +1617,7 @@ final class Song {
   final int durationMs;
   final String cover;
   final DateTime? addedAt;
+  final Map<String, Object?>? extra;
   Song({
     required String id,
     required SourceID source,
@@ -1617,6 +1632,7 @@ final class Song {
     required int durationMs,
     required String cover,
     DateTime? addedAt,
+    Map<String, Object?>? extra,
   }) : id = id,
        source = source,
        remoteId = remoteId,
@@ -1629,7 +1645,8 @@ final class Song {
        album = album,
        durationMs = durationMs,
        cover = cover,
-       addedAt = addedAt;
+       addedAt = addedAt,
+       extra = extra == null ? null : Map<String, Object?>.unmodifiable(extra);
   factory Song.fromJson(Map<String, Object?> json) => Song(
     id: readString(json['id'], 'Song.id'),
     source: SourceID(readString(json['source'], 'Song.source')),
@@ -1646,6 +1663,9 @@ final class Song {
     addedAt: json['added_at'] == null
         ? null
         : readTimestamp(json['added_at'], 'Song.added_at'),
+    extra: json['extra'] == null
+        ? null
+        : readObject(json['extra'], 'Song.extra'),
   );
   Map<String, Object?> toJson() => {
     'id': id,
@@ -1661,6 +1681,7 @@ final class Song {
     'duration_ms': writeInt(durationMs),
     'cover': cover,
     'added_at': addedAt == null ? null : writeTimestamp(addedAt!),
+    if (extra != null) 'extra': extra,
   };
 }
 

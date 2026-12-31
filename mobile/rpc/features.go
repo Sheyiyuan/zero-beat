@@ -36,6 +36,8 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 	f := owner.Features()
 	reg := owner.Service().Sources()
 	switch method {
+	case "plugins.list", "plugins.install", "plugins.enable", "plugins.reload", "plugins.remove":
+		return handlePluginFeature(ctx, method, raw, f)
 	case "library.playlist.manage", "library.playlist.hide", "library.video_parts", "library.playlist.parts_mode":
 		return c.handleManageFeature(ctx, method, raw, f, reg)
 	}
@@ -187,15 +189,10 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 		case "sync.version":
 			v, err := f.ConflictVersion(ctx, p.TxID, p.Index, p.Side)
 			return map[string]any{"text": v}, err
-		case "auth.accounts":
-			if p.Refresh {
-				if _, err := f.Accounts(ctx, true); err != nil {
-					return nil, err
-				}
-			}
-			all, err := f.SourceInfos(ctx)
-			return map[string]any{"sources": projectList(all, func(src source.Source) wire.SourceInfo {
-				return wire.FromSourceInfo(src, reg.Manifest(src.ID()))
+		case "auth.accounts", "auth.sources":
+			all, err := f.SourceSnapshot(ctx, p.Refresh)
+			return map[string]any{"sources": projectList(all, func(item source.SourceInfo) wire.SourceInfo {
+				return wire.FromSourceInfo(item.Source, item.Manifest)
 			})}, err
 		case "auth.qr.start":
 			v, err := f.StartLogin(ctx, p.Source)

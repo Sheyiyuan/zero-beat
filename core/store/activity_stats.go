@@ -82,8 +82,7 @@ SELECT rk.play_id, rk.session_id, rk.device_id, rk.song_id, rk.playlist_id, rk.o
        rk.started_at, rk.ended_at, rk.played_ms, rk.duration_ms, rk.end_reason,
        rk.pause_count, rk.replay_count, rk.seek_count, rk.switched_repeat_one, rk.after_restart,
        rk.song_title, rk.song_artist, rk.song_source, rk.play_count,
-       s.id, s.source, s.remote_id, s.bvid, s.page, s.part_count, s.cid,
-       s.title, s.artist, s.album, s.duration, s.cover, s.added_at
+       ` + songColumns + `, s.added_at
 FROM ranked rk
 LEFT JOIN songs s ON s.id = rk.song_id
 WHERE rk.rn = 1
@@ -100,8 +99,7 @@ SELECT r.play_id, r.session_id, r.device_id, r.song_id, r.playlist_id, r.origin,
        r.started_at, r.ended_at, r.played_ms, r.duration_ms, r.end_reason,
        r.pause_count, r.replay_count, r.seek_count, r.switched_repeat_one, r.after_restart,
        r.song_title, r.song_artist, r.song_source, COALESCE(c.play_count, 1) AS play_count,
-       s.id, s.source, s.remote_id, s.bvid, s.page, s.part_count, s.cid,
-       s.title, s.artist, s.album, s.duration, s.cover, s.added_at
+       ` + songColumns + `, s.added_at
 FROM play_runs r
 LEFT JOIN counts c ON c.song_id = r.song_id
 LEFT JOIN songs s ON s.id = r.song_id
@@ -160,6 +158,7 @@ func scanRecentPlayEntry(r rowScanner) (RecentPlayEntry, error) {
 		sDuration    sql.NullInt64
 		sCover       sql.NullString
 		sAddedAt     sql.NullInt64
+		extra        songExtra
 	)
 	err := r.Scan(
 		&e.PlayID, &e.SessionID, &e.DeviceID, &e.SongID, &e.PlaylistID, &e.Origin,
@@ -167,7 +166,7 @@ func scanRecentPlayEntry(r rowScanner) (RecentPlayEntry, error) {
 		&e.PauseCount, &e.ReplayCount, &e.SeekCount, &switchedOne, &afterRestart,
 		&e.SongTitle, &e.SongArtist, &e.SongSource, &e.PlayCount,
 		&sID, &sSource, &sRemoteID, &sBVID, &sPage, &sPartCount, &sCID,
-		&sTitle, &sArtist, &sAlbum, &sDuration, &sCover, &sAddedAt,
+		&sTitle, &sArtist, &sAlbum, &sDuration, &sCover, &extra, &sAddedAt,
 	)
 	if err != nil {
 		return RecentPlayEntry{}, fmt.Errorf("store: 解析最近播放条目: %w", err)
@@ -178,6 +177,7 @@ func scanRecentPlayEntry(r rowScanner) (RecentPlayEntry, error) {
 	if sID.Valid && sID.String != "" {
 		e.Song = Song{
 			ID:        sID.String,
+			Extra:     extra,
 			Source:    sSource.String,
 			RemoteID:  sRemoteID.String,
 			BVID:      sBVID.String,

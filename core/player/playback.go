@@ -88,6 +88,7 @@ func (c *Controller) CompletePlay(ctx context.Context, req int, song store.Song,
 			durationMS = int64(song.Duration) * 1000
 		}
 		audioStream := audio.Stream{
+			Policy:      stream.Policy,
 			URL:         stream.URL,
 			Headers:     stream.Headers,
 			Codec:       stream.Codec,

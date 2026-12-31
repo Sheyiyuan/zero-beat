@@ -168,6 +168,9 @@ func dartType(t reflect.Type) string {
 	case reflect.Slice:
 		return "List<" + dartType(t.Elem()) + ">"
 	case reflect.Map:
+		if t.Elem().Kind() == reflect.Interface {
+			return "Map<String, Object?>"
+		}
 		return "Map<String, String>"
 	}
 	panic("unsupported type " + t.String())
@@ -199,6 +202,9 @@ func decode(t reflect.Type, expr, path string) string {
 	case reflect.Slice:
 		return "readList(" + expr + ", '" + path + "').map((item) => " + decode(t.Elem(), "item", path+"[]") + ").toList()"
 	case reflect.Map:
+		if t.Elem().Kind() == reflect.Interface {
+			return "readObject(" + expr + ", '" + path + "')"
+		}
 		return "readStringMap(" + expr + ", '" + path + "')"
 	}
 	panic("unsupported decode " + t.String())
@@ -229,32 +235,52 @@ func encode(t reflect.Type, expr string) string {
 		return expr
 	}
 }
+func jsonKey(f reflect.StructField) string {
+	key, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+	return key
+}
+
+// Optional object fields accept omitted or null values from older clients.
+func optionalMap(f reflect.StructField) bool {
+	return f.Type.Kind() == reflect.Map && strings.HasSuffix(f.Tag.Get("json"), ",omitempty")
+}
+
+func fieldType(f reflect.StructField) reflect.Type {
+	if optionalMap(f) {
+		return reflect.PointerTo(f.Type)
+	}
+	return f.Type
+}
+
 func classCode(t reflect.Type) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "final class %s {\n", t.Name())
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		fmt.Fprintf(&b, "  final %s %s;\n", dartType(f.Type), camel(f.Tag.Get("json")))
+		fmt.Fprintf(&b, "  final %s %s;\n", dartType(fieldType(f)), camel(jsonKey(f)))
 	}
 	fmt.Fprintf(&b, "  %s({\n", t.Name())
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
 		req := "required "
-		if f.Type.Kind() == reflect.Pointer {
+		if fieldType(f).Kind() == reflect.Pointer {
 			req = ""
 		}
-		fmt.Fprintf(&b, "    %s%s %s,\n", req, dartType(f.Type), camel(f.Tag.Get("json")))
+		fmt.Fprintf(&b, "    %s%s %s,\n", req, dartType(fieldType(f)), camel(jsonKey(f)))
 	}
 	b.WriteString("  }) : ")
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		n := camel(f.Tag.Get("json"))
+		n := camel(jsonKey(f))
 		value := n
 		if f.Type.Kind() == reflect.Slice {
 			value = dartType(f.Type) + ".unmodifiable(" + n + ")"
 		}
 		if f.Type.Kind() == reflect.Map {
-			value = "Map<String, String>.unmodifiable(" + n + ")"
+			value = dartType(f.Type) + ".unmodifiable(" + n + ")"
+			if optionalMap(f) {
+				value = n + " == null ? null : " + value
+			}
 		}
 		if i > 0 {
 			b.WriteString(",\n       ")
@@ -269,14 +295,17 @@ func classCode(t reflect.Type) string {
 	fmt.Fprintf(&b, "  factory %s.fromJson(Map<String, Object?> json) => %s(\n", t.Name(), t.Name())
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		key := f.Tag.Get("json")
-		fmt.Fprintf(&b, "    %s: %s,\n", camel(key), decode(f.Type, "json['"+key+"']", t.Name()+"."+key))
+		key := jsonKey(f)
+		fmt.Fprintf(&b, "    %s: %s,\n", camel(key), decode(fieldType(f), "json['"+key+"']", t.Name()+"."+key))
 	}
 	b.WriteString("  );\n")
 	b.WriteString("  Map<String, Object?> toJson() => {\n")
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		key := f.Tag.Get("json")
+		key := jsonKey(f)
+		if optionalMap(f) {
+			fmt.Fprintf(&b, "    if (%s != null) ", camel(key))
+		}
 		fmt.Fprintf(&b, "    '%s': %s,\n", key, encode(f.Type, camel(key)))
 	}
 	b.WriteString("  };\n}\n\n")
@@ -292,7 +321,7 @@ func schema() []byte {
 	for _, t := range wire.Types {
 		for i := 0; i < t.NumField(); i++ {
 			f := t.Field(i)
-			wireTypes[t.Name()] = append(wireTypes[t.Name()], field{f.Tag.Get("json"), f.Type.String()})
+			wireTypes[t.Name()] = append(wireTypes[t.Name()], field{jsonKey(f), f.Type.String()})
 		}
 	}
 	for _, t := range wire.CoreTypes {

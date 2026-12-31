@@ -87,6 +87,15 @@ class SearchController extends Notifier<SearchState> {
   SearchState build() {
     ref.watch(coreApiProvider);
     ref.onDispose(() => _generation++);
+    ref.listen(sourcesProvider, (_, next) {
+      if (state.source.isEmpty || next.isLoading || next.hasError) return;
+      final sources = next.requireValue;
+      final available = sources.any(
+        (source) => source.id.value == state.source && source.has('search'),
+      );
+      // The derived sourceListProvider can still hold the previous capabilities.
+      if (!available) _setSource('', sources);
+    });
     return const SearchState();
   }
 
@@ -107,10 +116,13 @@ class SearchController extends Notifier<SearchState> {
     );
   }
 
-  void setSource(String value) {
+  void setSource(String value) =>
+      _setSource(value, ref.read(sourceListProvider));
+
+  void _setSource(String value, List<SourceInfo> sources) {
     if (value == state.source) return;
     _generation++;
-    final nextKind = ref.read(sourceListProvider).supportsTypedSearch(value)
+    final nextKind = sources.supportsTypedSearch(value)
         ? state.kind
         : SearchKind.valueTrack;
     state = state.copy(

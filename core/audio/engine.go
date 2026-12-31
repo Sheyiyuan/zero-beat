@@ -77,7 +77,7 @@ type Engine struct {
 	autoGainSupported bool
 	stream            Stream
 	cmd               *exec.Cmd
-	proxy             *headerProxy
+	proxy             *media.HeaderProxy
 	player            *oto.Player
 	gain              *gainReader
 	seekBase          time.Duration
@@ -297,10 +297,14 @@ func (e *Engine) playAtTagged(ctx context.Context, tag string, s Stream, at time
 // startLocked 启动 ffmpeg 与播放器；调用方需保证没有正在播放的实例。
 func (e *Engine) startLocked(ctx context.Context, s Stream, seek time.Duration, playWhenReady bool, tag string) error {
 	streamURL := s.URL
-	var proxy *headerProxy
-	if len(s.Headers) > 0 {
+	var proxy *media.HeaderProxy
+	if s.Policy != nil || len(s.Headers) > 0 {
 		var err error
-		proxy, err = newHeaderProxy(s.URL, s.Headers)
+		if s.Policy != nil {
+			proxy, err = media.NewHeaderProxy(s.URL, s.Headers, *s.Policy)
+		} else {
+			proxy, err = newHeaderProxy(s.URL, s.Headers)
+		}
 		if err != nil {
 			return err
 		}

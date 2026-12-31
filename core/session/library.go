@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/sheyiyuan/zero-beat/core/app"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
 )
@@ -117,12 +118,7 @@ func (s *Session) OpenLink(ctx context.Context, text string) (LinkResult, error)
 		return LinkResult{}, err
 	}
 	if ok {
-		song := store.NormalizeSong(store.Song{
-			Source:   string(ref.Source),
-			RemoteID: ref.ExternalID,
-			Page:     ref.Page,
-			CID:      ref.CID,
-		})
+		song := app.SongFromRef(ref)
 		return LinkResult{Matched: true, Kind: LinkTrack, Ref: ref, Song: song}, nil
 	}
 	if browseRef, berr := s.svc.Sources().ParseBrowseTarget(text); berr == nil {

@@ -445,3 +445,25 @@ func TestCustomTitlePartCountAndReadOnlyProjection(t *testing.T) {
 		t.Fatalf("Marshal(Song): %s %v", b, err)
 	}
 }
+
+func TestOptionalPluginExtra(t *testing.T) {
+	track := source.Track{Source: "concert", ExternalID: "7", Extra: map[string]any{"variant": "live"}}
+	song := FromSong(app.SongFromTrack(track))
+	view := FromTrack(track)
+	ref := FromRef(track.Ref())
+	track.Extra["variant"] = "changed"
+	for _, dto := range []any{song, view, ref} {
+		b, err := Marshal(dto)
+		if err != nil || !strings.Contains(string(b), `"extra":{"variant":"live"}`) {
+			t.Fatalf("%T: %s %v", dto, b, err)
+		}
+	}
+	core, err := ref.Core()
+	if err != nil || core.Extra == nil || (*core.Extra)["variant"] != "live" || core.Key() != song.ID {
+		t.Fatal(core, err)
+	}
+	b, err := Marshal(FromRef(source.Ref{Source: "local", ExternalID: "file"}))
+	if err != nil || strings.Contains(string(b), "extra") {
+		t.Fatalf("legacy: %s %v", b, err)
+	}
+}

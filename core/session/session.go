@@ -26,6 +26,7 @@ import (
 	"github.com/sheyiyuan/zero-beat/core/source"
 	bilisource "github.com/sheyiyuan/zero-beat/core/source/bilibili"
 	localsource "github.com/sheyiyuan/zero-beat/core/source/local"
+	"github.com/sheyiyuan/zero-beat/core/source/plugin"
 	"github.com/sheyiyuan/zero-beat/core/store"
 )
 
@@ -44,6 +45,8 @@ type Session struct {
 	prefetch        player.Prefetch
 	prefetchSong    store.Song
 	prefetchKey     string
+	prefetchSource  source.ID
+	prefetchGen     uint64
 	prefetchCancel  context.CancelFunc
 	prefetchQuality source.Quality
 	prefetchLocal   bool
@@ -57,6 +60,7 @@ type Session struct {
 	lock            *instance.Lock
 	store           *store.Store
 	svc             *app.Service
+	plugins         *plugin.Manager
 	activity        *app.ActivityRecorder
 	ctrl            *player.Controller
 	adapt           *engineAdapter
@@ -200,6 +204,22 @@ func Open(ctx context.Context, opt OpenOptions) (*Session, error) {
 		nowFn:     opt.Now,
 		virtual:   opt.Now != nil,
 	}
+	if dir != "" {
+		var opts plugin.ManagerOptions
+		if opt.PluginOptions != nil {
+			opts = *opt.PluginOptions
+		}
+		opts.Dir = filepath.Join(dir, "plugins")
+		opts.Sources, opts.App, opts.Store = s.svc.Sources(), s.svc, s.store
+		s.plugins = plugin.NewManager(opts)
+		// 单个插件的错误由 List 报告。目录或状态文件出错才会返回错误。
+		if err := s.plugins.LoadAll(ctx); err != nil {
+			s.detachPlugins()
+			cancel()
+			svc.Close()
+			return fail(fmt.Errorf("session: 加载插件: %w", err))
+		}
+	}
 	if s.readyWait <= 0 {
 		s.readyWait = defaultReadyTimeout
 	}
@@ -337,6 +357,10 @@ func (s *Session) Close() error {
 			s.features.close()
 		}
 		if s.svc != nil {
+			s.svc.PersistSessions()
+		}
+		s.detachPlugins()
+		if s.svc != nil {
 			s.svc.Close()
 		}
 		if s.store != nil {
@@ -397,8 +421,9 @@ func (s *Session) Snapshot() Snapshot {
 		return Snapshot{}
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return cloneSnapshot(s.snap)
+	snap := s.snap
+	s.mu.Unlock()
+	return cloneSnapshot(snap)
 }
 
 // Subscribe 返回容量为 1 的合并信号。快照需要另行 Snapshot 拉取。
@@ -673,6 +698,18 @@ func (s *Session) publish() {
 func cloneSnapshot(in Snapshot) Snapshot {
 	in.Player = cloneState(in.Player)
 	in.LastEnded = cloneTrackEndRecord(in.LastEnded)
+	// Published state is immutable. Isolate plugin dictionaries when a
+	// caller takes ownership of its copy, outside the session lock.
+	for _, songs := range [][]store.Song{in.Player.Queue, in.Player.ShuffleBase} {
+		for i := range songs {
+			songs[i].Extra = source.CloneExtra(songs[i].Extra)
+		}
+	}
+	for _, song := range []*store.Song{in.Player.Current, in.LastEnded.Track} {
+		if song != nil {
+			song.Extra = source.CloneExtra(song.Extra)
+		}
+	}
 	return in
 }
 

@@ -266,11 +266,11 @@ func (m *Model) sourceSupportsTypedSearch(id source.ID) bool {
 		return false
 	}
 	if id != "" {
-		_, ok := m.sources.Get(id).(source.TypedSearcher)
+		_, ok := source.AsTypedSearcher(m.sources.Get(id))
 		return ok
 	}
 	for _, src := range m.sources.All() {
-		if _, ok := src.(source.TypedSearcher); ok {
+		if _, ok := source.AsTypedSearcher(src); ok {
 			return true
 		}
 	}

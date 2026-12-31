@@ -98,6 +98,7 @@ func publicContentTrackRef(ref source.Ref) rpcLibrarySong {
 		ExternalID: ref.ExternalID,
 		Page:       max(1, ref.Page),
 		CID:        rpcLibraryCID(ref.CID),
+		Extra:      ref.CloneExtra(),
 	}
 }
 
@@ -192,7 +193,7 @@ func (d *Daemon) browseSource(id source.ID) source.Browser {
 	if src == nil || !src.Caps().Has(source.CapBrowse) {
 		return nil
 	}
-	browser, _ := src.(source.Browser)
+	browser, _ := source.AsBrowser(src)
 	return browser
 }
 
@@ -358,24 +359,26 @@ func (d *Daemon) handleTrackContentRPC(ctx context.Context, req control.Invocati
 			rootID = strings.TrimSpace(params.CommentID)
 		}
 		if rootID != "" {
-			if _, ok := src.(source.CommentReplyReader); !ok {
+			reader, ok := source.AsCommentReplyReader(src)
+			if !ok {
 				req.Respond(nil, contentRPCUnsupported("此曲目来源不支持楼中楼"))
 				return
 			}
 			if features := d.session.Features(); features != nil {
 				result, qErr = features.CommentReplies(ctx, ref, rootID, page)
 			} else {
-				result, qErr = src.(source.CommentReplyReader).CommentReplies(ctx, ref, rootID, page)
+				result, qErr = reader.CommentReplies(ctx, ref, rootID, page)
 			}
 		} else {
-			if _, ok := src.(source.CommentReader); !ok {
+			reader, ok := source.AsCommentReader(src)
+			if !ok {
 				req.Respond(nil, contentRPCUnsupported("此曲目来源不支持评论"))
 				return
 			}
 			if features := d.session.Features(); features != nil {
 				result, qErr = features.Comments(ctx, ref, page)
 			} else {
-				result, qErr = src.(source.CommentReader).Comments(ctx, ref, page)
+				result, qErr = reader.Comments(ctx, ref, page)
 			}
 		}
 		if qErr != nil {
@@ -389,7 +392,7 @@ func (d *Daemon) handleTrackContentRPC(ctx context.Context, req control.Invocati
 			req.Respond(nil, control.InvalidParams("相关推荐使用平台默认排序，size 可为 1 到 100"))
 			return
 		}
-		recommender, ok := src.(source.RelatedRecommender)
+		recommender, ok := source.AsRelatedRecommender(src)
 		if !ok || !src.Caps().Has(source.CapRelated) {
 			req.Respond(nil, contentRPCUnsupported("此曲目来源不支持相关推荐"))
 			return

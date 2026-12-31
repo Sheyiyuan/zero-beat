@@ -27,6 +27,7 @@ func fixture(name string, value any) Fixture {
 func Fixtures() []Fixture {
 	now := time.Date(2026, 11, 17, 8, 9, 10, 123456789, time.FixedZone("UTC+8", 8*60*60))
 	track := source.Track{Source: source.NetEase, ExternalID: "program:2066770638", Page: 0, CID: 9223372036854775807, Title: "夜间节目", Artist: "播客主播", Album: "电台", Duration: 245, Cover: "https://example.invalid/cover.jpg"}
+	pluginTrack := source.Track{Source: "demo", ExternalID: "7", Extra: map[string]any{"variant": "live", "options": []any{true, 2, nil}}}
 	multipartTrack := source.Track{Source: source.Bilibili, ExternalID: "BV1parts", Page: 2, CID: 123456, PartCount: 5, Title: "多P合集", Artist: "UP 主", Duration: 312, Cover: "https://example.invalid/parts.jpg"}
 	song := store.Song{Source: "bilibili", BVID: "BV1example", PartCount: 3, CID: 9223372036854775807, Title: "旧版歌曲", CustomTitle: "自定义歌名", Artist: "UP 主", Duration: 123, AddedAt: now}
 	candidate := source.Candidate{Track: track, Play: 9223372036854775807, VIP: true}
@@ -84,6 +85,7 @@ func Fixtures() []Fixture {
 		fixture("lyric-provider", FromLyricProvider(lyrics.ProviderInfo{ID: "demo", Name: "示例", Kind: "plugin", SupportsSearch: true, SupportsWordSync: true})),
 		fixture("track-policy", TrackPolicy{CanOpenLink: true}),
 		fixture("user", FromUser(source.User{ID: "9223372036854775807", Name: "听众", Avatar: "https://example.invalid/avatar", LoggedIn: true})),
+		fixture("plugin-ref", FromRef(pluginTrack.Ref())), fixture("plugin-track", FromTrack(pluginTrack)), fixture("plugin-song", FromSong(app.SongFromTrack(pluginTrack))),
 		fixture("program-ref", FromRef(track.Ref())), fixture("program-track", FromTrack(track)), fixture("multipart-track", FromTrack(multipartTrack)), fixture("legacy-song", FromSong(song)), fixture("zero-song-time", FromSong(store.Song{Source: "local", RemoteID: "file-1"})),
 		fixture("candidate", FromCandidate(candidate)), fixture("search", FromSearchPage(source.SearchPage{Candidates: []source.Candidate{candidate}, Page: 1, Pages: 3})), fixture("related", FromRelated([]source.Candidate{candidate})), fixture("empty-related", FromRelated(nil)),
 		fixture("local-only-playlist", FromPlaylist(store.Playlist{ID: "local-1", Title: "私藏", Kind: store.PlaylistKindLocal, Count: 3, SyncExcluded: true, CreatedAt: now.Unix()})),

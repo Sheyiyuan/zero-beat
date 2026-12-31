@@ -136,8 +136,8 @@ func (s *Store) LocalSongByMetaKey(metaKey string) (Song, error) {
 		return Song{}, ErrNotFound
 	}
 	row := s.db.QueryRow(`
-SELECT id, source, remote_id, bvid, page, part_count, cid, title, artist, album, duration, cover, added_at
-FROM songs WHERE source = 'local' AND remote_id = ?`, metaKey)
+SELECT `+songColumns+`, s.added_at
+FROM songs s WHERE source = 'local' AND remote_id = ?`, metaKey)
 	song, err := scanSong(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Song{}, ErrNotFound
@@ -155,8 +155,8 @@ func (s *Store) LocalSongs(limit int) ([]Song, error) {
 		limit = 5000
 	}
 	rows, err := s.db.Query(`
-SELECT id, source, remote_id, bvid, page, part_count, cid, title, artist, album, duration, cover, added_at
-FROM songs WHERE source = 'local' ORDER BY lower(artist), lower(title), id LIMIT ?`, limit)
+SELECT `+songColumns+`, s.added_at
+FROM songs s WHERE source = 'local' ORDER BY lower(artist), lower(title), id LIMIT ?`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: 列出本地曲目: %w", err)
 	}
@@ -261,17 +261,18 @@ func replaceLibraryItems(tx *sql.Tx, playlistID string, items []LibraryItem) err
 			added = now
 		}
 		if _, err := tx.Exec(`
-INSERT INTO songs (id, source, remote_id, bvid, page, part_count, cid, title, artist, album, duration, cover, added_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO songs (id, source, remote_id, bvid, page, part_count, cid, title, artist, album, duration, cover, extra_json, added_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(source, remote_id, page) DO UPDATE SET
 	title = excluded.title, artist = excluded.artist, album = excluded.album,
 	duration = CASE WHEN excluded.duration > 0 THEN excluded.duration ELSE songs.duration END,
 	cover = CASE WHEN excluded.cover <> '' THEN excluded.cover ELSE songs.cover END,
+	extra_json = CASE WHEN excluded.extra_json <> '' THEN excluded.extra_json ELSE songs.extra_json END,
 	bvid = CASE WHEN excluded.bvid <> '' THEN excluded.bvid ELSE songs.bvid END,
 	part_count = CASE WHEN excluded.part_count > 0 THEN excluded.part_count ELSE songs.part_count END,
 	cid = CASE WHEN excluded.cid > 0 THEN excluded.cid ELSE songs.cid END`,
 			song.ID, song.Source, song.RemoteID, song.BVID, song.Page, song.PartCount, song.CID, song.Title,
-			song.Artist, song.Album, song.Duration, song.Cover, added.Unix()); err != nil {
+			song.Artist, song.Album, song.Duration, song.Cover, songExtra(song.Extra), added.Unix()); err != nil {
 			return fmt.Errorf("store: 写入歌曲: %w", err)
 		}
 		// 同一份 meta 的多个文件共享一个 song_id；歌单条目只保留第一次出现的位置。

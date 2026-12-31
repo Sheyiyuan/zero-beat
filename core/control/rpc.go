@@ -49,6 +49,7 @@ const (
 var queryMethods = []string{
 	MethodCoreInfo,
 	"auth.sources", "auth.accounts",
+	"plugins.list",
 	"player.state", "player.queue", "player.like_status", "events.read", "events.subscribe", "settings.get",
 	"library.playlists", "library.songs", "library.song.get", "library.refs", "library.remote",
 	"library.playlist.manage", "library.video_parts",
@@ -68,6 +69,7 @@ var commandMethods = []string{
 	MethodCoreTrayAcquire,
 	MethodAuthReload,
 	"auth.login.start", "auth.login.poll", "auth.login.cancel", "auth.logout",
+	"plugins.install", "plugins.enable", "plugins.reload", "plugins.remove",
 	"player.play", "player.pause", "player.resume", "player.toggle", "player.stop",
 	"player.next", "player.prev", "player.seek", "player.volume", MethodPlayerSpeed, "player.mode", "player.fm", "player.like", "player.fm_trash", "settings.set",
 	"player.enqueue", "player.insert_next", "player.queue_move", "player.queue_remove", "player.queue_clear",
@@ -300,7 +302,7 @@ func methodTimeout(method string) time.Duration {
 	}
 	namespace, _, _ := strings.Cut(method, ".")
 	switch namespace {
-	case "library", "search", "content", "browse", "history", "auth", "lyrics", "clip", "download", "sync":
+	case "library", "search", "content", "browse", "history", "auth", "plugins", "lyrics", "clip", "download", "sync":
 		return 20 * time.Second
 	}
 	return DefaultTimeout

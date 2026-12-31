@@ -54,10 +54,10 @@ type relatedMsg struct {
 func (m *Model) supportsContent(song store.Song, kind contentKind) bool {
 	caps := m.sourceCaps(source.ID(song.Source))
 	if kind == contentComments {
-		_, ok := m.sources.GetString(song.Source).(source.CommentReader)
+		_, ok := source.AsCommentReader(m.sources.GetString(song.Source))
 		return caps.Has(source.CapComments) && (m.isDaemonClient() || ok)
 	}
-	_, ok := m.sources.GetString(song.Source).(source.RelatedRecommender)
+	_, ok := source.AsRelatedRecommender(m.sources.GetString(song.Source))
 	return caps.Has(source.CapRelated) && (m.isDaemonClient() || ok) &&
 		m.sources.SupportsRelated(app.RefFromSong(song))
 }
@@ -135,14 +135,26 @@ func (m *Model) requestContent(page int) tea.Cmd {
 	}
 	src := m.sources.GetString(song.Source)
 	if c.kind == contentComments {
-		reader := src.(source.CommentReader)
+		reader, ok := source.AsCommentReader(src)
+		if !ok {
+			cancel()
+			c.busy = false
+			c.err = "当前音源不支持" + c.title()
+			return nil
+		}
 		return func() tea.Msg {
 			defer cancel()
 			result, err := reader.Comments(ctx, app.RefFromSong(song), requestedPage)
 			return commentsMsg{songID: song.ID, page: requestedPage, request: request, result: result, err: err}
 		}
 	}
-	recommender := src.(source.RelatedRecommender)
+	recommender, ok := source.AsRelatedRecommender(src)
+	if !ok {
+		cancel()
+		c.busy = false
+		c.err = "当前音源不支持" + c.title()
+		return nil
+	}
 	return func() tea.Msg {
 		defer cancel()
 		items, err := recommender.Related(ctx, app.RefFromSong(song))

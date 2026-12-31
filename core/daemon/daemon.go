@@ -21,6 +21,7 @@ import (
 	"github.com/sheyiyuan/zero-beat/core/notify"
 	"github.com/sheyiyuan/zero-beat/core/session"
 	"github.com/sheyiyuan/zero-beat/core/source"
+	"github.com/sheyiyuan/zero-beat/core/source/plugin"
 	"github.com/sheyiyuan/zero-beat/core/sysmedia"
 	"github.com/sheyiyuan/zero-beat/core/tray"
 )
@@ -34,6 +35,7 @@ type Options struct {
 	WSOrigin             string
 	Engine               session.Engine
 	Sources              *source.Registry
+	PluginOptions        *plugin.ManagerOptions
 	Tray                 tray.Service
 	TrayFactory          func(tray.Callbacks) tray.Service
 	SysMedia             sysmedia.Service
@@ -154,10 +156,11 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 	}
 
 	sess, err := session.Open(ctx, session.OpenOptions{
-		DataDir: dir,
-		Client:  "daemon",
-		Engine:  eng,
-		Sources: opts.Sources,
+		DataDir:       dir,
+		Client:        "daemon",
+		Engine:        eng,
+		Sources:       opts.Sources,
+		PluginOptions: opts.PluginOptions,
 	})
 	if err != nil {
 		return fail(fmt.Errorf("daemon: 打开会话: %w", err))
@@ -296,8 +299,6 @@ func (d *Daemon) Run(ctx context.Context) error {
 	initial := d.session.Snapshot()
 	d.publishExternal(initial, true)
 
-	go d.server.Serve()
-
 	snapCh, unsubSnap := d.session.Subscribe()
 	defer unsubSnap()
 
@@ -307,6 +308,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 		featCh, unsubFeat = f.Subscribe()
 		defer unsubFeat()
 	}
+
+	go d.server.Serve()
 
 	var mediaCmds <-chan sysmedia.Command
 	if d.sysMedia != nil {
@@ -618,6 +621,8 @@ func (d *Daemon) handleInvocation(req control.Invocation) {
 	switch prefix {
 	case "auth":
 		d.handleAuthRPC(req)
+	case "plugins":
+		d.handlePluginsRPC(req)
 	case "lyrics":
 		d.handleLyricsRPC(req)
 	case "clip":

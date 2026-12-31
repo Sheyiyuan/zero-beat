@@ -75,6 +75,7 @@ func TestRPCHelloAdvertisesAvailableMethods(t *testing.T) {
 			!slices.Contains(caps.Query, MethodCoreInfo) ||
 			!slices.Contains(caps.Query, "auth.sources") ||
 			!slices.Contains(caps.Query, "auth.accounts") ||
+			!slices.Contains(caps.Query, "plugins.list") ||
 			!slices.Contains(caps.Query, "library.song.get") ||
 			!slices.Contains(caps.Query, "library.lyrics.get") ||
 			!slices.Contains(caps.Query, "library.tags.get") ||
@@ -103,6 +104,10 @@ func TestRPCHelloAdvertisesAvailableMethods(t *testing.T) {
 			slices.Contains(caps.Command, "auth.login.poll") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "auth.login.cancel") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "auth.logout") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "plugins.install") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "plugins.enable") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "plugins.reload") != (access == AccessCommand) ||
+			slices.Contains(caps.Command, "plugins.remove") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "player.next") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "player.like") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "player.fm_trash") != (access == AccessCommand) ||

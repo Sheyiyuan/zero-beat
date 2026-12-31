@@ -124,24 +124,15 @@ func (d *Daemon) handleAuthSources(ctx context.Context, req control.Invocation, 
 		req.Respond(nil, err)
 		return
 	}
-	sources, err := features.SourceInfos(ctx)
+	sources, err := features.SourceSnapshot(ctx, false)
 	if err != nil {
 		req.Respond(nil, control.Failed(err))
 		return
 	}
-	var reg *source.Registry
-	if svc := d.session.Service(); svc != nil {
-		reg = svc.Sources()
-	}
 	items := make([]rpcAuthSourceInfo, 0, len(sources))
-	for _, src := range sources {
+	for _, item := range sources {
+		src, m := item.Source, item.Manifest
 		user := src.User()
-		var m source.SourceManifest
-		if reg != nil {
-			m = reg.Manifest(src.ID())
-		} else {
-			m = source.DefaultManifest(src)
-		}
 		items = append(items, rpcAuthSourceInfo{
 			ID:                        string(m.ID),
 			Name:                      m.Name,
@@ -179,30 +170,23 @@ func (d *Daemon) handleAuthAccounts(ctx context.Context, req control.Invocation,
 		req.Respond(nil, err)
 		return
 	}
-	users, err := features.Accounts(ctx, params.Refresh)
+	sources, err := features.SourceSnapshot(ctx, params.Refresh)
 	if err != nil {
 		req.Respond(nil, control.Failed(err))
 		return
 	}
-	var reg *source.Registry
-	var acctSources []source.Source
-	if svc := d.session.Service(); svc != nil && svc.Sources() != nil {
-		reg = svc.Sources()
-		acctSources = reg.AccountSources()
-	}
-	accounts := make([]rpcAuthAccount, 0, len(acctSources))
-	for i, src := range acctSources {
-		var user source.User
-		if i < len(users) {
-			user = users[i]
-		} else {
-			user = src.User()
+	accounts := make([]rpcAuthAccount, 0, len(sources))
+	for _, item := range sources {
+		src, m := item.Source, item.Manifest
+		if !m.Caps.Has(source.CapAccount) {
+			continue
 		}
+		user := src.User()
 		accounts = append(accounts, rpcAuthAccount{
 			Source:       string(src.ID()),
 			Name:         src.Name(),
 			Mark:         src.Mark(),
-			LoginAppName: reg.LoginAppName(src.ID()),
+			LoginAppName: m.LoginAppName,
 			LoggedIn:     src.LoggedIn() || user.LoggedIn,
 			UserID:       user.ID,
 			Username:     user.Name,

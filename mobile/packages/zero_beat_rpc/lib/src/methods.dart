@@ -101,6 +101,7 @@ Duration timeoutFor(String method) =>
           'sync.',
           'tasks.',
           'history.',
+          'plugins.',
         ].any(method.startsWith))
     ? const Duration(seconds: 20)
     : const Duration(seconds: 3);

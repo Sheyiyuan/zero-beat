@@ -266,10 +266,11 @@ func addMCPVolumeTool(server *mcp.Server, call mcpRPC) {
 }
 
 type mcpTrackRef struct {
-	Source     string `json:"source" jsonschema:"音源，例如 netease 或 bilibili"`
-	ExternalID string `json:"external_id" jsonschema:"平台曲目标识，电台节目使用 program:<节目 ID>"`
-	Page       int    `json:"page,omitempty" jsonschema:"分 P 编号，从 1 开始"`
-	CID        string `json:"cid,omitempty" jsonschema:"B 站 CID，使用十进制字符串"`
+	Extra      map[string]any `json:"extra,omitempty" jsonschema:"音源返回的扩展定位信息"`
+	Source     string         `json:"source" jsonschema:"音源，例如 netease 或 bilibili"`
+	ExternalID string         `json:"external_id" jsonschema:"平台曲目标识，电台节目使用 program:<节目 ID>"`
+	Page       int            `json:"page,omitempty" jsonschema:"分 P 编号，从 1 开始"`
+	CID        string         `json:"cid,omitempty" jsonschema:"B 站 CID，使用十进制字符串"`
 }
 
 type mcpSongInput struct {

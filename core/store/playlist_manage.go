@@ -183,7 +183,7 @@ func (s *Store) PlaylistAllSongs(playlistID string) ([]ManagedPlaylistSong, erro
 
 func (s *Store) unfilteredPlaylistSongs(playlistID string) ([]Song, error) {
 	rows, err := s.db.Query(`
-SELECT s.id, s.source, s.remote_id, s.bvid, s.page, s.part_count, s.cid, s.title, s.artist, s.album, s.duration, s.cover, s.added_at
+SELECT `+songColumns+`, s.added_at
 FROM playlist_items i JOIN songs s ON s.id = i.song_id
 WHERE i.playlist_id = ?
 ORDER BY i.position`, playlistID)

@@ -45,7 +45,7 @@ func (p manageParams) videoRef(reg *source.Registry) (string, string) {
 		if !reg.SupportsMultiPart(src.ID()) {
 			continue
 		}
-		if parser, ok := src.(source.TargetParser); ok {
+		if parser, ok := source.AsTargetParser(src); ok {
 			ref, matched, err := parser.ParseTarget(ext, 0)
 			if matched {
 				if err != nil || ref.Source != src.ID() || ref.ExternalID == "" ||

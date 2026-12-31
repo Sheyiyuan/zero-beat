@@ -1,11 +1,16 @@
 package media
 
-import "time"
+import (
+	"time"
+
+	"github.com/sheyiyuan/zero-beat/core/netguard"
+)
 
 // Stream 是播放引擎唯一的输入：一个带请求头的音频地址。
 //
 // Headers 用于 B 站这类需要 Referer 的 CDN；ExpiresAt 用于提示上层何时续签。
 type Stream struct {
+	Policy     *netguard.StreamPolicy `json:"-"` // 非空时所有 HTTP 请求都必须执行该策略。
 	URL        string
 	Headers    map[string]string
 	Codec      string

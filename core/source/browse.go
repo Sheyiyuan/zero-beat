@@ -107,13 +107,17 @@ type Browser interface {
 // SupportsMultiPart 同时要求音源声明分 P 能力并能读取分 P 页面。
 func (r *Registry) SupportsMultiPart(id ID) bool {
 	src := r.Get(id)
-	_, ok := src.(Browser)
+	_, ok := AsBrowser(src)
 	return ok && src.Caps().Has(CapMultiPart)
 }
 
 // BrowseValidator 由音源定义页面引用的约束及哪些页面可作为歌单导入。
 type BrowseValidator interface {
 	ValidateBrowseRef(ref BrowseRef) error
+	BrowseImporter
+}
+
+type BrowseImporter interface {
 	CanImportBrowseRef(ref BrowseRef) bool
 }
 
@@ -127,12 +131,12 @@ func (r *Registry) ValidateBrowseRef(ref BrowseRef) error {
 	if src == nil {
 		return ValidateBrowseRef(ref)
 	}
-	if v, ok := src.(BrowseValidator); ok {
+	if v, ok := AsBrowseValidator(src); ok {
 		return v.ValidateBrowseRef(ref)
 	}
-	if _, ok := src.(Browser); !ok {
+	if _, ok := AsBrowser(src); !ok {
 		// 每日推荐也可以只通过 DailyRecommender 提供。
-		if _, daily := src.(DailyRecommender); daily && ref.Kind == BrowseDaily && strings.TrimSpace(ref.ID) == "" {
+		if _, daily := AsDailyRecommender(src); daily && ref.Kind == BrowseDaily && strings.TrimSpace(ref.ID) == "" {
 			return nil
 		}
 		return fmt.Errorf("%s 不支持内容浏览", src.Name())
@@ -148,7 +152,7 @@ func (r *Registry) CanImportBrowseRef(ref BrowseRef) bool {
 	if src == nil {
 		return CanImportBrowseRef(ref)
 	}
-	if v, ok := src.(BrowseValidator); ok {
+	if v, ok := AsBrowseImporter(src); ok {
 		return v.CanImportBrowseRef(ref)
 	}
 	if r.ValidateBrowseRef(ref) != nil {
@@ -158,6 +162,11 @@ func (r *Registry) CanImportBrowseRef(ref BrowseRef) bool {
 	if v := legacyBrowseValidator(ref.Source); v != nil {
 		return v.CanImportBrowseRef(ref)
 	}
+	return DefaultCanImportBrowseRef(ref)
+}
+
+// DefaultCanImportBrowseRef applies the default kind rules after validation.
+func DefaultCanImportBrowseRef(ref BrowseRef) bool {
 	switch ref.Kind {
 	case BrowseDaily:
 		return strings.TrimSpace(ref.ID) == ""
@@ -193,7 +202,7 @@ func (r *Registry) ParseBrowseTarget(input string) (BrowseRef, error) {
 		return r.checkedBrowseRef(ref)
 	}
 	for _, src := range r.All() {
-		p, ok := src.(BrowseTargetParser)
+		p, ok := AsBrowseTargetParser(src)
 		if !ok {
 			continue
 		}
@@ -221,4 +230,9 @@ func (r *Registry) checkedBrowseRef(ref BrowseRef) (BrowseRef, error) {
 		return BrowseRef{}, err
 	}
 	return ref, nil
+}
+
+// PluginPlaylistID separates the restricted plugin ID from an opaque remote ID.
+func PluginPlaylistID(id ID, remoteID string) string {
+	return "plugin:" + string(id) + ":" + remoteID
 }

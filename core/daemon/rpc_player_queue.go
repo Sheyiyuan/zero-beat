@@ -32,10 +32,11 @@ type playerQueueItem struct {
 }
 
 type rpcTrackRef struct {
-	Source     source.ID   `json:"source"`
-	ExternalID string      `json:"external_id"`
-	Page       int         `json:"page"`
-	CID        json.Number `json:"cid"`
+	Source     source.ID      `json:"source"`
+	ExternalID string         `json:"external_id"`
+	Page       int            `json:"page"`
+	CID        json.Number    `json:"cid"`
+	Extra      map[string]any `json:"extra,omitempty"`
 }
 
 type playerQueueItemParam struct {
@@ -52,10 +53,6 @@ type playerSongParams struct {
 	StartAtMS     int64                  `json:"start_at_ms"`
 	Origin        string                 `json:"origin"`
 	PlaylistID    string                 `json:"playlist_id"`
-}
-
-type playerTrackReader interface {
-	Track(context.Context, source.Ref) (source.Track, error)
 }
 
 const playerTrackLookupTimeout = 2 * time.Second
@@ -120,18 +117,25 @@ func (d *Daemon) lookupRPCSong(id string, ref *rpcTrackRef) (store.Song, *contro
 		if strings.TrimSpace(ref.ExternalID) == "" || ref.Page < 0 || sources == nil || sources.Get(ref.Source) == nil {
 			return store.Song{}, control.InvalidParams("track_ref 必须包含可用音源、曲目标识和有效分 P")
 		}
-		track = source.Track{Source: ref.Source, ExternalID: ref.ExternalID, Page: max(1, ref.Page), CID: cid}
-		id = track.Ref().Key()
+		track = source.Track{Source: ref.Source, ExternalID: ref.ExternalID, Page: max(1, ref.Page), CID: cid, Extra: ref.Extra}
+		id = track.Key()
+	}
+	// An explicit reference may select another variant of an existing song.
+	withExtra := func(song store.Song) store.Song {
+		if len(track.Extra) > 0 {
+			song.Extra = source.CloneExtra(track.Extra)
+		}
+		return song
 	}
 	for _, song := range d.session.Snapshot().Player.Queue {
 		if song.ID == id {
-			return song, nil
+			return withExtra(song), nil
 		}
 	}
 	if st := d.session.Store(); st != nil {
 		song, err := st.Song(id)
 		if err == nil {
-			return song, nil
+			return withExtra(song), nil
 		}
 		if !errors.Is(err, store.ErrNotFound) {
 			return store.Song{}, control.Failed(errors.New("无法读取曲目"))
@@ -152,7 +156,7 @@ func (d *Daemon) enrichSongDetails(ctx context.Context, song store.Song) store.S
 	if ref.ExternalID == "" || (song.Title != "" && song.Artist != "" && song.Duration > 0) {
 		return song
 	}
-	reader, ok := svc.Sources().Get(ref.Source).(playerTrackReader)
+	reader, ok := source.AsTrackReader(svc.Sources().Get(ref.Source))
 	if !ok {
 		return song
 	}
@@ -177,6 +181,9 @@ func (d *Daemon) enrichSongDetails(ctx context.Context, song store.Song) store.S
 	}
 	if details.Key() != ref.Key() || (ref.CID > 0 && details.CID > 0 && ref.CID != details.CID) {
 		return song
+	}
+	if len(song.Extra) == 0 {
+		song.Extra = source.CloneExtra(details.Extra)
 	}
 	if song.Duration > 0 {
 		details.Duration = song.Duration

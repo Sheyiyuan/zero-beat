@@ -243,7 +243,7 @@ WHERE t.song_id IS NULL`).Scan(&total); err != nil {
 		return []Song{}, total, nil
 	}
 	rows, err := s.db.Query(`
-SELECT s.id, s.source, s.remote_id, s.bvid, s.page, s.part_count, s.cid, s.title, s.artist, s.album, s.duration, s.cover, s.added_at
+SELECT `+songColumns+`, s.added_at
 FROM songs s
 LEFT JOIN track_tags t ON t.song_id = s.id
 WHERE t.song_id IS NULL
@@ -337,7 +337,7 @@ func (s *Store) SearchTracksSemantic(filter SemanticSearchFilter) ([]SemanticSea
 	}
 
 	querySQL := `
-SELECT s.id, s.source, s.remote_id, s.bvid, s.page, s.part_count, s.cid, s.title, s.artist, s.album, s.duration, s.cover, s.added_at,
+SELECT ` + songColumns + `, s.added_at,
        COALESCE(t.tags_json, '[]'), COALESCE(t.summary, ''), COALESCE(t.instrumental, -1), COALESCE(t.energy, ''),
        COALESCE(l.plain_text, ''), COALESCE(l.synced_lrc, ''),
        COALESCE(ct.value, '')
@@ -370,7 +370,7 @@ LEFT JOIN settings ct ON ct.key = 'custom_title:' || s.id`
 		)
 		if err := rows.Scan(
 			&song.ID, &song.Source, &song.RemoteID, &song.BVID, &song.Page, &song.PartCount, &song.CID,
-			&song.Title, &song.Artist, &song.Album, &song.Duration, &song.Cover, &added,
+			&song.Title, &song.Artist, &song.Album, &song.Duration, &song.Cover, (*songExtra)(&song.Extra), &added,
 			&tagsJSON, &summary, &instrumental, &energy,
 			&plainText, &syncedLRC,
 			&customTitle,

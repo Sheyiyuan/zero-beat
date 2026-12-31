@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"reflect"
 	"time"
 
 	"github.com/sheyiyuan/zero-beat/core/media"
@@ -64,9 +65,10 @@ func (s *Session) launchResolve(req int, song store.Song, at time.Duration, retr
 	s.resolveCancel = cancel
 	s.mu.Unlock()
 	quality := s.ctrl.Quality()
+	s.invalidatePrefetch(source.ID(song.Source))
 	cached, hasCached := s.prefetch.Take(song.ID, s.now())
 	prefetched := s.prefetchSong
-	hasCached = hasCached && s.prefetchQuality == quality && s.prefetchLocal == s.svc.LocalFirstEnabled() && retry == 0
+	hasCached = hasCached && reflect.DeepEqual(prefetched.Extra, song.Extra) && s.prefetchQuality == quality && s.prefetchLocal == s.svc.LocalFirstEnabled() && retry == 0
 	s.resolveWG.Add(1)
 	go func() {
 		defer s.resolveWG.Done()

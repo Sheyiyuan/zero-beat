@@ -62,6 +62,7 @@ Song songFromTrack(Track track) {
     page: track.page,
     partCount: track.partCount,
     cid: track.cid,
+    extra: track.extra,
     title: track.title,
     customTitle: '',
     artist: track.artist,

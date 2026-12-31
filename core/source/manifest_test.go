@@ -85,7 +85,7 @@ func TestBuiltinTrackLinksAndKinds(t *testing.T) {
 }
 
 func TestTrackExtraPreservesIdentity(t *testing.T) {
-	track := source.Track{Source: "podcast", ExternalID: "feed:42", CID: 123, PartCount: 3, Kind: source.TrackKindEpisode, Extra: map[string]string{"feed": "x"}}
+	track := source.Track{Source: "podcast", ExternalID: "feed:42", CID: 123, PartCount: 3, Kind: source.TrackKindEpisode, Extra: map[string]any{"feed": "x"}}
 	ref := track.Ref()
 	if ref.Key() != "podcast:feed:42:1" || track.Key() != ref.Key() || ref.CID != track.CID || ref.Extra == nil || (*ref.Extra)["feed"] != "x" {
 		t.Fatalf("lost reference: %+v", ref)

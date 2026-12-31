@@ -6,6 +6,38 @@ import (
 	"strings"
 )
 
+// FeatureChecker 让动态音源按实际导出的方法声明可选接口。未实现它的音源沿用 Go 接口判断。
+type FeatureChecker interface {
+	SupportsFeature(feature string) bool
+}
+
+const (
+	FeatureBrowser              = "browser"
+	FeatureBrowseValidator      = "browse_validator"
+	FeatureBrowseImporter       = "browse_importer"
+	FeatureBrowseTargetParser   = "browse_target_parser"
+	FeatureCommentReader        = "comment_reader"
+	FeatureCommentReplyReader   = "comment_reply_reader"
+	FeatureRelatedRecommender   = "related_recommender"
+	FeatureTypedSearcher        = "typed_searcher"
+	FeatureFMProvider           = "fm_provider"
+	FeatureTrackLiker           = "track_liker"
+	FeatureLikedTracksReader    = "liked_tracks_reader"
+	FeatureFMTrasher            = "fm_trasher"
+	FeatureDailyRecommender     = "daily_recommender"
+	FeaturePlaylistWriter       = "playlist_writer"
+	FeaturePlaylistRemover      = "playlist_remover"
+	FeatureCloudPlaylistManager = "cloud_playlist_manager"
+	FeaturePagedPlaylistReader  = "paged_playlist_reader"
+	FeatureCoverHeadersProvider = "cover_headers_provider"
+	FeatureTargetParser         = "target_parser"
+	FeatureTrackReader          = "track_reader"
+	FeatureLinkOpener           = "link_opener"
+	FeatureSessionRefresher     = "session_refresher"
+	FeatureTrackClassifier      = "track_classifier"
+	FeatureTrackCapabilities    = "track_capabilities"
+)
+
 // TrackKind 区分普通曲目与单集。零值表示音源未声明类型，不影响稳定 ID。
 type TrackKind string
 
@@ -135,11 +167,11 @@ func (m SourceManifest) withDefaults(src Source) SourceManifest {
 		m.Aliases = a.Aliases()
 	}
 	// CoverHeadersProvider 的动态请求头可能含会话信息，只有显式声明的静态请求头才可公开。
-	_, typed := src.(TypedSearcher)
-	_, fm := src.(FMProvider)
-	_, like := src.(TrackLiker)
-	_, trash := src.(FMTrasher)
-	_, manage := src.(CloudPlaylistManager)
+	_, typed := AsTypedSearcher(src)
+	_, fm := AsFMProvider(src)
+	_, like := AsTrackLiker(src)
+	_, trash := AsFMTrasher(src)
+	_, manage := AsCloudPlaylistManager(src)
 	m.SupportsTypedSearch = m.SupportsTypedSearch || typed
 	m.SupportsFM = m.SupportsFM || fm
 	m.SupportsLike = m.SupportsLike || like
@@ -181,22 +213,24 @@ func (r *Registry) Manifest(id ID) SourceManifest {
 	if r == nil {
 		return SourceManifest{}
 	}
-	return r.manifests[id].clone()
+	return r.metadata(id).clone()
 }
 
 func (r *Registry) Manifests() []SourceManifest {
 	if r == nil {
 		return nil
 	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	out := make([]SourceManifest, 0, len(r.order))
-	for _, src := range r.order {
-		out = append(out, r.Manifest(src.ID()))
+	for _, id := range r.order {
+		out = append(out, r.manifests[id].clone())
 	}
 	return out
 }
 
 func (r *Registry) OpenTrackLink(ref Ref, positionSec int) (ExternalLink, bool) {
-	opener, ok := r.Get(ref.Source).(LinkOpener)
+	opener, ok := AsLinkOpener(r.Get(ref.Source))
 	if !ok || strings.TrimSpace(ref.ExternalID) == "" {
 		return ExternalLink{}, false
 	}
@@ -204,7 +238,7 @@ func (r *Registry) OpenTrackLink(ref Ref, positionSec int) (ExternalLink, bool) 
 }
 
 func (r *Registry) TrackKind(ref Ref) TrackKind {
-	if classifier, ok := r.Get(ref.Source).(TrackClassifier); ok {
+	if classifier, ok := AsTrackClassifier(r.Get(ref.Source)); ok {
 		return classifier.TrackKind(ref)
 	}
 	return legacyTrackKind(ref)
@@ -220,21 +254,21 @@ func (r *Registry) CanWriteTrack(ref Ref) bool {
 	if src == nil || strings.TrimSpace(ref.ExternalID) == "" {
 		return false
 	}
-	if c, ok := src.(TrackCapabilities); ok {
+	if c, ok := AsTrackCapabilities(src); ok {
 		return c.SupportsPlaylistWrite(ref)
 	}
 	return !r.IsEpisode(ref)
 }
 
 func (r *Registry) SupportsFeedback(ref Ref) bool {
-	if c, ok := r.Get(ref.Source).(TrackCapabilities); ok {
+	if c, ok := AsTrackCapabilities(r.Get(ref.Source)); ok {
 		return c.SupportsFeedback(ref)
 	}
 	return !r.IsEpisode(ref)
 }
 
 func (r *Registry) SupportsRelated(ref Ref) bool {
-	if c, ok := r.Get(ref.Source).(TrackCapabilities); ok {
+	if c, ok := AsTrackCapabilities(r.Get(ref.Source)); ok {
 		return c.SupportsRelated(ref)
 	}
 	return !r.IsEpisode(ref)
@@ -249,7 +283,7 @@ func (r *Registry) IsNonWritableRemoteID(id ID, remoteID string) bool {
 	if r == nil {
 		return false
 	}
-	for _, prefix := range r.manifests[id].NonWritableRemotePrefixes {
+	for _, prefix := range r.metadata(id).NonWritableRemotePrefixes {
 		if prefix != "" && strings.HasPrefix(remoteID, prefix) {
 			return true
 		}
@@ -260,13 +294,13 @@ func (r *Registry) IsNonWritableRemoteID(id ID, remoteID string) bool {
 // CoverHeaders 优先使用音源按需提供的请求头，其次使用清单中的静态请求头。
 func (r *Registry) CoverHeaders(id ID, rawURL string) map[string]string {
 	src := r.Get(id)
-	if p, ok := src.(CoverHeadersProvider); ok {
+	if p, ok := AsCoverHeadersProvider(src); ok {
 		if headers := p.CoverHeaders(); len(headers) > 0 {
 			return headers
 		}
 	}
-	if r != nil && len(r.manifests[id].CoverHeaders) != 0 {
-		return maps.Clone(r.manifests[id].CoverHeaders)
+	if headers := r.metadata(id).CoverHeaders; len(headers) != 0 {
+		return maps.Clone(headers)
 	}
 	return legacyCoverHeaders(rawURL)
 }

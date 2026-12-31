@@ -69,7 +69,10 @@ func (m *Model) browseSource(id source.ID) source.Browser {
 	if s == nil || !s.Caps().Has(source.CapBrowse) {
 		return nil
 	}
-	b, _ := s.(source.Browser)
+	b, ok := source.AsBrowser(s)
+	if !ok {
+		return nil
+	}
 	return b
 }
 
@@ -95,12 +98,7 @@ func (m *Model) openLink(raw string) (tea.Cmd, bool) {
 	}
 	if m.sources != nil {
 		if ref, matched, err := m.sources.ParseTarget(text, 0); matched && err == nil {
-			song := store.NormalizeSong(store.Song{
-				Source:   string(ref.Source),
-				RemoteID: ref.ExternalID,
-				Page:     ref.Page,
-				CID:      ref.CID,
-			})
+			song := app.SongFromRef(ref)
 			return m.playSong(song), true
 		}
 	}

@@ -128,6 +128,9 @@ func parseBrowseRemoteID(reg *source.Registry, sourceID, remoteID string) (sourc
 // BrowsePlaylistID 返回浏览页面导入本地库后的稳定歌单 ID。
 func BrowsePlaylistID(ref source.BrowseRef) string {
 	id := strings.TrimSpace(ref.ID)
+	if ref.Source != source.Bilibili && ref.Source != source.NetEase && ref.Kind != source.BrowseDaily {
+		return source.PluginPlaylistID(ref.Source, BrowseRemoteID(ref))
+	}
 	switch ref.Kind {
 	case source.BrowseDaily:
 		return DailyPlaylistID(ref.Source)
@@ -266,7 +269,7 @@ func (s *Service) PreparePlaylist(ctx context.Context, p store.Playlist, force b
 				if !ok {
 					warn = fmt.Errorf("歌单 %s 的浏览引用无效", p.Title)
 					supported = false
-				} else if browser, ok := src.(source.Browser); !ok {
+				} else if browser, ok := source.AsBrowser(src); !ok {
 					warn = fmt.Errorf("%s 不支持内容浏览", src.Name())
 					supported = false
 				} else {
@@ -329,7 +332,7 @@ func (s *Service) SyncRemotePlaylist(ctx context.Context, p store.Playlist, opts
 		}
 	}
 
-	reader, ok := src.(source.PagedPlaylistReader)
+	reader, ok := source.AsPagedPlaylistReader(src)
 	if !ok {
 		tracks, err := src.PlaylistTracks(ctx, p.RemoteID)
 		if err != nil {
@@ -565,10 +568,10 @@ func (s *Service) PlaylistSongs(ctx context.Context, p store.Playlist, force boo
 }
 
 func fetchDailyTracks(ctx context.Context, src source.Source) ([]source.Track, error) {
-	if rec, ok := src.(source.DailyRecommender); ok {
+	if rec, ok := source.AsDailyRecommender(src); ok {
 		return rec.DailyRecommendations(ctx)
 	}
-	if browser, ok := src.(source.Browser); ok {
+	if browser, ok := source.AsBrowser(src); ok {
 		return fetchBrowseTracks(ctx, browser, source.BrowseRef{Source: src.ID(), Kind: source.BrowseDaily})
 	}
 	return nil, fmt.Errorf("%s 不支持每日推荐", src.Name())
@@ -669,7 +672,7 @@ func (s *Service) refreshMixinRefs(ctx context.Context, p store.Playlist) error 
 			if !ok {
 				continue
 			}
-			browser, ok := src.(source.Browser)
+			browser, ok := source.AsBrowser(src)
 			if !ok {
 				continue
 			}
@@ -703,7 +706,7 @@ func (s *Service) AddToCloudPlaylist(ctx context.Context, song store.Song, remot
 	if src == nil {
 		return fmt.Errorf("未知音源 %s", song.Source)
 	}
-	writer, ok := src.(source.PlaylistWriter)
+	writer, ok := source.AsPlaylistWriter(src)
 	if !ok || !src.Caps().Has(source.CapPlaylistWrite) {
 		return fmt.Errorf("%s 不支持写入云端歌单", src.Name())
 	}

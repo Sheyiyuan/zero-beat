@@ -6,6 +6,7 @@ import (
 	"math"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -58,7 +59,11 @@ func validate(v reflect.Value, path string) error {
 			return fmt.Errorf("%s: exactly one of ref and track must be present", path)
 		}
 		for i := 0; i < v.NumField(); i++ {
-			if err := validate(v.Field(i), path+"."+v.Type().Field(i).Name); err != nil {
+			field := v.Type().Field(i)
+			if v.Field(i).IsZero() && strings.HasSuffix(field.Tag.Get("json"), ",omitempty") {
+				continue
+			}
+			if err := validate(v.Field(i), path+"."+field.Name); err != nil {
 				return err
 			}
 		}

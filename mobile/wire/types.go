@@ -105,40 +105,43 @@ type User struct {
 }
 
 type TrackRef struct {
-	Source     SourceID `json:"source"`
-	ExternalID string   `json:"external_id"`
-	Page       int      `json:"page"`
-	CID        Decimal  `json:"cid"`
+	Source     SourceID       `json:"source"`
+	ExternalID string         `json:"external_id"`
+	Page       int            `json:"page"`
+	CID        Decimal        `json:"cid"`
+	Extra      map[string]any `json:"extra,omitempty"`
 }
 
 type Track struct {
-	ID         string   `json:"id"`
-	Source     SourceID `json:"source"`
-	ExternalID string   `json:"external_id"`
-	Page       int      `json:"page"`
-	CID        Decimal  `json:"cid"`
-	PartCount  int      `json:"part_count"`
-	Title      string   `json:"title"`
-	Artist     string   `json:"artist"`
-	Album      string   `json:"album"`
-	DurationMS int64    `json:"duration_ms"`
-	Cover      string   `json:"cover"`
+	ID         string         `json:"id"`
+	Source     SourceID       `json:"source"`
+	ExternalID string         `json:"external_id"`
+	Page       int            `json:"page"`
+	CID        Decimal        `json:"cid"`
+	PartCount  int            `json:"part_count"`
+	Title      string         `json:"title"`
+	Artist     string         `json:"artist"`
+	Album      string         `json:"album"`
+	DurationMS int64          `json:"duration_ms"`
+	Cover      string         `json:"cover"`
+	Extra      map[string]any `json:"extra,omitempty"`
 }
 
 type Song struct {
-	ID          string     `json:"id"`
-	Source      SourceID   `json:"source"`
-	RemoteID    string     `json:"remote_id"`
-	Page        int        `json:"page"`
-	PartCount   int        `json:"part_count"`
-	CID         Decimal    `json:"cid"`
-	Title       string     `json:"title"`
-	CustomTitle string     `json:"custom_title"`
-	Artist      string     `json:"artist"`
-	Album       string     `json:"album"`
-	DurationMS  int64      `json:"duration_ms"`
-	Cover       string     `json:"cover"`
-	AddedAt     *Timestamp `json:"added_at"`
+	ID          string         `json:"id"`
+	Source      SourceID       `json:"source"`
+	RemoteID    string         `json:"remote_id"`
+	Page        int            `json:"page"`
+	PartCount   int            `json:"part_count"`
+	CID         Decimal        `json:"cid"`
+	Title       string         `json:"title"`
+	CustomTitle string         `json:"custom_title"`
+	Artist      string         `json:"artist"`
+	Album       string         `json:"album"`
+	DurationMS  int64          `json:"duration_ms"`
+	Cover       string         `json:"cover"`
+	AddedAt     *Timestamp     `json:"added_at"`
+	Extra       map[string]any `json:"extra,omitempty"`
 }
 
 type Candidate struct {

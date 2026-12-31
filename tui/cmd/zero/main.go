@@ -8,13 +8,15 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/skip2/go-qrcode"
 
+	"github.com/sheyiyuan/zero-beat/core/app"
+	"github.com/sheyiyuan/zero-beat/core/audio"
 	"github.com/sheyiyuan/zero-beat/core/bili"
 	"github.com/sheyiyuan/zero-beat/core/config"
 	corecontrol "github.com/sheyiyuan/zero-beat/core/control"
@@ -23,6 +25,7 @@ import (
 	"github.com/sheyiyuan/zero-beat/core/source"
 	bilibilisource "github.com/sheyiyuan/zero-beat/core/source/bilibili"
 	localsource "github.com/sheyiyuan/zero-beat/core/source/local"
+	"github.com/sheyiyuan/zero-beat/core/source/plugin"
 	"github.com/sheyiyuan/zero-beat/core/store"
 	"github.com/sheyiyuan/zero-beat/tui/internal/keymap"
 	"github.com/sheyiyuan/zero-beat/tui/internal/tui"
@@ -81,6 +84,8 @@ func run(args []string) error {
 		return runLibrary(fs.Args()[1:])
 	case "lyrics":
 		return runLyrics(fs.Args()[1:])
+	case "plugin":
+		return runPlugin(fs.Args()[1:])
 	case "clean-playlists":
 		return runCleanPlaylists()
 	case "keymap":
@@ -124,6 +129,7 @@ func usage(fs *flag.FlagSet) {
   zero download <目标...>  下载单曲（支持 -j 并发、Range 续传）
   zero library <子命令>  本地文件夹歌单：add/list/scan/remove
   zero lyrics <子命令>   歌词来源：show/bind/unbind
+  zero plugin <子命令>   音源与歌词插件：list/install/enable/disable/reload/remove
   zero clean-playlists  清空已导入的远端歌单，保留本地歌单
   zero theme [auto|dark|light]  查看/设置深色/浅色模式
   zero theme palette zero-red|hanpai-blue  选择配色（佐洛红 / 半拍蓝）
@@ -190,8 +196,10 @@ func newSources(st *store.Store) *source.Registry {
 		// 本地源放在最后：它没有 CapAccount/CapSearch，不会出现在登录页与搜索范围内。
 		localsource.New(st, lyricsCfg),
 	}
-	for _, src := range list {
-		loadSession(st, src)
+	if st != nil {
+		for _, src := range list {
+			loadSession(st, src)
+		}
 	}
 	return source.NewRegistry(list...)
 }
@@ -426,7 +434,8 @@ func printThemeSummary(st *store.Store, path string) {
 	fmt.Println("生成 / 校验：zero theme --init | zero theme --check")
 }
 
-// runPlay 通过 EnsureDaemon + player.play RPC 将播放委托给后台 zero daemon。
+// Parse against the live registry first. Only a missing control endpoint
+// permits opening the same data directory for standalone playback.
 func runPlay(input string) error {
 	dir, err := config.DataDir()
 	if err != nil {
@@ -434,130 +443,207 @@ func runPlay(input string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-
-	if err := corecontrol.EnsureDaemon(ctx, dir, corecontrol.EnsureOptions{}); err != nil {
-		return fmt.Errorf("连接后台核心失败: %w", err)
-	}
-
-	st, err := openStore()
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-
-	sources := newSources(st)
-	ref, matched, err := sources.ParseTarget(input, 0)
-	if err != nil {
-		return err
-	}
-
-	var params map[string]any
-	if matched {
-		params = map[string]any{
-			"track_ref": map[string]any{
-				"source":      ref.Source,
-				"external_id": ref.ExternalID,
-				"page":        ref.Page,
-				"cid":         strconv.FormatInt(ref.CID, 10),
-			},
+	client := tui.NewDaemonClient(dir)
+	defer client.Close()
+	link, err := client.OpenLink(ctx, input)
+	if errors.Is(err, corecontrol.ErrNotRunning) || errors.Is(err, corecontrol.ErrUnsupported) {
+		song, stream, standalone, resolveErr := resolveStandalone(ctx, dir, input, errors.Is(err, corecontrol.ErrUnsupported))
+		if resolveErr != nil {
+			return resolveErr
 		}
-	} else if song, err := st.Song(input); err == nil {
-		params = map[string]any{"song_id": song.ID}
-	} else {
-		return fmt.Errorf("无法识别播放目标 %q", input)
+		if standalone {
+			return playStandalone(song, stream)
+		}
+		// Preserve automatic background startup for built-in sources.
+		if err := corecontrol.EnsureDaemon(ctx, dir, corecontrol.EnsureOptions{}); err != nil {
+			return fmt.Errorf("连接后台核心失败: %w", err)
+		}
+		link, err = client.OpenLink(ctx, input)
 	}
-
-	rawParams, err := json.Marshal(params)
 	if err != nil {
 		return err
 	}
-	if err := corecontrol.CallRPC(ctx, dir, "player.play", rawParams, func(json.RawMessage) error {
-		return nil
+	params := map[string]any{"song_id": input}
+	if link.Matched && link.Kind == "track" && link.Song != nil {
+		params = map[string]any{"track_ref": link.Song.TrackRef}
+	}
+	var result struct {
+		Track *struct{ Title, Artist string } `json:"track"`
+	}
+	if err := client.Call(ctx, "player.play", params, &result); err != nil {
+		return err
+	}
+	if result.Track != nil && result.Track.Title != "" {
+		fmt.Printf("▶ %s — %s\n", result.Track.Title, result.Track.Artist)
+	} else {
+		fmt.Printf("▶ 已交由后台核心播放：%s\n", input)
+	}
+	return nil
+}
+
+func resolveStandalone(ctx context.Context, dir, input string, noControl bool) (store.Song, source.Stream, bool, error) {
+	var song store.Song
+	var stream source.Stream
+	var standalone bool
+	err := withOfflineSources(ctx, dir, func(svc *app.Service) error {
+		ref, matched, err := svc.Sources().ParseTarget(input, 0)
+		if err != nil {
+			return err
+		}
+		if matched {
+			song = app.SongFromRef(ref)
+			if saved, err := svc.Store().Song(song.ID); err == nil {
+				if len(song.Extra) > 0 {
+					saved.Extra = song.Extra
+				}
+				song = saved
+			}
+		} else if song, err = svc.Store().Song(input); err != nil {
+			return fmt.Errorf("无法识别播放目标 %q", input)
+		}
+		_, installed := svc.Sources().GetString(song.Source).(*plugin.PluginSource)
+		standalone = installed || noControl
+		if !standalone {
+			return nil
+		}
+		song, stream, err = svc.Resolve(ctx, song, svc.Preferences().Quality)
+		return err
+	})
+	return song, stream, standalone, err
+}
+
+func playStandalone(song store.Song, stream source.Stream) error {
+	engine, err := audio.New()
+	if err != nil {
+		return err
+	}
+	defer engine.Close()
+	if err := engine.Play(context.Background(), audio.Stream{
+		URL: stream.URL, Headers: stream.Headers, Policy: stream.Policy, Codec: stream.Codec,
+		DurationMS: stream.Duration.Milliseconds(), Quality: stream.Quality, ExpiresAt: stream.ExpiresAt,
 	}); err != nil {
 		return err
 	}
-
-	var state struct {
-		Current *struct {
-			Title  string `json:"title"`
-			Artist string `json:"artist"`
-			Source string `json:"source"`
-		} `json:"current"`
-	}
-	_ = corecontrol.CallRPC(ctx, dir, "player.state", nil, func(reply json.RawMessage) error {
-		var resp struct {
-			Result json.RawMessage       `json:"result"`
-			Error  *corecontrol.RPCError `json:"error"`
+	fmt.Printf("▶ %s — %s\n", song.DisplayTitle(), song.Artist)
+	for event := range engine.Events() {
+		if event.Type == audio.EventFailed || event.Type == audio.EventEnded {
+			return event.Err
 		}
-		if err := json.Unmarshal(reply, &resp); err != nil || resp.Error != nil {
-			return nil
-		}
-		_ = json.Unmarshal(resp.Result, &state)
-		return nil
-	})
-	if state.Current != nil && state.Current.Title != "" {
-		fmt.Printf("▶ %s — %s\n", state.Current.Title, state.Current.Artist)
-		return nil
 	}
-	fmt.Printf("▶ 已交由后台核心播放：%s\n", input)
 	return nil
 }
 
 func runLogin(name string) error {
-	st, err := openStore()
+	dir, err := config.DataDir()
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	ctx := context.Background()
+	client := tui.NewDaemonClient(dir)
+	defer client.Close()
+	infos, err := client.AuthSources(ctx)
+	if errors.Is(err, corecontrol.ErrNotRunning) || errors.Is(err, corecontrol.ErrUnsupported) {
+		return withOfflineSources(ctx, dir, func(svc *app.Service) error {
+			return loginOffline(ctx, svc, name)
+		})
+	}
+	if err != nil {
+		return err
+	}
+	// Registry.GetByName gives IDs priority over aliases and uses the last
+	// registration for a shared alias. Empty input picks the first account.
+	key := strings.TrimSpace(name)
+	var ids []string
+	var id, label string
+	matches := func(alias string) bool { return key != "" && strings.EqualFold(key, strings.TrimSpace(alias)) }
+	exact := false
+	for _, info := range infos {
+		if matches(string(info.ID)) {
+			exact = true
+			break
+		}
+	}
+	for _, info := range infos {
+		if !info.SupportsLogin {
+			continue
+		}
+		ids = append(ids, string(info.ID))
+		if matches(string(info.ID)) {
+			id, label = string(info.ID), info.Name
+			break
+		}
+		if !exact && (key == "" && id == "" || matches(info.Name) || slices.ContainsFunc(info.Aliases, matches)) {
+			id, label = string(info.ID), info.Name
+		}
+	}
+	if id == "" {
+		return fmt.Errorf("未知音源 %q（可选 %s）", name, strings.Join(ids, " / "))
+	}
+	qr, err := client.AuthLoginStart(ctx, id, "qr")
+	if err != nil {
+		return err
+	}
+	err = pollLogin(id, label, qr.URL, func() (source.LoginStatus, error) {
+		status, err := client.AuthLoginPoll(ctx, id, qr.Key)
+		return source.LoginStatus{LoggedIn: status.LoggedIn, Expired: status.Expired, Message: status.Message}, err
+	})
+	if err != nil {
+		_ = client.AuthLoginCancel(ctx, id, qr.Key)
+	}
+	return err
+}
 
-	sources := newSources(st)
+func loginOffline(ctx context.Context, svc *app.Service, name string) error {
+	sources := svc.Sources()
 	src := sources.GetByName(name)
-	if src == nil && strings.TrimSpace(name) == "" {
-		// 只有需要登录的音源才出现在命令行登录入口；本地源没有登录流程。
+	if strings.TrimSpace(name) == "" {
 		if all := sources.AccountSources(); len(all) > 0 {
 			src = all[0]
 		}
 	}
 	if src == nil || !src.Caps().Has(source.CapAccount) {
-		ids := make([]string, 0)
+		var ids []string
 		for _, id := range sources.AccountIDs() {
 			ids = append(ids, string(id))
 		}
 		return fmt.Errorf("未知音源 %q（可选 %s）", name, strings.Join(ids, " / "))
 	}
-	ctx := context.Background()
-
+	if js, ok := src.(*plugin.PluginSource); ok {
+		// Keep provisional cookies out of the manager's final session flush.
+		src = js.NewLoginSource()
+	}
 	qr, err := src.StartQRLogin(ctx)
 	if err != nil {
 		return err
 	}
-	code, err := qrcode.New(qr.URL, qrcode.Medium)
+	return pollLogin(string(src.ID()), src.Name(), qr.URL, func() (source.LoginStatus, error) {
+		status, err := src.PollQRLogin(ctx, qr.Key)
+		if err == nil && status.LoggedIn {
+			err = svc.SaveAccount(src.ID(), src.Session())
+		}
+		return status, err
+	})
+}
+
+func pollLogin(id, label, url string, poll func() (source.LoginStatus, error)) error {
+	code, err := qrcode.New(url, qrcode.Medium)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("用 %s 扫码登录：\n", src.Name())
+	fmt.Printf("用 %s 扫码登录：\n", label)
 	fmt.Println(code.ToSmallString(false))
-
 	for {
-		status, err := src.PollQRLogin(ctx, qr.Key)
+		status, err := poll()
 		if err != nil {
 			return err
 		}
 		fmt.Printf("\r状态：%s        ", status.Message)
 		if status.LoggedIn {
-			payload, err := json.Marshal(src.Session())
-			if err != nil {
-				return err
-			}
-			if err := st.SaveAccount(string(src.ID()), payload); err != nil {
-				return err
-			}
-			notifyDaemonAuthReload("")
 			fmt.Println("\n登录成功，cookie 已保存到本地")
 			return nil
 		}
 		if status.Expired {
-			return fmt.Errorf("二维码已失效，请重新运行 zero login %s", src.ID())
+			return fmt.Errorf("二维码已失效，请重新运行 zero login %s", id)
 		}
 		time.Sleep(2 * time.Second)
 	}

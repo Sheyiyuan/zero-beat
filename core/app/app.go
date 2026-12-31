@@ -112,6 +112,9 @@ func (s *Service) Search(ctx context.Context, keyword string, page int, filter s
 		go func(i int, src source.Source) {
 			defer wg.Done()
 			p, err := src.Search(ctx, keyword, page)
+			if err == nil {
+				s.persistSession(s.sources.Get(src.ID()))
+			}
 			results[i] = result{page: p, err: err}
 		}(i, src)
 	}
@@ -157,7 +160,7 @@ func (s *Service) SearchTyped(ctx context.Context, keyword string, kind source.S
 	var list []source.TypedSearcher
 	if only == "" {
 		for _, src := range s.sources.All() {
-			if ts, ok := src.(source.TypedSearcher); ok {
+			if ts, ok := source.AsTypedSearcher(src); ok {
 				list = append(list, ts)
 			}
 		}
@@ -169,7 +172,7 @@ func (s *Service) SearchTyped(ctx context.Context, keyword string, kind source.S
 		if src == nil {
 			return out, fmt.Errorf("未知音源 %q", only)
 		}
-		ts, ok := src.(source.TypedSearcher)
+		ts, ok := source.AsTypedSearcher(src)
 		if !ok {
 			return out, fmt.Errorf("%s 不支持按类型搜索", src.Name())
 		}
@@ -227,13 +230,13 @@ func (s *Service) PersonalFM(ctx context.Context, id source.ID) ([]store.Song, e
 			return nil, fmt.Errorf("未知音源 %q", id)
 		}
 		var ok bool
-		fm, ok = src.(source.FMProvider)
+		fm, ok = source.AsFMProvider(src)
 		if !ok {
 			return nil, fmt.Errorf("%s 不支持私人 FM", src.Name())
 		}
 	} else {
 		for _, candidate := range s.sources.All() {
-			if provider, ok := candidate.(source.FMProvider); ok {
+			if provider, ok := source.AsFMProvider(candidate); ok {
 				src = candidate
 				fm = provider
 				break
@@ -256,12 +259,21 @@ func (s *Service) PersonalFM(ctx context.Context, id source.ID) ([]store.Song, e
 
 // RefFromSong 把持久化歌曲转成音源定位信息。
 func RefFromSong(song store.Song) source.Ref {
-	return source.Ref{
+	return source.Track{
 		Source:     source.ID(song.Source),
 		ExternalID: song.ExternalID(),
 		Page:       song.Page,
 		CID:        song.CID,
-	}
+		Extra:      song.Extra,
+	}.Ref()
+}
+
+// SongFromRef creates a song before the source has returned display metadata.
+func SongFromRef(ref source.Ref) store.Song {
+	return store.NormalizeSong(store.Song{
+		Source: string(ref.Source), RemoteID: ref.ExternalID,
+		Page: ref.Page, CID: ref.CID, Extra: ref.CloneExtra(),
+	})
 }
 
 // SongFromTrack 把音源曲目转成持久化歌曲；不写平台专属字段。
@@ -269,6 +281,7 @@ func SongFromTrack(t source.Track) store.Song {
 	song := store.Song{
 		Source:    string(t.Source),
 		RemoteID:  t.ExternalID,
+		Extra:     source.CloneExtra(t.Extra),
 		Page:      t.Page,
 		PartCount: t.PartCount,
 		CID:       t.CID,
@@ -297,6 +310,9 @@ func MergeResolved(song store.Song, t source.Track) store.Song {
 	}
 	if t.CID > 0 {
 		song.CID = t.CID
+	}
+	if len(t.Extra) != 0 {
+		song.Extra = source.CloneExtra(t.Extra)
 	}
 	if t.Title != "" {
 		song.Title = t.Title
@@ -330,7 +346,7 @@ func (s *Service) Stream(ctx context.Context, song store.Song, quality source.Qu
 	if errors.Is(err, source.ErrSessionExpired) {
 		// 播放时才发现 token 过期很常见；先续期并重试一次，避免用户正在
 		// 听的歌直接报错，也避免把还能救回来的账号标成未登录。
-		if refresher, ok := src.(source.SessionRefresher); ok {
+		if refresher, ok := source.AsSessionRefresher(src); ok {
 			if rerr := refresher.RefreshSession(ctx); rerr == nil {
 				s.persistSession(src)
 				resolved, err = src.Resolve(ctx, RefFromSong(song), quality)
@@ -471,7 +487,7 @@ func (s *Service) Users(ctx context.Context) (map[source.ID]source.User, []sourc
 		if errors.Is(err, source.ErrSessionExpired) {
 			// 本地存的是旧 token、或平台刚刚换发过 token 时，先续期再判死刑。
 			// 只有平台明确拒绝续期才冻结；网络/风控错误不能当成过期。
-			if refresher, ok := src.(source.SessionRefresher); ok {
+			if refresher, ok := source.AsSessionRefresher(src); ok {
 				rerr := refresher.RefreshSession(ctx)
 				switch {
 				case rerr == nil:

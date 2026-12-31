@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -219,7 +220,7 @@ func TestContentCancelEmptyAndError(t *testing.T) {
 	}
 	current, queue, position := *m.current, len(m.queue), m.position
 	m.Update(m.openRelated(m.songs[0])())
-	if !strings.Contains(m.View().Content, "风控") || *m.current != current || len(m.queue) != queue || m.position != position {
+	if !strings.Contains(m.View().Content, "风控") || !reflect.DeepEqual(*m.current, current) || len(m.queue) != queue || m.position != position {
 		t.Fatal("content failure changed playback")
 	}
 }
@@ -312,7 +313,7 @@ func TestContentRenderScrollAndMouse(t *testing.T) {
 	// 点击弹层外只关闭弹层，不触发底层歌曲。
 	current := *m.current
 	_, _ = m.handleMouseClick(tea.Mouse{Button: tea.MouseLeft, X: 0, Y: 0})
-	if m.content != nil || *m.current != current {
+	if m.content != nil || !reflect.DeepEqual(*m.current, current) {
 		t.Fatal("overlay click leaked")
 	}
 }

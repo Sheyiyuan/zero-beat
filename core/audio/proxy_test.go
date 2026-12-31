@@ -81,3 +81,30 @@ func TestHeaderProxyDoesNotLeakCookieAcrossHosts(t *testing.T) {
 		t.Fatalf("跨域重定向应保留 Referer: %q", referer)
 	}
 }
+
+func TestHeaderProxyRejectsUnsafeRedirects(t *testing.T) {
+	for _, target := range []string{
+		"http://169.254.169.254/latest/meta-data/", "http://100.100.100.200/", "http://[fe80::1]/",
+		"http://192.168.1.10/stream", "http://localhost/", "https://user@cdn.example/",
+	} {
+		t.Run(target, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, target, http.StatusFound)
+			}))
+			defer upstream.Close()
+			proxy, err := newHeaderProxy(upstream.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer proxy.Close()
+			resp, err := http.Get(proxy.URL())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusBadGateway {
+				t.Fatalf("redirect to %s returned %d", target, resp.StatusCode)
+			}
+		})
+	}
+}

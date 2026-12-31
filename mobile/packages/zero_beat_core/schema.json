@@ -368,6 +368,10 @@
     ],
     "github.com/sheyiyuan/zero-beat/core/media.Stream": [
       {
+        "name": "Policy",
+        "type": "*netguard.StreamPolicy"
+      },
+      {
         "name": "URL",
         "type": "string"
       },
@@ -777,7 +781,7 @@
       },
       {
         "name": "Extra",
-        "type": "*map[string]string"
+        "type": "*map[string]interface {}"
       }
     ],
     "github.com/sheyiyuan/zero-beat/core/source.SearchPage": [
@@ -878,6 +882,10 @@
     ],
     "github.com/sheyiyuan/zero-beat/core/source.Stream": [
       {
+        "name": "Policy",
+        "type": "*netguard.StreamPolicy"
+      },
+      {
         "name": "URL",
         "type": "string"
       },
@@ -949,7 +957,7 @@
       },
       {
         "name": "Extra",
-        "type": "map[string]string"
+        "type": "map[string]interface {}"
       }
     ],
     "github.com/sheyiyuan/zero-beat/core/source.TypedSearchResult": [
@@ -1242,6 +1250,10 @@
       {
         "name": "AddedAt",
         "type": "time.Time"
+      },
+      {
+        "name": "Extra",
+        "type": "map[string]interface {}"
       }
     ],
     "github.com/sheyiyuan/zero-beat/core/store.SongAnnotation": [
@@ -2511,6 +2523,10 @@
       {
         "name": "added_at",
         "type": "*wire.Timestamp"
+      },
+      {
+        "name": "extra",
+        "type": "map[string]interface {}"
       }
     ],
     "SongAnnotation": [
@@ -2825,6 +2841,10 @@
       {
         "name": "cover",
         "type": "string"
+      },
+      {
+        "name": "extra",
+        "type": "map[string]interface {}"
       }
     ],
     "TrackPolicy": [
@@ -2861,6 +2881,10 @@
       {
         "name": "cid",
         "type": "wire.Decimal"
+      },
+      {
+        "name": "extra",
+        "type": "map[string]interface {}"
       }
     ],
     "TypedSearchPage": [

@@ -201,7 +201,23 @@ func downloadToPart(ctx context.Context, path string, stream source.Stream, onPr
 		req.Header.Set("If-Range", saved.Validator)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	client := http.DefaultClient
+	if policy := stream.Policy; policy != nil {
+		if err := policy.CheckURL(req.URL); err != nil {
+			return err
+		}
+		client = &http.Client{
+			Transport: &http.Transport{DialContext: policy.DialContext, TLSHandshakeTimeout: 10 * time.Second},
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 10 {
+					return errors.New("download: 重定向过多")
+				}
+				return policy.CheckURL(req.URL)
+			},
+		}
+		defer client.CloseIdleConnections()
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("下载失败: %w", err)
 	}

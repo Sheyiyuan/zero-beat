@@ -179,7 +179,7 @@ func upsertSongTx(tx *sql.Tx, song Song, fallbackAdded time.Time) (Song, int64, 
 	addedUnix := added.Unix()
 	if _, err := tx.Exec(upsertSongSQL,
 		song.ID, song.Source, song.RemoteID, song.BVID, song.Page, song.PartCount, song.CID, song.Title,
-		song.Artist, song.Album, song.Duration, song.Cover, addedUnix); err != nil {
+		song.Artist, song.Album, song.Duration, song.Cover, songExtra(song.Extra), addedUnix); err != nil {
 		return Song{}, 0, fmt.Errorf("store: 写入歌曲: %w", err)
 	}
 	return song, addedUnix, nil

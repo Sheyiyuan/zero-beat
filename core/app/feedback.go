@@ -101,7 +101,7 @@ func (s *Service) LikeTrack(ctx context.Context, song store.Song, like bool) err
 	if src == nil {
 		return fmt.Errorf("未知音源 %q", song.Source)
 	}
-	liker, ok := src.(source.TrackLiker)
+	liker, ok := source.AsTrackLiker(src)
 	if !ok {
 		return fmt.Errorf("%s 不支持红心喜欢", src.Name())
 	}
@@ -111,7 +111,7 @@ func (s *Service) LikeTrack(ctx context.Context, song store.Song, like bool) err
 	}
 	err := liker.LikeTrack(ctx, ref, like)
 	if errors.Is(err, source.ErrSessionExpired) {
-		if refresher, ok := src.(source.SessionRefresher); ok {
+		if refresher, ok := source.AsSessionRefresher(src); ok {
 			if rerr := refresher.RefreshSession(ctx); rerr == nil {
 				s.persistSession(src)
 				err = liker.LikeTrack(ctx, ref, like)
@@ -137,7 +137,7 @@ func (s *Service) IsTrackLiked(ctx context.Context, song store.Song) (liked bool
 	if src == nil {
 		return false, false, nil
 	}
-	reader, ok := src.(source.LikedTracksReader)
+	reader, ok := source.AsLikedTracksReader(src)
 	if !ok {
 		return false, false, nil
 	}
@@ -154,7 +154,7 @@ func (s *Service) IsTrackLiked(ctx context.Context, song store.Song) (liked bool
 	}
 	ids, err := reader.LikedTrackIDs(ctx)
 	if errors.Is(err, source.ErrSessionExpired) {
-		if refresher, ok := src.(source.SessionRefresher); ok {
+		if refresher, ok := source.AsSessionRefresher(src); ok {
 			if rerr := refresher.RefreshSession(ctx); rerr == nil {
 				s.persistSession(src)
 				ids, err = reader.LikedTrackIDs(ctx)
@@ -179,7 +179,7 @@ func (s *Service) TrashFMTrack(ctx context.Context, song store.Song, playedSecon
 	if src == nil {
 		return fmt.Errorf("未知音源 %q", song.Source)
 	}
-	trasher, ok := src.(source.FMTrasher)
+	trasher, ok := source.AsFMTrasher(src)
 	if !ok {
 		return fmt.Errorf("%s 不支持私人 FM 不喜欢", src.Name())
 	}
@@ -189,7 +189,7 @@ func (s *Service) TrashFMTrack(ctx context.Context, song store.Song, playedSecon
 	}
 	err := trasher.TrashFMTrack(ctx, ref, playedSeconds)
 	if errors.Is(err, source.ErrSessionExpired) {
-		if refresher, ok := src.(source.SessionRefresher); ok {
+		if refresher, ok := source.AsSessionRefresher(src); ok {
 			if rerr := refresher.RefreshSession(ctx); rerr == nil {
 				s.persistSession(src)
 				err = trasher.TrashFMTrack(ctx, ref, playedSeconds)

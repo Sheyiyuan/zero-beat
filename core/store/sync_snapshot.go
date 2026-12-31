@@ -50,8 +50,7 @@ func (s *Store) PlaylistSnapshot(id string) (PlaylistSnapshot, error) {
 func (s *Store) playlistSnapshotRow(p Playlist) (PlaylistSnapshot, error) {
 	snap := PlaylistSnapshot{Playlist: p}
 	rows, err := s.db.Query(`
-SELECT s.id, s.source, s.remote_id, s.bvid, s.page, s.part_count, s.cid, s.title, s.artist, s.album,
-       s.duration, s.cover, i.added_at
+SELECT `+songColumns+`, i.added_at
 FROM playlist_items i JOIN songs s ON s.id = i.song_id
 WHERE i.playlist_id = ? ORDER BY i.position`, p.ID)
 	if err != nil {

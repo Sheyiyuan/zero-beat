@@ -34,8 +34,8 @@ func shouldRememberProgress(reg *source.Registry, song store.Song, durationMS in
 	if clip.Active() {
 		return false
 	}
-	return reg.IsEpisode(app.RefFromSong(song)) || durationMS >= progressLongAudioMS ||
-		(durationMS == 0 && song.Duration >= progressLongAudioSec)
+	return durationMS >= progressLongAudioMS ||
+		(durationMS == 0 && song.Duration >= progressLongAudioSec) || reg.IsEpisode(app.RefFromSong(song))
 }
 
 func isResumableProgress(posMS, durMS int64) bool {
@@ -98,6 +98,8 @@ func (s *Session) saveCurrentProgress(notifySync bool) {
 	if song.ID == "" {
 		return
 	}
+	// Throttle classification even when a short track has no progress to save.
+	s.lastProgressSave = s.now()
 	durMS := s.progressDurMS(song)
 	if !shouldRememberProgress(s.svc.Sources(), song, durMS, s.clipFor(song)) {
 		return
@@ -110,7 +112,6 @@ func (s *Session) saveCurrentProgress(notifySync bool) {
 		return
 	}
 	if err := s.store.SavePlaybackProgress(song.ID, posMS, durMS); err == nil {
-		s.lastProgressSave = s.now()
 		if notifySync {
 			s.notifyProgressSync(song.ID)
 		}

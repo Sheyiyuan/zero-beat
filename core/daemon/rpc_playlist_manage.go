@@ -42,7 +42,7 @@ func (p rpcPlaylistManageParams) videoRef(svc *app.Service) (string, string) {
 	var parsed source.Ref
 	var ambiguous bool
 	for _, src := range reg.All() {
-		if _, ok := src.(source.Browser); !ok {
+		if _, ok := source.AsBrowser(src); !ok {
 			continue
 		}
 		if !src.Caps().Has(source.CapMultiPart) {
@@ -52,7 +52,7 @@ func (p rpcPlaylistManageParams) videoRef(svc *app.Service) (string, string) {
 				continue
 			}
 		}
-		if parser, ok := src.(source.TargetParser); ok {
+		if parser, ok := source.AsTargetParser(src); ok {
 			ref, matched, err := parser.ParseTarget(extID, 0)
 			if matched {
 				if err != nil || ref.Source != src.ID() || ref.ExternalID == "" ||

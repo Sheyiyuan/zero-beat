@@ -83,6 +83,28 @@ func (r *Registry) Register(p Provider) {
 	r.order = append(r.order, p)
 }
 
+// Unregister 移除指定来源，保留其他来源的相对顺序。
+func (r *Registry) Unregister(id string) bool {
+	if r == nil {
+		return false
+	}
+	id = strings.ToLower(strings.TrimSpace(id))
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i, ok := r.index[id]
+	if !ok {
+		return false
+	}
+	r.order = slices.Delete(r.order, i, i+1)
+	delete(r.index, id)
+	for key, pos := range r.index {
+		if pos > i {
+			r.index[key] = pos - 1
+		}
+	}
+	return true
+}
+
 // All 返回独立快照，调用提供方时无需持有注册表锁。
 func (r *Registry) All() []Provider {
 	if r == nil {

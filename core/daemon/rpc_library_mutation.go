@@ -72,6 +72,9 @@ func resolveLibraryTrack(st *store.Store, sources *source.Registry, item rpcLibr
 	if item.TrackRef != nil {
 		ref := *item.TrackRef
 		ref.ID = item.ID
+		if len(ref.Extra) == 0 {
+			ref.Extra = item.Extra
+		}
 		ref.Title, ref.Artist, ref.Album, ref.DurationMS = item.Title, item.Artist, item.Album, item.DurationMS
 		if item.PartCount > 0 {
 			ref.PartCount = item.PartCount
@@ -83,6 +86,9 @@ func resolveLibraryTrack(st *store.Store, sources *source.Registry, item rpcLibr
 	}
 	if item.ID != "" {
 		song, err := st.Song(item.ID)
+		if err == nil && len(item.Extra) > 0 {
+			song.Extra = source.CloneExtra(item.Extra)
+		}
 		if err == nil || !errors.Is(err, store.ErrNotFound) || item.Source == "" {
 			return song, err
 		}
@@ -101,6 +107,7 @@ func resolveLibraryTrack(st *store.Store, sources *source.Registry, item rpcLibr
 		Page:      item.Page,
 		PartCount: item.PartCount,
 		CID:       int64(item.CID),
+		Extra:     source.CloneExtra(item.Extra),
 		Title:     item.Title,
 		Artist:    item.Artist,
 		Album:     item.Album,

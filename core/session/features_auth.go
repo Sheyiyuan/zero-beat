@@ -3,13 +3,15 @@ package session
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/sheyiyuan/zero-beat/core/source"
+	"github.com/sheyiyuan/zero-beat/core/source/plugin"
 )
 
-func (f *Features) Accounts(ctx context.Context, refresh bool) ([]source.User, error) {
-	return feature(f, ctx, func(ctx context.Context) ([]source.User, error) {
+func (f *Features) SourceSnapshot(ctx context.Context, refresh bool) ([]source.SourceInfo, error) {
+	return feature(f, ctx, func(ctx context.Context) ([]source.SourceInfo, error) {
 		if refresh {
 			f.authMu.Lock()
 			f.validateAccounts(ctx)
@@ -17,21 +19,34 @@ func (f *Features) Accounts(ctx context.Context, refresh bool) ([]source.User, e
 			f.changed("auth.changed")
 			f.changed("library.changed")
 		}
-		users := []source.User{}
-		for _, src := range f.s.svc.Sources().AccountSources() {
-			users = append(users, src.User())
-		}
-		return users, nil
+		return f.s.svc.Sources().Snapshot(), nil
 	})
 }
 
+func (f *Features) Accounts(ctx context.Context, refresh bool) ([]source.User, error) {
+	items, err := f.SourceSnapshot(ctx, refresh)
+	if err != nil {
+		return nil, err
+	}
+	users := []source.User{}
+	for _, item := range items {
+		if item.Manifest.Caps.Has(source.CapAccount) {
+			users = append(users, item.Source.User())
+		}
+	}
+	return users, nil
+}
+
 type loginAttempt struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	key    string
+	ctx        context.Context
+	cancel     context.CancelFunc
+	key        string
+	generation uint64
+	provider   source.Source
 }
 
 func (f *Features) CancelLogin(ctx context.Context, id, key string) error {
+	id = strings.TrimSpace(id)
 	_, err := feature(f, ctx, func(context.Context) (bool, error) {
 		f.loginMu.Lock()
 		defer f.loginMu.Unlock()
@@ -46,11 +61,14 @@ func (f *Features) CancelLogin(ctx context.Context, id, key string) error {
 
 func (f *Features) StartLogin(ctx context.Context, id string) (source.QRCode, error) {
 	return feature(f, ctx, func(ctx context.Context) (source.QRCode, error) {
-		src := f.s.svc.Sources().GetString(id)
+		id = strings.TrimSpace(id)
+		reg := f.s.svc.Sources()
+		f.loginMu.Lock()
+		src, generation := reg.Lookup(source.ID(id))
 		if src == nil || !src.Caps().Has(source.CapAccount) {
+			f.loginMu.Unlock()
 			return source.QRCode{}, ErrUnsupported
 		}
-		f.loginMu.Lock()
 		if f.logins == nil {
 			f.logins = map[string]*loginAttempt{}
 		}
@@ -58,15 +76,23 @@ func (f *Features) StartLogin(ctx context.Context, id string) (source.QRCode, er
 			old.cancel()
 		}
 		local, cancel := context.WithCancel(f.s.root)
-		attempt := &loginAttempt{ctx: local, cancel: cancel}
+		attempt := &loginAttempt{ctx: local, cancel: cancel, generation: generation, provider: src}
+		if js, ok := src.(*plugin.PluginSource); ok {
+			attempt.provider = js.NewLoginSource()
+		}
 		f.logins[id] = attempt
 		f.loginMu.Unlock()
 		stop := context.AfterFunc(ctx, cancel)
-		qr, err := f.s.svc.StartLogin(local, src.ID())
+		qr, err := attempt.provider.StartQRLogin(local)
 		stop()
 		f.loginMu.Lock()
 		defer f.loginMu.Unlock()
-		if f.logins[id] != attempt || local.Err() != nil {
+		_, current := reg.Lookup(src.ID())
+		if f.logins[id] != attempt || local.Err() != nil || generation != current {
+			cancel()
+			if f.logins[id] == attempt {
+				delete(f.logins, id)
+			}
 			return source.QRCode{}, context.Canceled
 		}
 		if err != nil {
@@ -81,7 +107,9 @@ func (f *Features) StartLogin(ctx context.Context, id string) (source.QRCode, er
 
 func (f *Features) PollLogin(ctx context.Context, id, key string) (source.LoginStatus, error) {
 	return feature(f, ctx, func(ctx context.Context) (source.LoginStatus, error) {
-		src := f.s.svc.Sources().GetString(id)
+		id = strings.TrimSpace(id)
+		reg := f.s.svc.Sources()
+		src, generation := reg.Lookup(source.ID(id))
 		if src == nil || !src.Caps().Has(source.CapAccount) {
 			return source.LoginStatus{}, ErrUnsupported
 		}
@@ -89,7 +117,7 @@ func (f *Features) PollLogin(ctx context.Context, id, key string) (source.LoginS
 		defer f.authMu.Unlock()
 		f.loginMu.Lock()
 		attempt := f.logins[id]
-		valid := attempt != nil && attempt.key == key && key != ""
+		valid := attempt != nil && attempt.generation == generation && attempt.key == key && key != ""
 		f.loginMu.Unlock()
 		if !valid {
 			return source.LoginStatus{}, fmt.Errorf("二维码已失效，请刷新")
@@ -99,16 +127,27 @@ func (f *Features) PollLogin(ctx context.Context, id, key string) (source.LoginS
 		stop := context.AfterFunc(attempt.ctx, cancel)
 		defer stop()
 		previous := src.Session()
-		status, err := f.s.svc.PollLogin(local, src, key)
+		status, err := f.s.svc.PollLogin(local, attempt.provider, key)
 		f.loginMu.Lock()
 		defer f.loginMu.Unlock()
-		if f.logins[id] != attempt || local.Err() != nil {
-			// Providers may update cookies before returning; cancelled polls cannot commit them.
-			src.SetSession(previous)
+		_, current := reg.Lookup(src.ID())
+		_, isolated := src.(*plugin.PluginSource)
+		if f.logins[id] != attempt || local.Err() != nil || generation != current {
+			// Built-ins may update cookies before returning. JS cookies are staged.
+			if !isolated {
+				src.SetSession(previous)
+			}
 			return source.LoginStatus{}, context.Canceled
 		}
 		if err == nil && status.LoggedIn {
-			err = f.s.svc.SaveAccount(src.ID(), src.Session())
+			session := attempt.provider.Session()
+			err = f.s.svc.SaveAccount(src.ID(), session)
+			if err != nil {
+				return source.LoginStatus{}, err
+			}
+			if isolated {
+				src.SetSession(session)
+			}
 			f.changed("auth.changed")
 			f.changed("library.changed")
 			attempt.cancel()
@@ -119,6 +158,7 @@ func (f *Features) PollLogin(ctx context.Context, id, key string) (source.LoginS
 }
 
 func (f *Features) Logout(ctx context.Context, id string) error {
+	id = strings.TrimSpace(id)
 	_, err := feature(f, ctx, func(context.Context) (bool, error) {
 		src := f.s.svc.Sources().GetString(id)
 		if src == nil || !src.Caps().Has(source.CapAccount) {

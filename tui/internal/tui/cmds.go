@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"reflect"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -369,7 +370,7 @@ func isPagedRemoteSync(p store.Playlist, sources *source.Registry) bool {
 	if src == nil {
 		return false
 	}
-	_, ok := src.(source.PagedPlaylistReader)
+	_, ok := source.AsPagedPlaylistReader(src)
 	return ok
 }
 
@@ -529,23 +530,22 @@ func (m *Model) playSongCmdAtMode(song store.Song, startAt time.Duration, retry 
 	}
 }
 
-type playerTrackReader interface {
-	Track(context.Context, source.Ref) (source.Track, error)
-}
-
 // Keep optional metadata lookup shorter than the shared command deadline.
 const playerTrackLookupTimeout = 2 * time.Second
 
-func playerTrackDetailsReader(sources *source.Registry, song store.Song) (playerTrackReader, source.Ref) {
+func playerTrackDetailsReader(sources *source.Registry, song store.Song) (source.TrackReader, source.Ref) {
 	ref := app.RefFromSong(store.NormalizeSong(song))
 	if ref.ExternalID == "" || (song.Title != "" && song.Artist != "" && song.Duration > 0) {
 		return nil, ref
 	}
-	reader, _ := sources.Get(ref.Source).(playerTrackReader)
+	reader, ok := source.AsTrackReader(sources.Get(ref.Source))
+	if !ok {
+		return nil, ref
+	}
 	return reader, ref
 }
 
-func readPlayerTrackDetails(parent context.Context, reader playerTrackReader, ref source.Ref) source.Track {
+func readPlayerTrackDetails(parent context.Context, reader source.TrackReader, ref source.Ref) source.Track {
 	ctx, cancel := context.WithTimeout(parent, playerTrackLookupTimeout)
 	defer cancel()
 	if ctx.Err() != nil {
@@ -576,6 +576,9 @@ func mergeMissingTrackDetails(song store.Song, track source.Track) store.Song {
 	if track.Key() != ref.Key() || (ref.CID > 0 && track.CID > 0 && ref.CID != track.CID) {
 		return song
 	}
+	if len(song.Extra) == 0 {
+		song.Extra = source.CloneExtra(track.Extra)
+	}
 	if song.Duration > 0 {
 		track.Duration = song.Duration
 	}
@@ -589,7 +592,7 @@ func mergeMissingTrackDetails(song store.Song, track source.Track) store.Song {
 func playerTrackFromSong(song store.Song) source.Track {
 	return source.Track{
 		Source: source.ID(song.Source), ExternalID: song.ExternalID(), Page: song.Page,
-		CID: song.CID, Title: song.Title, Artist: song.Artist, Album: song.Album,
+		CID: song.CID, Extra: song.Extra, Title: song.Title, Artist: song.Artist, Album: song.Album,
 		Duration: song.Duration, Cover: song.Cover,
 	}
 }
@@ -603,10 +606,10 @@ func (m *Model) fillPlayerTrackDetails(song store.Song, track source.Track) stor
 	}
 	base := mergeMissingTrackDetails(persisted, playerTrackFromSong(song))
 	updated := mergeMissingTrackDetails(base, track)
-	if updated != persisted {
+	if !reflect.DeepEqual(updated, persisted) {
 		updated = m.ensureStored(updated)
 	}
-	if updated == song {
+	if reflect.DeepEqual(updated, song) {
 		return song
 	}
 	track = playerTrackFromSong(updated)

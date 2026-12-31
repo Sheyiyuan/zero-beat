@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,13 +8,17 @@ import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
 import '../app/providers.dart';
 
-final sourcesProvider = FutureProvider<List<SourceInfo>>((ref) async {
-  final api = ref.watch(coreApiProvider);
-  if (api is! CoreFeatureTransport) return const [];
+void _invalidateOnSourceChanges(Ref ref, CoreApi api) {
   final subscription = api.changes.listen((event) {
     if (event == 'all.changed' || event == 'auth.changed') ref.invalidateSelf();
   });
   ref.onDispose(subscription.cancel);
+}
+
+final sourcesProvider = FutureProvider<List<SourceInfo>>((ref) async {
+  final api = ref.watch(coreApiProvider);
+  if (api is! CoreFeatureTransport) return const [];
+  _invalidateOnSourceChanges(ref, api);
   return api.sources();
 });
 
@@ -20,9 +26,13 @@ final sourceListProvider = Provider<List<SourceInfo>>(
   (ref) => ref.watch(sourcesProvider).valueOrNull ?? const [],
 );
 
-final lyricProvidersProvider = FutureProvider<List<LyricProviderInfo>>(
-  (ref) => ref.watch(coreApiProvider).lyricsProviders(),
-);
+final lyricProvidersProvider = FutureProvider<List<LyricProviderInfo>>((
+  ref,
+) async {
+  final api = ref.watch(coreApiProvider);
+  if (api is CoreFeatureTransport) _invalidateOnSourceChanges(ref, api);
+  return api.lyricsProviders();
+});
 
 extension SourceMetadata on SourceInfo {
   String get displayName => name.trim().isEmpty ? id.value : name;
@@ -63,13 +73,25 @@ TrackRef songRef(Song song) => TrackRef(
   externalId: song.remoteId,
   page: song.page < 1 ? 1 : song.page,
   cid: song.cid,
+  extra: song.extra,
 );
 
 // Use a value key so playback snapshots don't trigger repeated lookups.
-typedef TrackKey = ({SourceID source, String id, int page, BigInt cid});
+typedef TrackKey = ({
+  SourceID source,
+  String id,
+  int page,
+  BigInt cid,
+  String? extraJson,
+});
 
-TrackKey trackKey(Song song) =>
-    (source: song.source, id: song.remoteId, page: song.page, cid: song.cid);
+TrackKey trackKey(Song song) => (
+  source: song.source,
+  id: song.remoteId,
+  page: song.page,
+  cid: song.cid,
+  extraJson: song.extra == null ? null : jsonEncode(song.extra),
+);
 
 final trackPolicyProvider = FutureProvider.autoDispose
     .family<TrackPolicy?, TrackKey>((ref, key) async {
@@ -79,12 +101,16 @@ final trackPolicyProvider = FutureProvider.autoDispose
           key.id.trim().isEmpty) {
         return null;
       }
+      _invalidateOnSourceChanges(ref, api);
       final policies = await api.trackPolicies([
         TrackRef(
           source: key.source,
           externalId: key.id,
           page: key.page < 1 ? 1 : key.page,
           cid: key.cid,
+          extra: key.extraJson == null
+              ? null
+              : jsonDecode(key.extraJson!) as Map<String, Object?>,
         ),
       ]);
       return policies.firstOrNull;

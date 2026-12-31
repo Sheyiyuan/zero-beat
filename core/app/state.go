@@ -131,7 +131,7 @@ func (s *Service) RefreshSessions(ctx context.Context) []source.ID {
 		if !src.LoggedIn() {
 			continue
 		}
-		refresher, ok := src.(source.SessionRefresher)
+		refresher, ok := source.AsSessionRefresher(src)
 		if !ok {
 			continue
 		}
@@ -181,16 +181,27 @@ func (s *Service) PersistSessions() {
 		return
 	}
 	for _, src := range s.sources.All() {
-		if src.LoggedIn() {
-			s.persistSession(src)
-		}
+		s.persistSession(src)
 	}
 }
 
 // persistSession 只在会话真的变化时写库。账号校验每 15 分钟跑一次，如果
 // 每次都写会反复刷新 updated_at、解冻歌单，还会让同步误以为库被改过。
 func (s *Service) persistSession(src source.Source) bool {
-	if s.store == nil || !src.LoggedIn() {
+	if s.store == nil || src == nil {
+		return false
+	}
+	if p, ok := source.AsSessionPersister(src); ok {
+		changed, err := p.PersistSession(s.store)
+		if err != nil || !changed {
+			return false
+		}
+		if src.LoggedIn() && s.store.Setting(refreshMarkerPrefix+string(src.ID()), "") == "" {
+			s.markSessionRefreshed(src.ID())
+		}
+		return true
+	}
+	if !src.LoggedIn() {
 		return false
 	}
 	// 第一次保存登录态（或升级后第一次运行）时建立续期基准，避免普通请求

@@ -181,7 +181,7 @@ func (s *Service) ImportBrowsePlaylist(ctx context.Context, ref source.BrowseRef
 	if title == "" {
 		if ref.Kind == source.BrowseDaily {
 			title = "每日推荐"
-		} else if browser, ok := src.(source.Browser); ok {
+		} else if browser, ok := source.AsBrowser(src); ok {
 			if page, err := browser.Browse(ctx, ref, 1); err == nil {
 				title = strings.TrimSpace(page.Title)
 			}

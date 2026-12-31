@@ -98,7 +98,7 @@ const (
 
 // SlowMethods 使用 20 秒超时，其余业务方法 3 秒。
 func SlowMethods(method string) bool {
-	for _, prefix := range []string{"auth.", "content.", "browse.", "lyrics.", "library.", "search.", "download.", "sync.", "tasks.", "history."} {
+	for _, prefix := range []string{"auth.", "plugins.", "content.", "browse.", "lyrics.", "library.", "search.", "download.", "sync.", "tasks.", "history."} {
 		if strings.HasPrefix(method, prefix) {
 			return true
 		}
@@ -120,7 +120,7 @@ func ImplementedCapabilities(engine []string) []string {
 func implementedCapabilities(engine []string, features bool) []string {
 	out := []string{"library", "search", "link", "player"}
 	if features {
-		out = append(out, "auth", "content", "browse", "lyrics", "settings", "batch", "download", "sync", "tasks", "resource", "history")
+		out = append(out, "auth", "plugins", "content", "browse", "lyrics", "settings", "batch", "download", "sync", "tasks", "resource", "history")
 	}
 	for _, name := range engine {
 		if name == "loudnorm" || name == "clip" {

@@ -543,7 +543,7 @@ func (s *Service) EnsureVideoParts(ctx context.Context, srcID source.ID, externa
 	if src == nil {
 		return nil, fmt.Errorf("未知音源 %q", srcID)
 	}
-	browser, ok := src.(source.Browser)
+	browser, ok := source.AsBrowser(src)
 	if !ok {
 		return nil, fmt.Errorf("%s 不支持分 P 浏览", src.Name())
 	}

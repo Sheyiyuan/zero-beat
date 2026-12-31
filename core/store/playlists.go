@@ -54,15 +54,19 @@ func (s *Store) EnsurePlaylist(p Playlist) (Playlist, error) {
 	if p.Kind == "" {
 		p.Kind = "local"
 	}
-	// 冲突时只刷新标题与来源：sync_excluded / root_path 属于本机事实，
-	// 不能被一次幂等写入悄悄重置（例如远端歌单被登录流程重新补齐）。
-	_, err := s.db.Exec(`
+	// 在同一个语句内核对归属，禁止另一个音源或远端歌单覆盖已有镜像。
+	result, err := s.db.Exec(`
 INSERT INTO playlists (id, source, title, kind, remote_id, frozen, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)
-ON CONFLICT(id) DO UPDATE SET source = excluded.source, title = excluded.title,
-	kind = excluded.kind, remote_id = excluded.remote_id, frozen = 0`,
+ON CONFLICT(id) DO UPDATE SET title = excluded.title, kind = excluded.kind, frozen = 0
+WHERE playlists.source = excluded.source AND playlists.remote_id = excluded.remote_id`,
 		p.ID, p.Source, p.Title, p.Kind, p.RemoteID, time.Now().Unix())
 	if err != nil {
 		return Playlist{}, fmt.Errorf("store: 写入歌单: %w", err)
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return Playlist{}, err
+	} else if n == 0 {
+		return Playlist{}, fmt.Errorf("store: 歌单 ID %q 已被其他歌单占用", p.ID)
 	}
 	return s.Playlist(p.ID)
 }
@@ -361,7 +365,7 @@ func (s *Store) playlistSongsFor(p Playlist) ([]Song, error) {
 }
 
 const playlistSongQuery = `
-SELECT s.id, s.source, s.remote_id, s.bvid, s.page, s.part_count, s.cid, s.title, s.artist, s.album, s.duration, s.cover, s.added_at
+SELECT ` + songColumns + `, s.added_at
 FROM playlist_items i JOIN songs s ON s.id = i.song_id
 WHERE i.playlist_id = ?
   AND NOT EXISTS (SELECT 1 FROM playlist_excludes e WHERE e.playlist_id = i.playlist_id AND e.song_id = i.song_id)

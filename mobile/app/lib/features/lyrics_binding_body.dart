@@ -17,6 +17,18 @@ class _LyricBindingBodyState extends ConsumerState<LyricBindingBody> {
   String filter = '';
 
   @override
+  void initState() {
+    super.initState();
+    ref.listenManual(lyricProvidersProvider, (_, next) {
+      if (filter.isEmpty || next.isLoading || next.hasError) return;
+      final available = next.requireValue.any(
+        (provider) => provider.id == filter && provider.supportsSearch,
+      );
+      if (!available) setState(() => filter = '');
+    });
+  }
+
+  @override
   void dispose() {
     input.dispose();
     super.dispose();

@@ -304,19 +304,20 @@ func (c *DaemonClient) Call(ctx context.Context, method string, params any, out 
 // ---- Daemon RPC 数据结构与消息 ----
 
 type daemonSongInfo struct {
-	ID            string `json:"id"`
-	Title         string `json:"title"`
-	CustomTitle   string `json:"custom_title,omitempty"`
-	OriginalTitle string `json:"original_title,omitempty"`
-	Artist        string `json:"artist"`
-	Album         string `json:"album,omitempty"`
-	Duration      int    `json:"duration,omitempty"`
-	Cover         string `json:"cover,omitempty"`
-	Source        string `json:"source"`
-	RemoteID      string `json:"remote_id,omitempty"`
-	Page          int    `json:"page,omitempty"`
-	CID           int64  `json:"cid,omitempty"`
-	PartCount     int    `json:"part_count,omitempty"`
+	ID            string         `json:"id"`
+	Title         string         `json:"title"`
+	CustomTitle   string         `json:"custom_title,omitempty"`
+	OriginalTitle string         `json:"original_title,omitempty"`
+	Artist        string         `json:"artist"`
+	Album         string         `json:"album,omitempty"`
+	Duration      int            `json:"duration,omitempty"`
+	Cover         string         `json:"cover,omitempty"`
+	Source        string         `json:"source"`
+	RemoteID      string         `json:"remote_id,omitempty"`
+	Page          int            `json:"page,omitempty"`
+	CID           int64          `json:"cid,omitempty"`
+	Extra         map[string]any `json:"extra,omitempty"`
+	PartCount     int            `json:"part_count,omitempty"`
 }
 
 type daemonQueueMeta struct {

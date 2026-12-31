@@ -92,6 +92,9 @@ func mergeDaemonSongFields(base store.Song, info *daemonSongInfo) store.Song {
 	if base.CID == 0 {
 		base.CID = info.CID
 	}
+	if len(info.Extra) > 0 {
+		base.Extra = info.Extra
+	}
 	if info.PartCount > base.PartCount {
 		base.PartCount = info.PartCount
 	}
@@ -124,6 +127,7 @@ func (m *Model) resolveDaemonSong(info *daemonSongInfo) *store.Song {
 		RemoteID:    info.RemoteID,
 		Page:        info.Page,
 		CID:         info.CID,
+		Extra:       info.Extra,
 		PartCount:   info.PartCount,
 	})
 	return &s

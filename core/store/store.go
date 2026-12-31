@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS songs (
 	album      TEXT NOT NULL DEFAULT '',
 	duration   INTEGER NOT NULL DEFAULT 0,
 	cover      TEXT NOT NULL DEFAULT '',
+	extra_json TEXT NOT NULL DEFAULT '',
 	added_at   INTEGER NOT NULL,
 	UNIQUE(source, remote_id, page)
 );
@@ -263,6 +264,15 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("store: 升级歌曲分 P 数量字段: %w", err)
 		}
 	}
+	hasExtra, err := s.hasColumn("songs", "extra_json")
+	if err != nil {
+		return err
+	}
+	if !hasExtra {
+		if _, err := s.db.Exec(`ALTER TABLE songs ADD COLUMN extra_json TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("store: 升级歌曲扩展字段: %w", err)
+		}
+	}
 	hasPlaylistSource, err := s.hasColumn("playlists", "source")
 	if err != nil {
 		return err
@@ -373,6 +383,7 @@ CREATE TABLE songs_migrating (
 	album      TEXT NOT NULL DEFAULT '',
 	duration   INTEGER NOT NULL DEFAULT 0,
 	cover      TEXT NOT NULL DEFAULT '',
+	extra_json TEXT NOT NULL DEFAULT '',
 	added_at   INTEGER NOT NULL,
 	UNIQUE(source, remote_id, page)
 )`); err != nil {

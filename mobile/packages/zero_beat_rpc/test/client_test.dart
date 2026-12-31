@@ -44,6 +44,12 @@ void main() {
     expect(timeoutFor(RpcMethod.openLink), const Duration(seconds: 20));
   });
 
+  test('only the plugins. namespace gets the slow plugin timeout', () {
+    expect(timeoutFor('plugins.install'), const Duration(seconds: 20));
+    expect(timeoutFor('plugins.reload'), const Duration(seconds: 20));
+    expect(timeoutFor('pluginsExtra.reload'), const Duration(seconds: 3));
+  });
+
   test(
     'hello response larger than the pre-auth request cap is accepted',
     () async {

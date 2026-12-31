@@ -6,6 +6,7 @@ import (
 
 	"github.com/sheyiyuan/zero-beat/core/player"
 	"github.com/sheyiyuan/zero-beat/core/source"
+	"github.com/sheyiyuan/zero-beat/core/source/plugin"
 	"github.com/sheyiyuan/zero-beat/core/store"
 )
 
@@ -67,6 +68,8 @@ type OpenOptions struct {
 	Sources   *source.Registry
 	OpenStore func(path string) (*store.Store, error)
 	AfterOpen func(*store.Store) error
+	// PluginOptions 可注入测试用的网络策略。插件目录、注册表和存储始终由会话提供。
+	PluginOptions *plugin.ManagerOptions
 	// ReadyTimeout 为 0 时使用 20 秒起播期限。SlowNotice 为 0 时使用 5 秒。
 	ReadyTimeout time.Duration
 	SlowNotice   time.Duration

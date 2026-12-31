@@ -196,7 +196,7 @@ func (m *Model) canCloudRemoveSong(p store.Playlist, song store.Song) bool {
 	if m.isDaemonClient() {
 		return m.sourceCaps(source.ID(p.Source)).Has(source.CapPlaylistWrite)
 	}
-	_, ok := m.sources.GetString(p.Source).(source.PlaylistRemover)
+	_, ok := source.AsPlaylistRemover(m.sources.GetString(p.Source))
 	return ok
 }
 

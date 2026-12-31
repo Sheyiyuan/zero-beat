@@ -56,6 +56,7 @@ func (s daemonHistorySong) toSong() store.Song {
 		BVID:        source.LegacyBVID(source.ID(s.Source), extID),
 		Page:        page,
 		CID:         int64(s.TrackRef.CID),
+		Extra:       s.TrackRef.Extra,
 		PartCount:   s.PartCount,
 		Title:       title,
 		CustomTitle: strings.TrimSpace(s.CustomTitle),

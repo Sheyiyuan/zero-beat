@@ -229,8 +229,12 @@ func (s *Service) writeLyricCache(songID string, lines []lyrics.Line, sourceLabe
 }
 
 func encodeCachedSynced(lines []lyrics.Line, official bool) string {
+	zeroStarts := 0
 	for _, l := range lines {
-		if len(l.Words) > 0 || l.EndMS > 0 {
+		if l.StartMS <= 0 {
+			zeroStarts++
+		}
+		if len(l.Words) > 0 || l.EndMS > 0 || zeroStarts > 1 {
 			if raw, err := json.Marshal(lines); err == nil {
 				return cachedYRCVersionHeader + string(raw)
 			}

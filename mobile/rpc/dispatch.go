@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sheyiyuan/zero-beat/core/session"
+	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
 	"github.com/sheyiyuan/zero-beat/mobile/wire"
 )
@@ -497,6 +498,7 @@ func songFromWire(s wire.Song) (store.Song, error) {
 		ID:          s.ID,
 		Source:      string(s.Source),
 		RemoteID:    s.RemoteID,
+		Extra:       source.CloneExtra(s.Extra),
 		Page:        s.Page,
 		PartCount:   s.PartCount,
 		CID:         cid,

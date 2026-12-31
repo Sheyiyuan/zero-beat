@@ -43,6 +43,11 @@ func (s *Service) RegisterLyricProvider(p lyrics.Provider) error {
 	return nil
 }
 
+// UnregisterLyricProvider 仅注销独立来源，保留用户已有的歌词绑定。
+func (s *Service) UnregisterLyricProvider(id string) bool {
+	return s.standaloneLyricProviders().Unregister(id)
+}
+
 func (s *Service) standaloneLyricProviders() *lyrics.Registry {
 	if s == nil {
 		return nil
@@ -108,7 +113,7 @@ func (p sourceLyricProvider) Fetch(ctx context.Context, cand lyrics.Candidate) (
 	}
 	ref := source.Ref{Source: p.src.ID(), ExternalID: cand.ExternalID, Page: cand.Page, CID: p.cid}
 	// 视频搜索只返回视频 ID，预览时再查选中分 P 的字幕 ID，无需取流。
-	if browser, ok := p.src.(source.Browser); ok && ref.CID == 0 && p.src.Caps().Has(source.CapMultiPart) {
+	if browser, ok := source.AsBrowser(p.src); ok && ref.CID == 0 && p.src.Caps().Has(source.CapMultiPart) {
 		page, err := browser.Browse(ctx, source.BrowseRef{
 			Source: ref.Source, Kind: source.BrowseVideoParts, ID: ref.ExternalID,
 		}, 1)

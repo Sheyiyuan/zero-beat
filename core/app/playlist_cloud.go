@@ -14,7 +14,7 @@ import (
 func (s *Service) retryOnSessionExpired(ctx context.Context, src source.Source, fn func() error) error {
 	err := fn()
 	if errors.Is(err, source.ErrSessionExpired) {
-		if refresher, ok := src.(source.SessionRefresher); ok {
+		if refresher, ok := source.AsSessionRefresher(src); ok {
 			if rerr := refresher.RefreshSession(ctx); rerr == nil {
 				s.persistSession(src)
 				err = fn()
@@ -48,7 +48,7 @@ func (s *Service) CreateCloudPlaylist(ctx context.Context, srcID source.ID, titl
 	if src == nil {
 		return store.Playlist{}, fmt.Errorf("未知音源 %q", srcID)
 	}
-	mgr, ok := src.(source.CloudPlaylistManager)
+	mgr, ok := source.AsCloudPlaylistManager(src)
 	if !ok {
 		return store.Playlist{}, fmt.Errorf("%s 不支持管理云端歌单", src.Name())
 	}
@@ -73,7 +73,7 @@ func (s *Service) CreateCloudPlaylist(ctx context.Context, srcID source.ID, titl
 	}
 	plID := strings.TrimSpace(created.ID)
 	if plID == "" && created.RemoteID != "" {
-		plID = fmt.Sprintf("%s-pl-%s", plSource, created.RemoteID)
+		plID = BrowsePlaylistID(source.BrowseRef{Source: plSource, Kind: source.BrowsePlaylist, ID: created.RemoteID})
 	}
 	pl, err := s.store.EnsurePlaylist(store.Playlist{
 		ID:       plID,
@@ -125,7 +125,7 @@ func (s *Service) RenameCloudPlaylist(ctx context.Context, playlistID, title str
 	if src == nil {
 		return store.Playlist{}, fmt.Errorf("未知音源 %q", p.Source)
 	}
-	mgr, ok := src.(source.CloudPlaylistManager)
+	mgr, ok := source.AsCloudPlaylistManager(src)
 	if !ok {
 		return store.Playlist{}, fmt.Errorf("%s 不支持管理云端歌单", src.Name())
 	}
@@ -184,7 +184,7 @@ func (s *Service) DeleteCloudPlaylist(ctx context.Context, playlistID string, un
 	if src == nil {
 		return fmt.Errorf("未知音源 %q", p.Source)
 	}
-	mgr, ok := src.(source.CloudPlaylistManager)
+	mgr, ok := source.AsCloudPlaylistManager(src)
 	if !ok {
 		return fmt.Errorf("%s 不支持管理云端歌单", src.Name())
 	}
@@ -234,7 +234,7 @@ func (s *Service) RemoveFromCloudPlaylist(ctx context.Context, srcID source.ID, 
 	if src == nil {
 		return fmt.Errorf("未知音源 %q", srcID)
 	}
-	remover, ok := src.(source.PlaylistRemover)
+	remover, ok := source.AsPlaylistRemover(src)
 	if !ok {
 		return fmt.Errorf("%s 不支持从云端歌单移除歌曲", src.Name())
 	}

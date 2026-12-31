@@ -241,7 +241,7 @@ func (m *Model) refreshLikeStatusCmd(song store.Song) tea.Cmd {
 	if src == nil || !src.LoggedIn() {
 		return nil
 	}
-	if _, ok := src.(source.LikedTracksReader); !ok {
+	if _, ok := source.AsLikedTracksReader(src); !ok {
 		return nil
 	}
 	svc := m.service()
