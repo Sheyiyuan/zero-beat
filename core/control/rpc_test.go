@@ -120,6 +120,7 @@ func TestRPCHelloAdvertisesAvailableMethods(t *testing.T) {
 			slices.Contains(caps.Command, "download.action") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, "sync.action") != (access == AccessCommand) ||
 			slices.Contains(caps.Command, MethodAuthReload) != (access == AccessCommand) ||
+			slices.Contains(caps.Command, MethodCoreTrayAcquire) != (access == AccessCommand) ||
 			slices.Contains(caps.Command, MethodCoreShutdown) != (access == AccessCommand) {
 			t.Fatalf("capabilities for %v = %+v", access, caps)
 		}
@@ -190,5 +191,83 @@ func TestRPCMethodTimeout(t *testing.T) {
 		if got := methodTimeout(m); got != DefaultTimeout {
 			t.Fatalf("methodTimeout(%q) = %v, want %v", m, got, DefaultTimeout)
 		}
+	}
+}
+
+func TestRPCTrayAcquirePaths(t *testing.T) {
+	req := []byte(`{"jsonrpc":"2.0","id":1,"method":"core.tray.acquire","params":{"owner":" zero-pet "}}`)
+
+	// 1. AccessQuery denied (-32001).
+	rpc := NewRPC(nil, NewEventLog())
+	called := false
+	rpc.SetTrayLeaseHandler(func(owner string) (func(), int, *RPCError) {
+		called = true
+		return func() {}, 1, nil
+	})
+	denied, follow := rpc.handle(t.Context(), req, AccessQuery, true)
+	if denied.Error == nil || denied.Error.Code != -32001 || follow.release != nil || called {
+		t.Fatalf("AccessQuery response = %+v follow=%+v called=%v, want -32001", denied, follow, called)
+	}
+
+	// 2. Non-lease / WebSocket transport denied (-32010).
+	wsDenied, _ := rpc.Handle(t.Context(), req, AccessCommand)
+	if wsDenied.Error == nil || wsDenied.Error.Code != -32010 || called {
+		t.Fatalf("non-lease response = %+v called=%v, want -32010", wsDenied, called)
+	}
+
+	// 3. Nil handler denied (-32010).
+	noHandlerRPC := NewRPC(nil, NewEventLog())
+	noHandlerResp, follow := noHandlerRPC.handle(t.Context(), req, AccessCommand, true)
+	if noHandlerResp.Error == nil || noHandlerResp.Error.Code != -32010 || follow.release != nil {
+		t.Fatalf("nil handler response = %+v follow=%+v, want -32010", noHandlerResp, follow)
+	}
+
+	// 4. Invalid params (-32602): both non-object params and wrong field type.
+	for _, badReq := range [][]byte{
+		[]byte(`{"jsonrpc":"2.0","id":2,"method":"core.tray.acquire","params":[]}`),
+		[]byte(`{"jsonrpc":"2.0","id":3,"method":"core.tray.acquire","params":{"owner":123}}`),
+	} {
+		badResp, badFollow := rpc.handle(t.Context(), badReq, AccessCommand, true)
+		if badResp.Error == nil || badResp.Error.Code != -32602 || badFollow.release != nil || called {
+			t.Fatalf("invalid params (%s) response = %+v follow=%+v called=%v, want -32602", string(badReq), badResp, badFollow, called)
+		}
+	}
+
+	// 5. Canceled context denied (-32010) before calling handler.
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	canceledResp, canceledFollow := rpc.handle(canceledCtx, req, AccessCommand, true)
+	if canceledResp.Error == nil || canceledResp.Error.Code != -32010 || canceledFollow.release != nil || called {
+		t.Fatalf("canceled ctx response = %+v follow=%+v called=%v, want -32010", canceledResp, canceledFollow, called)
+	}
+
+	// 6. Happy path trims owner and returns release callback.
+	var gotOwner string
+	released := false
+	rpc.SetTrayLeaseHandler(func(owner string) (func(), int, *RPCError) {
+		gotOwner = owner
+		return func() { released = true }, 2, nil
+	})
+	okResp, okFollow := rpc.handle(t.Context(), req, AccessCommand, true)
+	if okResp.Error != nil || okFollow.release == nil || gotOwner != "zero-pet" {
+		t.Fatalf("happy path response = %+v follow=%+v owner=%q", okResp, okFollow, gotOwner)
+	}
+	raw, err := json.Marshal(okResp.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res struct {
+		Acquired     bool `json:"acquired"`
+		ActiveLeases int  `json:"active_leases"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		t.Fatal(err)
+	}
+	if !res.Acquired || res.ActiveLeases != 2 {
+		t.Fatalf("unexpected tray acquire result: %+v", res)
+	}
+	okFollow.release()
+	if !released {
+		t.Fatalf("expected release callback to be invoked")
 	}
 }

@@ -3,7 +3,9 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,6 +14,7 @@ import (
 	"github.com/sheyiyuan/zero-beat/core/control"
 	"github.com/sheyiyuan/zero-beat/core/lyrics"
 	"github.com/sheyiyuan/zero-beat/core/media"
+	"github.com/sheyiyuan/zero-beat/core/player"
 	"github.com/sheyiyuan/zero-beat/core/session"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
@@ -217,30 +220,46 @@ func (f *fakeSource) PlaylistTracks(context.Context, string) ([]source.Track, er
 }
 
 type fakeTray struct {
-	mu      sync.Mutex
-	started bool
-	closed  bool
-	states  []tray.State
-	cb      tray.Callbacks
+	mu         sync.Mutex
+	started    bool
+	closed     bool
+	startCount int
+	closeCount int
+	states     []tray.State
+	cb         tray.Callbacks
+	onStart    func()
+	onClose    func()
+	onUpdate   func(tray.State)
 }
 
 func (t *fakeTray) Start(context.Context) error {
+	if t.onStart != nil {
+		t.onStart()
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.started = true
+	t.startCount++
 	return nil
 }
 
 func (t *fakeTray) Update(st tray.State) {
+	if t.onUpdate != nil {
+		t.onUpdate(st)
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.states = append(t.states, st)
 }
 
 func (t *fakeTray) Close() error {
+	if t.onClose != nil {
+		t.onClose()
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.closed = true
+	t.closeCount++
 	return nil
 }
 
@@ -769,5 +788,417 @@ func TestDaemonSteadyPlaybackDoesNotFloodEventLog(t *testing.T) {
 	after, _ := d.Events().Read(baseline.Cursor)
 	if len(after.Events) != 0 {
 		t.Fatalf("expected 0 events during steady playback ticks, got %d: %+v", len(after.Events), after.Events)
+	}
+}
+
+func acquireTrayLeaseConn(t *testing.T, dir, owner string) (net.Conn, int) {
+	t.Helper()
+	conn, err := net.DialTimeout("unix", control.SocketPath(dir), 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial control.sock: %v", err)
+	}
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	req := map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  control.MethodCoreTrayAcquire,
+		"params":  map[string]any{"owner": owner},
+	}
+	if err := json.NewEncoder(conn).Encode(req); err != nil {
+		_ = conn.Close()
+		t.Fatalf("encode core.tray.acquire: %v", err)
+	}
+	var resp struct {
+		JSONRPC string `json:"jsonrpc"`
+		Result  struct {
+			Acquired     bool `json:"acquired"`
+			ActiveLeases int  `json:"active_leases"`
+		} `json:"result"`
+		Error *control.RPCError `json:"error"`
+	}
+	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
+		_ = conn.Close()
+		t.Fatalf("decode core.tray.acquire response: %v", err)
+	}
+	if resp.Error != nil {
+		_ = conn.Close()
+		t.Fatalf("core.tray.acquire returned error: %+v", resp.Error)
+	}
+	if !resp.Result.Acquired {
+		_ = conn.Close()
+		t.Fatalf("core.tray.acquire returned acquired=false: %+v", resp.Result)
+	}
+	_ = conn.SetDeadline(time.Time{})
+	return conn, resp.Result.ActiveLeases
+}
+
+func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", desc)
+}
+
+func TestDaemonTrayLeaseLifecycleAndOverlap(t *testing.T) {
+	var mu sync.Mutex
+	var trays []*fakeTray
+	d, dir, _ := startTestDaemon(t, Options{
+		TrayFactory: func(cb tray.Callbacks) tray.Service {
+			ft := &fakeTray{cb: cb}
+			mu.Lock()
+			trays = append(trays, ft)
+			mu.Unlock()
+			return ft
+		},
+	})
+
+	// core.info 应包含 tray 与 tray_lease 能力。
+	rawInfo := callJSONRPC(t, dir, control.MethodCoreInfo, nil)
+	var info control.CoreInfo
+	if err := json.Unmarshal(rawInfo, &info); err != nil {
+		t.Fatalf("unmarshal core.info: %v", err)
+	}
+	if !slices.Contains(info.Capabilities, "tray_lease") {
+		t.Fatalf("expected tray_lease capability, got %v", info.Capabilities)
+	}
+
+	waitUntil(t, 2*time.Second, "initial tray started", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(trays) != 1 {
+			return false
+		}
+		trays[0].mu.Lock()
+		defer trays[0].mu.Unlock()
+		return trays[0].started && len(trays[0].states) > 0
+	})
+
+	// 1. 获取首个租约：关闭守护进程当前托盘。
+	conn1, count1 := acquireTrayLeaseConn(t, dir, "zero-pet")
+	t.Cleanup(func() { _ = conn1.Close() })
+	if count1 != 1 {
+		t.Fatalf("first lease active_leases = %d, want 1", count1)
+	}
+
+	mu.Lock()
+	firstTray := trays[0]
+	mu.Unlock()
+	waitUntil(t, 2*time.Second, "initial tray closed on acquire", func() bool {
+		firstTray.mu.Lock()
+		defer firstTray.mu.Unlock()
+		return firstTray.closed
+	})
+
+	// 在托盘被接管期间切换播放状态，守护进程仍应记录最新 lastTray 供归还后立刻回放。
+	s1 := store.NormalizeSong(store.Song{Source: "netease", RemoteID: "9001", Title: "Leased Track", Artist: "Zero Artist", Duration: 180})
+	seedSongs(t, d, s1)
+	callJSONRPC(t, dir, "player.play", map[string]any{"song_id": s1.ID})
+	waitUntil(t, 3*time.Second, "track playing while tray leased", func() bool {
+		d.trayMu.Lock()
+		defer d.trayMu.Unlock()
+		return d.hasTray && d.lastTray.Playback == tray.PlaybackPlaying && d.lastTray.Title == "Leased Track"
+	})
+
+	// 2. 重叠第二个租约：关闭第一个连接后托盘仍保持隐藏。
+	conn2, count2 := acquireTrayLeaseConn(t, dir, "zero-pet-2")
+	t.Cleanup(func() { _ = conn2.Close() })
+	if count2 != 2 {
+		t.Fatalf("second lease active_leases = %d, want 2", count2)
+	}
+
+	_ = conn1.Close()
+	time.Sleep(120 * time.Millisecond)
+	mu.Lock()
+	countAfterFirstClose := len(trays)
+	mu.Unlock()
+	if countAfterFirstClose != 1 {
+		t.Fatalf("tray should stay hidden while second lease is active, created=%d", countAfterFirstClose)
+	}
+
+	// 3. 断开第二个连接：立即重建并启动托盘，并回放最新播放状态。
+	_ = conn2.Close()
+	waitUntil(t, 2*time.Second, "tray recreated with latest state", func() bool {
+		mu.Lock()
+		if len(trays) < 2 {
+			mu.Unlock()
+			return false
+		}
+		restored := trays[1]
+		mu.Unlock()
+		restored.mu.Lock()
+		defer restored.mu.Unlock()
+		if !restored.started || len(restored.states) == 0 {
+			return false
+		}
+		last := restored.states[len(restored.states)-1]
+		return last.Playback == tray.PlaybackPlaying && last.Title == "Leased Track" && last.Subtitle == "Zero Artist"
+	})
+}
+
+func TestDaemonTrayLeaseWithFixedTrayDoesNotPanic(t *testing.T) {
+	fixed := &fakeTray{}
+	d, dir, _ := startTestDaemon(t, Options{Tray: fixed})
+
+	rawInfo := callJSONRPC(t, dir, control.MethodCoreInfo, nil)
+	var info control.CoreInfo
+	if err := json.Unmarshal(rawInfo, &info); err != nil {
+		t.Fatalf("unmarshal core.info: %v", err)
+	}
+	if !slices.Contains(info.Capabilities, "tray") {
+		t.Fatalf("expected tray capability for fixed tray, got %v", info.Capabilities)
+	}
+	if slices.Contains(info.Capabilities, "tray_lease") {
+		t.Fatalf("fixed non-recreatable tray must not advertise tray_lease, got %v", info.Capabilities)
+	}
+
+	waitUntil(t, 2*time.Second, "fixed tray started once", func() bool {
+		fixed.mu.Lock()
+		defer fixed.mu.Unlock()
+		return fixed.startCount == 1 && len(fixed.states) > 0
+	})
+
+	conn, count := acquireTrayLeaseConn(t, dir, "zero-pet")
+	if count != 1 {
+		t.Fatalf("active_leases = %d, want 1", count)
+	}
+	fixed.mu.Lock()
+	closeAfterAcquire := fixed.closeCount
+	startAfterAcquire := fixed.startCount
+	fixed.mu.Unlock()
+	if closeAfterAcquire != 0 || startAfterAcquire != 1 {
+		t.Fatalf("fixed tray should not be destroyed on lease: startCount=%d closeCount=%d", startAfterAcquire, closeAfterAcquire)
+	}
+
+	_ = conn.Close()
+	waitUntil(t, 2*time.Second, "fixed tray lease count returns to 0", func() bool {
+		d.trayMu.Lock()
+		defer d.trayMu.Unlock()
+		return d.trayLeases == 0
+	})
+	fixed.mu.Lock()
+	closeAfterRelease := fixed.closeCount
+	startAfterRelease := fixed.startCount
+	fixed.mu.Unlock()
+	if closeAfterRelease != 0 || startAfterRelease != 1 {
+		t.Fatalf("fixed tray should remain alive without restart: startCount=%d closeCount=%d", startAfterRelease, closeAfterRelease)
+	}
+}
+
+func TestDaemonDisableTrayOverridesTrayAndFactory(t *testing.T) {
+	fixed := &fakeTray{}
+	var factoryCalls atomic.Int32
+	_, dir, _ := startTestDaemon(t, Options{
+		DisableTray: true,
+		Tray:        fixed,
+		TrayFactory: func(cb tray.Callbacks) tray.Service {
+			factoryCalls.Add(1)
+			return &fakeTray{cb: cb}
+		},
+	})
+
+	rawInfo := callJSONRPC(t, dir, control.MethodCoreInfo, nil)
+	var info control.CoreInfo
+	if err := json.Unmarshal(rawInfo, &info); err != nil {
+		t.Fatalf("unmarshal core.info: %v", err)
+	}
+	if slices.Contains(info.Capabilities, "tray") || slices.Contains(info.Capabilities, "tray_lease") {
+		t.Fatalf("DisableTray=true must not advertise tray or tray_lease, got %v", info.Capabilities)
+	}
+	if factoryCalls.Load() != 0 {
+		t.Fatalf("TrayFactory called %d times with DisableTray=true, want 0", factoryCalls.Load())
+	}
+	fixed.mu.Lock()
+	defer fixed.mu.Unlock()
+	if fixed.startCount != 0 || fixed.closeCount != 0 || len(fixed.states) != 0 {
+		t.Fatalf("fixed tray should not be used when DisableTray=true: start=%d close=%d updates=%d",
+			fixed.startCount, fixed.closeCount, len(fixed.states))
+	}
+}
+
+func TestDaemonTrayLeaseConcurrentOrderingAndReplay(t *testing.T) {
+	var (
+		mu             sync.Mutex
+		trays          []*fakeTray
+		closingStarted = make(chan struct{})
+		allowClose     = make(chan struct{})
+		recreateStart  = make(chan struct{})
+		allowStart     = make(chan struct{})
+	)
+	var firstCloseOnce, secondStartOnce sync.Once
+
+	d, _, _ := startTestDaemon(t, Options{
+		TrayFactory: func(cb tray.Callbacks) tray.Service {
+			mu.Lock()
+			idx := len(trays)
+			ft := &fakeTray{cb: cb}
+			if idx == 0 {
+				ft.onClose = func() {
+					firstCloseOnce.Do(func() {
+						close(closingStarted)
+						<-allowClose
+					})
+				}
+			} else if idx == 1 {
+				ft.onStart = func() {
+					secondStartOnce.Do(func() {
+						close(recreateStart)
+						<-allowStart
+					})
+				}
+			}
+			trays = append(trays, ft)
+			mu.Unlock()
+			return ft
+		},
+	})
+
+	mu.Lock()
+	if len(trays) != 1 {
+		mu.Unlock()
+		t.Fatalf("expected 1 initial tray, got %d", len(trays))
+	}
+	first := trays[0]
+	mu.Unlock()
+	first.mu.Lock()
+	if first.startCount != 1 || len(first.states) == 0 {
+		first.mu.Unlock()
+		t.Fatalf("initial tray should be started and synced before serving: start=%d updates=%d", first.startCount, len(first.states))
+	}
+	first.mu.Unlock()
+
+	// 1. 并发 0 -> 1 -> 2 申请：第二个申请者必须等到首个托盘 Close() 彻底完成后才返回。
+	type leaseResult struct {
+		release func()
+		count   int
+	}
+	acq1Done := make(chan leaseResult, 1)
+	go func() {
+		rel, cnt := d.AcquireTrayLease()
+		acq1Done <- leaseResult{release: rel, count: cnt}
+	}()
+
+	select {
+	case <-closingStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for first tray Close to start")
+	}
+
+	// 验证在 trayOpMu 被慢 Close 占用期间，Info() 不会被阻塞。
+	infoDone := make(chan control.CoreInfo, 1)
+	go func() {
+		infoDone <- d.Info()
+	}()
+	select {
+	case info := <-infoDone:
+		if !slices.Contains(info.Capabilities, "tray_lease") {
+			t.Fatalf("expected tray_lease while close in flight, got %v", info.Capabilities)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatalf("Info() blocked on trayOpMu during tray Close")
+	}
+
+	acq2Done := make(chan leaseResult, 1)
+	go func() {
+		rel, cnt := d.AcquireTrayLease()
+		acq2Done <- leaseResult{release: rel, count: cnt}
+	}()
+
+	select {
+	case res := <-acq2Done:
+		t.Fatalf("second acquirer returned early before first tray Close finished: count=%d", res.count)
+	case <-time.After(80 * time.Millisecond):
+	}
+
+	close(allowClose)
+	res1 := <-acq1Done
+	res2 := <-acq2Done
+	if res1.count != 1 || res2.count != 2 {
+		t.Fatalf("lease counts = (%d, %d), want (1, 2)", res1.count, res2.count)
+	}
+	first.mu.Lock()
+	if first.closeCount != 1 {
+		first.mu.Unlock()
+		t.Fatalf("first tray closeCount = %d, want 1", first.closeCount)
+	}
+	first.mu.Unlock()
+
+	// 2. 释放 2 -> 1 不重建；随后在 1 -> 0 重建期间并发 publishExternal，最终回放顺序必须保留最新状态。
+	res1.release()
+	mu.Lock()
+	if len(trays) != 1 {
+		mu.Unlock()
+		t.Fatalf("unexpected tray recreated while 1 lease remains: %d", len(trays))
+	}
+	mu.Unlock()
+
+	d.publishExternal(session.Snapshot{
+		Player: player.State{
+			PlaybackState: media.StatePaused,
+			Current:       &store.Song{ID: "s-a", Title: "Track A", Artist: "Artist A"},
+		},
+	}, false)
+
+	releaseDone := make(chan struct{})
+	go func() {
+		res2.release()
+		close(releaseDone)
+	}()
+
+	select {
+	case <-recreateStart:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for recreated tray Start")
+	}
+
+	pubDone := make(chan struct{})
+	go func() {
+		d.publishExternal(session.Snapshot{
+			Player: player.State{
+				PlaybackState: media.StatePlaying,
+				Current:       &store.Song{ID: "s-b", Title: "Track B", Artist: "Artist B"},
+			},
+		}, false)
+		close(pubDone)
+	}()
+
+	// 给并发 publishExternal 一点时间进入 trayOpMu 等待队列，然后放行 Start。
+	time.Sleep(50 * time.Millisecond)
+	close(allowStart)
+
+	select {
+	case <-releaseDone:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for lease release")
+	}
+	select {
+	case <-pubDone:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for concurrent publishExternal")
+	}
+
+	mu.Lock()
+	if len(trays) != 2 {
+		mu.Unlock()
+		t.Fatalf("expected 2 trays total, got %d", len(trays))
+	}
+	second := trays[1]
+	mu.Unlock()
+
+	second.mu.Lock()
+	defer second.mu.Unlock()
+	if second.startCount != 1 || second.closeCount != 0 {
+		t.Fatalf("second tray counts: start=%d close=%d, want 1/0", second.startCount, second.closeCount)
+	}
+	if len(second.states) == 0 {
+		t.Fatalf("second tray received no updates")
+	}
+	last := second.states[len(second.states)-1]
+	if last.Playback != tray.PlaybackPlaying || last.Title != "Track B" || last.Subtitle != "Artist B" {
+		t.Fatalf("final tray state = %+v (history=%+v), want Track B playing", last, second.states)
 	}
 }

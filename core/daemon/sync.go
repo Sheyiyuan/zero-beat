@@ -192,19 +192,24 @@ func (d *Daemon) publishExternal(snap session.Snapshot, forceTray bool) {
 		artwork := d.resolveSysMediaArtwork(snap.Player.Current)
 		d.sysMedia.Publish(toSysMediaSnapshotWithArtwork(snap.Player, artwork))
 	}
-	if d.traySvc != nil {
-		ts := toTrayState(snap.Player)
-		d.mu.Lock()
-		changed := forceTray || !d.hasTray || d.lastTray.Playback != ts.Playback ||
-			d.lastTray.Title != ts.Title || d.lastTray.Subtitle != ts.Subtitle
-		if changed {
-			d.lastTray = ts
-			d.hasTray = true
-		}
-		d.mu.Unlock()
-		if changed {
-			d.traySvc.Update(ts)
-		}
+	ts := toTrayState(snap.Player)
+	d.trayOpMu.Lock()
+	defer d.trayOpMu.Unlock()
+
+	d.trayMu.Lock()
+	changed := forceTray || !d.hasTray || d.lastTray.Playback != ts.Playback ||
+		d.lastTray.Title != ts.Title || d.lastTray.Subtitle != ts.Subtitle
+	if changed {
+		d.lastTray = ts
+		d.hasTray = true
+	}
+	svc := d.traySvc
+	if d.closed.Load() || (d.trayLeases > 0 && d.trayFactory != nil) {
+		svc = nil
+	}
+	d.trayMu.Unlock()
+	if changed && svc != nil {
+		svc.Update(ts)
 	}
 }
 

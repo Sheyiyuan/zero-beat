@@ -11,16 +11,34 @@ import (
 )
 
 func (s *Server) serveRPC(conn net.Conn, message json.RawMessage) {
-	response, after := s.rpc.Handle(s.ctx, message, AccessCommand)
+	response, follow := s.rpc.handle(s.ctx, message, AccessCommand, true)
+	if follow.release != nil {
+		defer follow.release()
+	}
 	encoder := json.NewEncoder(conn)
 	_ = conn.SetWriteDeadline(time.Now().Add(DefaultTimeout))
-	if err := encoder.Encode(response); err != nil || after == nil {
+	if err := encoder.Encode(response); err != nil {
+		return
+	}
+	if follow.release != nil {
+		// 持久租约连接：清除读超时并阻塞等待对端断开或服务关闭，退出时 defer 立即归还租约。
+		_ = conn.SetReadDeadline(time.Time{})
+		stop := context.AfterFunc(s.ctx, func() { _ = conn.Close() })
+		defer stop()
+		var buf [64]byte
+		for {
+			if _, err := conn.Read(buf[:]); err != nil {
+				return
+			}
+		}
+	}
+	if follow.eventsAfter == nil {
 		return
 	}
 
 	ctx, cancel := s.subscriptionContext(conn)
 	defer cancel()
-	_ = s.rpc.Follow(ctx, *after, func(batch EventBatch) error {
+	_ = s.rpc.Follow(ctx, *follow.eventsAfter, func(batch EventBatch) error {
 		_ = conn.SetWriteDeadline(time.Now().Add(DefaultTimeout))
 		return encoder.Encode(EventNotification(batch))
 	})

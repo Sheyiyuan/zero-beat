@@ -20,6 +20,8 @@ const (
 	MethodCoreInfo = "core.info"
 	// MethodCoreShutdown 请求 Core Daemon 优雅退出。
 	MethodCoreShutdown = "core.shutdown"
+	// MethodCoreTrayAcquire 请求在当前连接存活期间接管系统托盘展示权（连接断开即自动归还）。
+	MethodCoreTrayAcquire = "core.tray.acquire"
 	// MethodAuthReload 从本地持久化存储热重载各音源账号会话。
 	MethodAuthReload = "auth.reload"
 	// MethodPlayerSpeed 设置播放倍速（0.5–2.0）。
@@ -63,6 +65,7 @@ var queryMethods = []string{
 
 var commandMethods = []string{
 	MethodCoreShutdown,
+	MethodCoreTrayAcquire,
 	MethodAuthReload,
 	"auth.login.start", "auth.login.poll", "auth.login.cancel", "auth.logout",
 	"player.play", "player.pause", "player.resume", "player.toggle", "player.stop",
@@ -154,37 +157,61 @@ func (i Invocation) Respond(result any, err *RPCError) {
 	}
 }
 
+// TrayLeaseHandler acquires a tray ownership lease for the given owner name.
+// It returns a release callback (invoked when the lease connection closes)
+// and the resulting active lease count.
+type TrayLeaseHandler func(owner string) (release func(), activeCount int, err *RPCError)
+
 // RPC owns the shared method dispatch, access checks and event log.
 type RPC struct {
-	send   func(any)
-	events *EventLog
+	send      func(any)
+	events    *EventLog
+	trayLease TrayLeaseHandler
 }
 
 func NewRPC(send func(any), events *EventLog) *RPC {
 	return &RPC{send: send, events: events}
 }
 
+// SetTrayLeaseHandler registers the handler for persistent core.tray.acquire leases.
+func (r *RPC) SetTrayLeaseHandler(fn TrayLeaseHandler) {
+	if r == nil {
+		return
+	}
+	r.trayLease = fn
+}
+
+type rpcFollow struct {
+	eventsAfter *string
+	release     func()
+}
+
 // Handle processes one request. A non-nil cursor asks the transport to start a stream after the response.
 func (r *RPC) Handle(ctx context.Context, data []byte, access Access) (RPCResponse, *string) {
+	resp, follow := r.handle(ctx, data, access, false)
+	return resp, follow.eventsAfter
+}
+
+func (r *RPC) handle(ctx context.Context, data []byte, access Access, allowLease bool) (RPCResponse, rpcFollow) {
 	response := RPCResponse{JSONRPC: "2.0", ID: json.RawMessage("null")}
 	if !json.Valid(data) {
 		response.Error = &RPCError{Code: -32700, Message: "JSON 请求格式无效"}
-		return response, nil
+		return response, rpcFollow{}
 	}
 	var request rpcRequest
 	if err := json.Unmarshal(data, &request); err != nil || !validRPCID(request.ID) {
 		response.Error = &RPCError{Code: -32600, Message: "需要带 id 的 JSON-RPC 请求"}
-		return response, nil
+		return response, rpcFollow{}
 	}
 	response.ID = request.ID
 	if request.JSONRPC != "2.0" || request.Method == "" {
 		response.Error = &RPCError{Code: -32600, Message: "需要 JSON-RPC 2.0 和方法名"}
-		return response, nil
+		return response, rpcFollow{}
 	}
 	var params map[string]json.RawMessage
 	if err := DecodeParams(request.Params, &params); err != nil {
 		response.Error = err
-		return response, nil
+		return response, rpcFollow{}
 	}
 	if request.Method == MethodCoreHello {
 		commands := []string{}
@@ -196,21 +223,24 @@ func (r *RPC) Handle(ctx context.Context, data []byte, access Access) (RPCRespon
 			Query   []string `json:"query"`
 			Command []string `json:"command"`
 		}{API: 1, Query: slices.Clone(queryMethods), Command: commands}
-		return response, nil
+		return response, rpcFollow{}
 	}
 	if slices.Contains(commandMethods, request.Method) {
 		if access != AccessCommand {
 			response.Error = &RPCError{Code: -32001, Message: "当前连接只有查询权限"}
-			return response, nil
+			return response, rpcFollow{}
 		}
 	} else if !slices.Contains(queryMethods, request.Method) {
 		response.Error = &RPCError{Code: -32601, Message: "未知方法"}
-		return response, nil
+		return response, rpcFollow{}
 	}
 
 	switch request.Method {
 	case "events.read", "events.subscribe":
-		return r.eventRequest(request, response)
+		resp, after := r.eventRequest(request, response)
+		return resp, rpcFollow{eventsAfter: after}
+	case MethodCoreTrayAcquire:
+		return r.trayLeaseRequest(ctx, request, response, allowLease)
 	default:
 		timeout := methodTimeout(request.Method)
 		callCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -222,8 +252,45 @@ func (r *RPC) Handle(ctx context.Context, data []byte, access Access) (RPCRespon
 		} else if response.Result == nil {
 			response.Result = struct{}{}
 		}
-		return response, nil
+		return response, rpcFollow{}
 	}
+}
+
+func (r *RPC) trayLeaseRequest(ctx context.Context, request rpcRequest, response RPCResponse, allowLease bool) (RPCResponse, rpcFollow) {
+	var params struct {
+		Owner string `json:"owner"`
+	}
+	if err := DecodeParams(request.Params, &params); err != nil {
+		response.Error = err
+		return response, rpcFollow{}
+	}
+	if !allowLease {
+		response.Error = &RPCError{Code: -32010, Message: "core.tray.acquire 仅支持本机 Unix socket 持久连接"}
+		return response, rpcFollow{}
+	}
+	if r.trayLease == nil {
+		response.Error = &RPCError{Code: -32010, Message: "当前实例不支持托盘接管租约"}
+		return response, rpcFollow{}
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			response.Error = &RPCError{Code: -32010, Message: "请求已取消或服务正在关闭"}
+			return response, rpcFollow{}
+		}
+	}
+	release, activeCount, rpcErr := r.trayLease(strings.TrimSpace(params.Owner))
+	if rpcErr != nil {
+		response.Error = rpcErr
+		return response, rpcFollow{}
+	}
+	response.Result = struct {
+		Acquired     bool `json:"acquired"`
+		ActiveLeases int  `json:"active_leases"`
+	}{
+		Acquired:     true,
+		ActiveLeases: activeCount,
+	}
+	return response, rpcFollow{release: release}
 }
 
 func methodTimeout(method string) time.Duration {

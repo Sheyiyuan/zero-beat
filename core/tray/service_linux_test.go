@@ -270,8 +270,15 @@ func TestSNIPropertiesTitleTooltipAndIconPixmap(t *testing.T) {
 	if all["Status"].Value() != "Active" {
 		t.Fatalf("Status = %v", all["Status"].Value())
 	}
-	if all["IconName"].Value() != defaultIconName {
-		t.Fatalf("默认 IconName = %v，期望 %s", all["IconName"].Value(), defaultIconName)
+	if all["IconName"].Value() != "" {
+		t.Fatalf("默认启用内置像素图标时 IconName 应为空字符串，实际 %v", all["IconName"].Value())
+	}
+	defaultPixmaps, ok := all["IconPixmap"].Value().([]sniPixmap)
+	if !ok || len(defaultPixmaps) == 0 {
+		t.Fatalf("默认 IconPixmap 应返回内置 Zero 多尺寸图标，实际 %#v", all["IconPixmap"].Value())
+	}
+	if len(defaultPixmaps) != len(DefaultIconPixmaps()) {
+		t.Fatalf("默认 IconPixmap 数量 = %d，期望 %d", len(defaultPixmaps), len(DefaultIconPixmaps()))
 	}
 	if all["Menu"].Value() != menuPath {
 		t.Fatalf("Menu = %v，期望 %s", all["Menu"].Value(), menuPath)

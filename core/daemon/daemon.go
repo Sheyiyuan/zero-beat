@@ -58,13 +58,21 @@ type Daemon struct {
 	rpc         *control.RPC
 	server      *control.Server
 	ws          *control.WebSocketServer
-	traySvc     tray.Service
 	sysMedia    sysmedia.Service
 	notifier    notify.Service
 	notifyCh    chan notifyJob
 	notifyWG    sync.WaitGroup
 	coverCache  *cover.Cache
 	coverWG     sync.WaitGroup
+
+	trayOpMu    sync.Mutex
+	trayMu      sync.Mutex
+	trayFactory func(tray.Callbacks) tray.Service
+	traySvc     tray.Service
+	trayFixed   bool
+	trayLeases  int
+	lastTray    tray.State
+	hasTray     bool
 
 	ctx        context.Context
 	cancel     context.CancelFunc
@@ -80,8 +88,6 @@ type Daemon struct {
 	hasSnap              bool
 	lastSnap             session.Snapshot
 	lastQueueIDs         []string
-	lastTray             tray.State
-	hasTray              bool
 	localFirst           bool
 	desktopNotifications bool
 	tasks                map[string]*rpcLibraryTask
@@ -182,6 +188,16 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 	d.seedInitialSnapshot(sess.Snapshot())
 
 	d.rpc = control.NewRPC(d.dispatchRPC, d.events)
+	d.rpc.SetTrayLeaseHandler(func(_ string) (func(), int, *control.RPCError) {
+		if d.closed.Load() {
+			return nil, 0, &control.RPCError{Code: -32010, Message: "守护进程正在关闭"}
+		}
+		release, activeCount := d.AcquireTrayLease()
+		if activeCount == 0 {
+			return nil, 0, &control.RPCError{Code: -32010, Message: "守护进程正在关闭"}
+		}
+		return release, activeCount, nil
+	})
 
 	srv, err := control.ListenRPC(d.dataDir, d.rpc)
 	if err != nil {
@@ -211,13 +227,22 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 		}
 	}
 
-	switch {
-	case opts.Tray != nil:
-		d.traySvc = opts.Tray
-	case opts.TrayFactory != nil:
-		d.traySvc = opts.TrayFactory(d.TrayCallbacks())
-	case !opts.DisableTray:
-		d.traySvc = tray.New(d.TrayCallbacks())
+	if !opts.DisableTray {
+		switch {
+		case opts.Tray != nil:
+			d.traySvc = opts.Tray
+			if opts.TrayFactory != nil {
+				d.trayFactory = opts.TrayFactory
+			} else {
+				d.trayFixed = true
+			}
+		case opts.TrayFactory != nil:
+			d.trayFactory = opts.TrayFactory
+			d.traySvc = d.trayFactory(d.TrayCallbacks())
+		default:
+			d.trayFactory = tray.New
+			d.traySvc = d.trayFactory(d.TrayCallbacks())
+		}
 	}
 
 	if opts.Notifier != nil {
@@ -244,15 +269,23 @@ func (d *Daemon) Run(ctx context.Context) error {
 		ctx = context.Background()
 	}
 
-	go d.server.Serve()
-
-	if d.traySvc != nil {
-		_ = d.traySvc.Start(d.ctx)
+	d.trayOpMu.Lock()
+	d.trayMu.Lock()
+	var initialTray tray.Service
+	if !d.closed.Load() && d.trayLeases == 0 {
+		initialTray = d.traySvc
 	}
+	d.trayMu.Unlock()
+	if initialTray != nil {
+		_ = initialTray.Start(d.ctx)
+	}
+	d.trayOpMu.Unlock()
 
 	// 推送初始快照到 MPRIS 与托盘。
 	initial := d.session.Snapshot()
 	d.publishExternal(initial, true)
+
+	go d.server.Serve()
 
 	snapCh, unsubSnap := d.session.Subscribe()
 	defer unsubSnap()
@@ -340,9 +373,15 @@ func (d *Daemon) Close() error {
 		if d.server != nil {
 			d.server.Close()
 		}
-		if d.traySvc != nil {
-			_ = d.traySvc.Close()
+		d.trayOpMu.Lock()
+		d.trayMu.Lock()
+		traySvc := d.traySvc
+		d.traySvc = nil
+		d.trayMu.Unlock()
+		if traySvc != nil {
+			_ = traySvc.Close()
 		}
+		d.trayOpMu.Unlock()
 		if d.sysMedia != nil {
 			d.sysMedia.Close()
 		}
@@ -375,8 +414,15 @@ func (d *Daemon) Info() control.CoreInfo {
 	if d.sysMedia != nil {
 		caps = append(caps, "mpris")
 	}
-	if d.traySvc != nil {
+	d.trayMu.Lock()
+	hasTray := d.traySvc != nil || d.trayFactory != nil || d.trayFixed
+	canLeaseTray := d.trayFactory != nil
+	d.trayMu.Unlock()
+	if hasTray {
 		caps = append(caps, "tray")
+	}
+	if canLeaseTray {
+		caps = append(caps, "tray_lease")
 	}
 	if d.notifier != nil {
 		caps = append(caps, "notify")
@@ -412,6 +458,71 @@ func (d *Daemon) Session() *session.Session {
 		return nil
 	}
 	return d.session
+}
+
+// AcquireTrayLease 申请在租约存活期间接管系统托盘展示权，并返回幂等的释放函数与当前活跃租约数。
+// 首个租约（0 -> 1）会关闭并释放守护进程自带托盘；最后一个租约释放（1 -> 0）时自动重建托盘并同步最新状态。
+func (d *Daemon) AcquireTrayLease() (release func(), activeCount int) {
+	if d == nil {
+		return func() {}, 0
+	}
+
+	d.trayOpMu.Lock()
+	defer d.trayOpMu.Unlock()
+
+	var toClose tray.Service
+	d.trayMu.Lock()
+	if d.closed.Load() {
+		d.trayMu.Unlock()
+		return func() {}, 0
+	}
+	d.trayLeases++
+	activeCount = d.trayLeases
+	if d.trayFactory != nil && d.traySvc != nil {
+		toClose = d.traySvc
+		d.traySvc = nil
+	}
+	d.trayMu.Unlock()
+
+	if toClose != nil {
+		_ = toClose.Close()
+	}
+
+	var once sync.Once
+	release = func() {
+		once.Do(func() {
+			d.releaseTrayLease()
+		})
+	}
+	return release, activeCount
+}
+
+func (d *Daemon) releaseTrayLease() {
+	d.trayOpMu.Lock()
+	defer d.trayOpMu.Unlock()
+
+	var toStart tray.Service
+	d.trayMu.Lock()
+	if d.trayLeases > 0 {
+		d.trayLeases--
+	}
+	if d.trayLeases == 0 && !d.closed.Load() && d.trayFactory != nil && d.traySvc == nil {
+		toStart = d.trayFactory(d.TrayCallbacks())
+		d.traySvc = toStart
+	}
+	d.trayMu.Unlock()
+
+	if toStart != nil {
+		_ = toStart.Start(d.ctx)
+		d.trayMu.Lock()
+		stillCurrent := d.traySvc == toStart && !d.closed.Load() && d.trayLeases == 0
+		replay := d.lastTray
+		hasReplay := d.hasTray
+		d.trayMu.Unlock()
+		if stillCurrent && hasReplay {
+			toStart.Update(replay)
+		}
+	}
 }
 
 // TrayCallbacks 返回绑定到本守护进程的托盘回调集合。

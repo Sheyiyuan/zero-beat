@@ -4,6 +4,7 @@ package tray
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/introspect"
@@ -113,7 +114,7 @@ func sniProperty(st State, name string) (dbus.Variant, bool) {
 	case "IconName":
 		return dbus.MakeVariant(effectiveIconName(st)), true
 	case "IconPixmap":
-		return dbus.MakeVariant(toSNIPixmaps(st.IconPixmaps)), true
+		return dbus.MakeVariant(effectiveIconPixmaps(st)), true
 	case "OverlayIconName":
 		return dbus.MakeVariant(""), true
 	case "OverlayIconPixmap":
@@ -145,11 +146,42 @@ func sniStatus(_ State) string {
 	return "Active"
 }
 
+var (
+	defaultSNIPixmapsOnce sync.Once
+	cachedDefaultSNIPix   []sniPixmap
+)
+
+func defaultSNIPixmaps() []sniPixmap {
+	defaultSNIPixmapsOnce.Do(func() {
+		cachedDefaultSNIPix = toSNIPixmaps(DefaultIconPixmaps())
+	})
+	return cachedDefaultSNIPix
+}
+
+func hasValidIconPixmaps(src []IconPixmap) bool {
+	for _, p := range src {
+		if p.Width > 0 && p.Height > 0 && len(p.RGBA) == p.Width*p.Height*4 {
+			return true
+		}
+	}
+	return false
+}
+
+func effectiveIconPixmaps(st State) []sniPixmap {
+	if pixmaps := toSNIPixmaps(st.IconPixmaps); len(pixmaps) > 0 {
+		return pixmaps
+	}
+	if strings.TrimSpace(st.IconName) != "" {
+		return []sniPixmap{}
+	}
+	return defaultSNIPixmaps()
+}
+
 func effectiveIconName(st State) string {
 	if name := strings.TrimSpace(st.IconName); name != "" {
 		return name
 	}
-	if len(toSNIPixmaps(st.IconPixmaps)) > 0 {
+	if hasValidIconPixmaps(st.IconPixmaps) || len(defaultSNIPixmaps()) > 0 {
 		return ""
 	}
 	return defaultIconName

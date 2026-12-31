@@ -28,8 +28,8 @@ type State struct {
 	Title       string         // 当前曲目标题；空表示空闲
 	Subtitle    string         // 歌手或副标题
 	Tooltip     string         // 自定义悬浮提示正文；为空时根据 Title/Subtitle/Playback 自动生成
-	IconName    string         // freedesktop 主题图标名；为空且无 IconPixmaps 时使用默认图标名
-	IconPixmaps []IconPixmap   // 可选 RGBA 像素图标数据（支持多尺寸）
+	IconName    string         // freedesktop 主题图标名；为空且无 IconPixmaps 时优先使用内置默认图标，再回退默认图标名
+	IconPixmaps []IconPixmap   // 可选 RGBA 像素图标数据（支持多尺寸）；为空且无 IconName 时使用 DefaultIconPixmaps()
 }
 
 // Callbacks 定义托盘用户交互回调，任意字段均可为 nil。

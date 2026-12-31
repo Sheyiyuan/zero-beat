@@ -268,20 +268,7 @@ func (s *linuxService) Close() error {
 
 func cloneState(st State) State {
 	cp := st
-	if len(st.IconPixmaps) > 0 {
-		cp.IconPixmaps = make([]IconPixmap, len(st.IconPixmaps))
-		for i, p := range st.IconPixmaps {
-			var buf []byte
-			if len(p.RGBA) > 0 {
-				buf = append([]byte(nil), p.RGBA...)
-			}
-			cp.IconPixmaps[i] = IconPixmap{
-				Width:  p.Width,
-				Height: p.Height,
-				RGBA:   buf,
-			}
-		}
-	}
+	cp.IconPixmaps = cloneIconPixmaps(st.IconPixmaps)
 	return cp
 }
 
@@ -289,8 +276,8 @@ func stateIconChanged(a, b State) bool {
 	if effectiveIconName(a) != effectiveIconName(b) {
 		return true
 	}
-	pa := toSNIPixmaps(a.IconPixmaps)
-	pb := toSNIPixmaps(b.IconPixmaps)
+	pa := effectiveIconPixmaps(a)
+	pb := effectiveIconPixmaps(b)
 	if len(pa) != len(pb) {
 		return true
 	}
