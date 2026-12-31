@@ -56,14 +56,48 @@ type PlayerState struct {
 	PlaylistID string    `json:"playlist_id,omitempty"`
 }
 
-// LyricsResult matches `library.lyrics.get`.
+// RPCLyricLine matches one item inside Zero Core's `lyrics.get` response `lines` array.
+type RPCLyricLine struct {
+	StartMS     int64  `json:"start_ms"`
+	Text        string `json:"text"`
+	Translation string `json:"translation,omitempty"`
+}
+
+// LyricsResult matches Zero Core's `lyrics.get` (and legacy `library.lyrics.get`).
 type LyricsResult struct {
-	SongID    string `json:"song_id"`
-	Cached    bool   `json:"cached"`
-	Source    string `json:"source,omitempty"`
-	Scope     string `json:"scope,omitempty"`
-	PlainText string `json:"plain_text,omitempty"`
-	SyncedLRC string `json:"synced_lrc,omitempty"`
+	SongID    string         `json:"song_id"`
+	Cached    bool           `json:"cached"`
+	Synced    bool           `json:"synced"`
+	OffsetMS  int            `json:"offset_ms"`
+	Source    string         `json:"source,omitempty"`
+	Scope     string         `json:"scope,omitempty"`
+	Lines     []RPCLyricLine `json:"lines,omitempty"`
+	PlainText string         `json:"plain_text,omitempty"`
+	SyncedLRC string         `json:"synced_lrc,omitempty"`
+}
+
+// ParsedLines converts structured `lyrics.get` lines (or legacy `synced_lrc`) into sorted LyricLines.
+func (r LyricsResult) ParsedLines() []LyricLine {
+	if len(r.Lines) > 0 {
+		out := make([]LyricLine, 0, len(r.Lines))
+		for _, ln := range r.Lines {
+			text := strings.TrimSpace(ln.Text)
+			if text == "" {
+				continue
+			}
+			out = append(out, LyricLine{
+				TimeMS: ln.StartMS,
+				Text:   text,
+			})
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	if strings.TrimSpace(r.SyncedLRC) != "" {
+		return ParseLRC(r.SyncedLRC)
+	}
+	return nil
 }
 
 // TagsResult matches `library.tags.get`.

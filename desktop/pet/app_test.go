@@ -1420,7 +1420,7 @@ func TestPollOnceStaleTrackLyricsNotCommitted(t *testing.T) {
 					}
 				case "settings.get":
 					result = coreclient.SettingsState{CompDB: 1}
-				case "library.lyrics.get":
+				case "lyrics.get", "library.lyrics.get":
 					close(inLyrics)
 					<-releaseLyrics
 					result = coreclient.LyricsResult{SongID: "song-old", SyncedLRC: "[00:01.00]Stale Lyric"}

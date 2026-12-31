@@ -13,8 +13,10 @@ type BubbleRenderer struct {
 	cachedMain   string
 	cachedSub    string
 	cachedMaxW   float32
+	cachedMaxH   float32
 	mainLayout   *ui.TextLayout
 	subLayout    *ui.TextLayout
+	mainWrapW    float32 // layout width used when shaping mainLayout (0 => single-line Start aligned)
 	mainW, mainH float32
 	subW, subH   float32
 	cardPath     ui.Path
@@ -27,57 +29,212 @@ const (
 	bubbleRadius   float32 = 13
 	bubblePadX     float32 = 12
 	bubblePadY     float32 = 7
+	bubbleSubGap   float32 = 3.0
 )
+
+var (
+	bubbleMainFont = ui.Font{Size: 12.5, Weight: 600, LineHeight: 1.28}
+	bubbleSubFont  = ui.Font{Size: 10.0, Weight: 400, LineHeight: 1.22}
+)
+
+// normalizeBubbleText collapses embedded newlines/tabs/runs of whitespace into single spaces
+// so multi-line LRC strings or raw metadata never introduce unexpected line breaks.
+func normalizeBubbleText(s string) string {
+	if s == "" {
+		return ""
+	}
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// shapeSingleLineEllipsis shapes text strictly on a single line (Width: 0) and truncates
+// by actual shaped pixel width with a trailing ellipsis ("…") if it exceeds maxW.
+func shapeSingleLineEllipsis(text string, font ui.Font, maxW float32) (lay *ui.TextLayout, w, h float32) {
+	if text == "" || maxW <= 0 {
+		return nil, 0, 0
+	}
+	shape := ui.TextShape{Width: 0, Align: ui.Start}
+	lay = ui.ShapeRichTextWith([]ui.Span{{Text: text}}, font, shape)
+	w, h = lay.Size()
+	if w <= maxW {
+		return lay, w, h
+	}
+
+	runes := []rune(text)
+	lo, hi := 0, len(runes)
+	var bestLay *ui.TextLayout
+	var bestW, bestH float32
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		cand := strings.TrimRight(string(runes[:mid]), " ·,，、") + "…"
+		l := ui.ShapeRichTextWith([]ui.Span{{Text: cand}}, font, shape)
+		cw, ch := l.Size()
+		if cw <= maxW {
+			bestLay, bestW, bestH = l, cw, ch
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	if bestLay != nil {
+		return bestLay, bestW, bestH
+	}
+	ell := ui.ShapeRichTextWith([]ui.Span{{Text: "…"}}, font, shape)
+	ew, eh := ell.Size()
+	return ell, ew, eh
+}
+
+// shapeBoundedBalancedLines shapes text into at most maxLines lines within maxW:
+//   - If it fits on 1 line, returns a tight single-line layout (wrapW=0).
+//   - If it fits within maxLines, tightens wrapW via binary search so wrapped lines split evenly
+//     (preventing awkward 1-2 character orphan lines and hugging the bubble tightly around text).
+//   - If it exceeds maxLines, binary-searches the longest rune prefix + "…" that fits cleanly
+//     within maxLines so glyphs are never vertically clipped.
+func shapeBoundedBalancedLines(text string, font ui.Font, maxW float32, maxLines int) (lay *ui.TextLayout, wrapW, w, h float32) {
+	if text == "" || maxW <= 0 {
+		return nil, 0, 0, 0
+	}
+	if maxLines <= 1 {
+		l, sw, sh := shapeSingleLineEllipsis(text, font, maxW)
+		return l, 0, sw, sh
+	}
+
+	singleLay := ui.ShapeRichTextWith([]ui.Span{{Text: text}}, font, ui.TextShape{Width: 0, Align: ui.Start})
+	singleW, singleH := singleLay.Size()
+	if singleW <= maxW || singleH <= 0 {
+		return singleLay, 0, singleW, singleH
+	}
+
+	maxAllowedH := singleH * (float32(maxLines) + 0.35)
+	fullLay := ui.ShapeRichTextWith([]ui.Span{{Text: text}}, font, ui.TextShape{Width: maxW, Align: ui.Center})
+	fullW, fullH := fullLay.Size()
+
+	if fullH <= maxAllowedH {
+		lines := int(math.Round(float64(fullH / singleH)))
+		if lines < 2 {
+			lines = 2
+		} else if lines > maxLines {
+			lines = maxLines
+		}
+		targetMaxH := singleH * (float32(lines) + 0.35)
+
+		// Balance multi-line breaks by finding the tightest wrap width that keeps the same line count.
+		lo := max(singleW/float32(lines), 48)
+		hi := maxW
+		bestW := maxW
+		bestLay := fullLay
+		bestActualW, bestActualH := fullW, fullH
+
+		if lo < hi-4 {
+			for i := 0; i < 8; i++ {
+				mid := (lo + hi) * 0.5
+				cand := ui.ShapeRichTextWith([]ui.Span{{Text: text}}, font, ui.TextShape{Width: mid, Align: ui.Center})
+				cw, ch := cand.Size()
+				if ch <= targetMaxH {
+					bestW = mid
+					bestLay, bestActualW, bestActualH = cand, cw, ch
+					hi = mid
+				} else {
+					lo = mid
+				}
+			}
+			// Add tiny safety slack (<= maxW) so rounding never triggers an extra wrap.
+			slackW := min(maxW, bestW+2)
+			if slackW > bestW {
+				cand := ui.ShapeRichTextWith([]ui.Span{{Text: text}}, font, ui.TextShape{Width: slackW, Align: ui.Center})
+				cw, ch := cand.Size()
+				if ch <= targetMaxH {
+					bestW = slackW
+					bestLay, bestActualW, bestActualH = cand, cw, ch
+				}
+			}
+		}
+		return bestLay, bestW, min(bestW, max(bestActualW, bestW)), bestActualH
+	}
+
+	// Exceeds maxLines: binary-search the longest prefix + "…" that fits within maxLines lines.
+	runes := []rune(text)
+	lo, hi := 0, len(runes)
+	var bestLay *ui.TextLayout
+	var bestW, bestH float32
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		cand := strings.TrimRight(string(runes[:mid]), " ·,，、") + "…"
+		l := ui.ShapeRichTextWith([]ui.Span{{Text: cand}}, font, ui.TextShape{Width: maxW, Align: ui.Center})
+		cw, ch := l.Size()
+		if ch <= maxAllowedH {
+			bestLay, bestW, bestH = l, cw, ch
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	if bestLay != nil {
+		return bestLay, maxW, min(maxW, max(bestW, 42)), bestH
+	}
+	l, sw, sh := shapeSingleLineEllipsis(text, font, maxW)
+	return l, 0, sw, sh
+}
 
 // Draw paints the pointer-tail bubble centered horizontally in area (anchored to bottom of area)
 // and returns the actual interactive bounding rectangle of the bubble card in window DIPs.
 func (b *BubbleRenderer) Draw(p *ui.Painter, area ui.Rect, mainText, subText string, isToast bool, accentDot bool, alpha float32) ui.Rect {
-	mainText = strings.TrimSpace(mainText)
-	subText = strings.TrimSpace(subText)
+	mainText = normalizeBubbleText(mainText)
+	subText = normalizeBubbleText(subText)
 	if (mainText == "" && subText == "") || alpha <= 0.01 {
 		b.lastCardRect = ui.Rect{}
 		return ui.Rect{}
 	}
 
-	mainText = truncateRunes(mainText, 44)
-	subText = truncateRunes(subText, 34)
-	maxTextW := area.W - bubblePadX*2 - 12
+	maxTextW := area.W - bubblePadX*2 - 8
 	if maxTextW < 80 {
 		maxTextW = 80
 	}
+	availCardH := area.H - bubbleTailH - 4
+	if availCardH < 28 {
+		availCardH = 28
+	}
 
-	if mainText != b.cachedMain || subText != b.cachedSub || math.Abs(float64(maxTextW-b.cachedMaxW)) > 1 {
+	if mainText != b.cachedMain || subText != b.cachedSub ||
+		math.Abs(float64(maxTextW-b.cachedMaxW)) > 1 ||
+		math.Abs(float64(availCardH-b.cachedMaxH)) > 1 {
 		b.cachedMain = mainText
 		b.cachedSub = subText
 		b.cachedMaxW = maxTextW
+		b.cachedMaxH = availCardH
 
-		b.mainLayout = nil
-		b.mainW, b.mainH = 0, 0
-		if mainText != "" {
-			b.mainLayout = ui.ShapeRichTextWith(
-				[]ui.Span{{Text: mainText}},
-				ui.Font{Size: 12.5, Weight: 600, LineHeight: 1.28},
-				ui.TextShape{Width: maxTextW, Align: ui.Center},
-			)
-			b.mainW, b.mainH = b.mainLayout.Size()
-			// Clamp rendered height to roughly two lines
-			if b.mainH > 34 {
-				b.mainH = 34
-			}
-		}
-
+		// Shape subText first as strictly 1 line with pixel-accurate ellipsis (never wraps/clips).
 		b.subLayout = nil
 		b.subW, b.subH = 0, 0
 		if subText != "" {
-			b.subLayout = ui.ShapeRichTextWith(
-				[]ui.Span{{Text: subText}},
-				ui.Font{Size: 10.0, Weight: 400, LineHeight: 1.22},
-				ui.TextShape{Width: maxTextW, Align: ui.Center},
-			)
-			b.subW, b.subH = b.subLayout.Size()
-			if b.subH > 15 {
-				b.subH = 15
+			b.subLayout, b.subW, b.subH = shapeSingleLineEllipsis(subText, bubbleSubFont, maxTextW)
+		}
+
+		// Compute how many lines mainText can cleanly fit inside availCardH without any clipping.
+		b.mainLayout = nil
+		b.mainWrapW, b.mainW, b.mainH = 0, 0, 0
+		if mainText != "" {
+			maxMainLines := 2
+			if b.subLayout == nil {
+				maxMainLines = 3
 			}
+			lineProbe := ui.ShapeRichTextWith([]ui.Span{{Text: "测"}}, bubbleMainFont, ui.TextShape{Width: 0, Align: ui.Start})
+			_, singleLineH := lineProbe.Size()
+			if singleLineH <= 0 {
+				singleLineH = 16
+			}
+			reservedSubH := float32(0)
+			if b.subH > 0 {
+				reservedSubH = b.subH + bubbleSubGap
+			}
+			budgetH := availCardH - bubblePadY*2 - reservedSubH
+			fitLines := int(math.Floor(float64((budgetH + 1) / singleLineH)))
+			if fitLines < 1 {
+				fitLines = 1
+			}
+			if maxMainLines > fitLines {
+				maxMainLines = fitLines
+			}
+			b.mainLayout, b.mainWrapW, b.mainW, b.mainH = shapeBoundedBalancedLines(mainText, bubbleMainFont, maxTextW, maxMainLines)
 		}
 	}
 
@@ -90,7 +247,7 @@ func (b *BubbleRenderer) Draw(p *ui.Painter, area ui.Rect, mainText, subText str
 	contentH := b.mainH
 	subGap := float32(0)
 	if b.mainH > 0 && b.subH > 0 {
-		subGap = 2.5
+		subGap = bubbleSubGap
 		contentH += subGap + b.subH
 	} else if b.subH > 0 {
 		contentH = b.subH
@@ -129,17 +286,21 @@ func (b *BubbleRenderer) Draw(p *ui.Painter, area ui.Rect, mainText, subText str
 	p.StrokePath(&b.cardPath, 1.0, borderCol)
 
 	textY := cardY + bubblePadY
+	clipRect := ui.Rect{X: cardX + 4, Y: cardY + 2, W: cardW - 8, H: cardH - 4}
 	if b.mainLayout != nil {
-		// Note: ShapeRichTextWith centers lines inside b.cachedMaxW
-		tx := cardX + (cardW-b.cachedMaxW)*0.5
-		p.Clip(ui.Rect{X: cardX + 4, Y: cardY + 2, W: cardW - 8, H: cardH - 4}, 0, func() {
+		layoutSpan := b.mainW
+		if b.mainWrapW > 0 {
+			layoutSpan = b.mainWrapW
+		}
+		tx := cardX + (cardW-layoutSpan)*0.5
+		p.Clip(clipRect, 0, func() {
 			p.TextLayout(b.mainLayout, tx, textY, mainCol)
 		})
 		textY += b.mainH + subGap
 	}
 	if b.subLayout != nil {
-		tx := cardX + (cardW-b.cachedMaxW)*0.5
-		p.Clip(ui.Rect{X: cardX + 4, Y: cardY + 2, W: cardW - 8, H: cardH - 4}, 0, func() {
+		tx := cardX + (cardW-b.subW)*0.5
+		p.Clip(clipRect, 0, func() {
 			p.TextLayout(b.subLayout, tx, textY, subCol)
 		})
 	}

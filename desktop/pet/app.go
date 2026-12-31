@@ -40,6 +40,7 @@ type coreSnapshot struct {
 	polledAt             time.Time
 	songID               string
 	lyrics               []coreclient.LyricLine
+	lyricOffsetMS        int64
 	tagEnergy            float64
 	hasTagEnergy         bool
 	compDB               float64
@@ -308,14 +309,24 @@ func (a *PetApp) windowDims() (winW, winH int, petX, petY, petSize float32) {
 }
 
 func bubbleAreaFor(winW int, petY float32) ui.Rect {
-	coreLeft := float32(winW-petCoreW) * 0.5
-	if coreLeft < 0 {
-		coreLeft = 0
+	return bubbleAreaForMenu(winW, petY, true)
+}
+
+func bubbleAreaForMenu(winW int, petY float32, menuOpen bool) ui.Rect {
+	w := float32(petCoreW - 8)
+	if !menuOpen && winW >= 340 {
+		// When the side right-click menu is closed, allow wider horizontal breathing room
+		// for long lyrics while staying safely centered inside the transparent canvas.
+		w = 324
+	}
+	left := (float32(winW) - w) * 0.5
+	if left < 4 {
+		left = 4
 	}
 	return ui.Rect{
-		X: coreLeft + 4,
+		X: left,
 		Y: petY - float32(petPadTop) - float32(bubbleAreaH) + 2,
-		W: float32(petCoreW - 8),
+		W: w,
 		H: float32(bubbleAreaH),
 	}
 }
@@ -842,6 +853,7 @@ func (a *PetApp) pollOnce() {
 		a.core.player = coreclient.PlayerState{}
 		a.core.songID = ""
 		a.core.lyrics = nil
+		a.core.lyricOffsetMS = 0
 		a.core.hasTagEnergy = false
 		a.core.compDB = 0
 		a.core.songCompDB = 0
@@ -916,11 +928,13 @@ func (a *PetApp) pollOnce() {
 		}
 	}
 
-	// Fetch lyrics and tag energy whenever the track changes (or lyrics were rebound).
+	// Fetch lyrics (including saved offset_ms) and tag energy whenever the track changes or lyrics update.
 	if needLyrics {
 		var parsedLyrics []coreclient.LyricLine
-		if lyr, lerr := a.client.Lyrics(ctx, songID); lerr == nil && lyr.SyncedLRC != "" {
-			parsedLyrics = coreclient.ParseLRC(lyr.SyncedLRC)
+		var lyricOffsetMS int64
+		if lyr, lerr := a.client.Lyrics(ctx, songID); lerr == nil {
+			parsedLyrics = lyr.ParsedLines()
+			lyricOffsetMS = int64(lyr.OffsetMS)
 		}
 		var tagE float64
 		var hasTagE bool
@@ -930,6 +944,7 @@ func (a *PetApp) pollOnce() {
 		a.mu.Lock()
 		if a.core.online && a.core.songID == songID {
 			a.core.lyrics = parsedLyrics
+			a.core.lyricOffsetMS = lyricOffsetMS
 			a.core.tagEnergy = tagE
 			a.core.hasTagEnergy = hasTagE
 		}
@@ -1006,6 +1021,7 @@ func (a *PetApp) applyCoreStateLocked(info coreclient.CoreInfo, ps coreclient.Pl
 	if songID != prevSongID {
 		a.core.songID = songID
 		a.core.lyrics = nil
+		a.core.lyricOffsetMS = 0
 		a.core.hasTagEnergy = false
 	}
 	vibe = a.cfg.VibeMode
@@ -1093,7 +1109,7 @@ func (a *PetApp) view(c *ui.Context) {
 	}
 
 	winW, winH, petX, petY, petSize := a.windowDims()
-	bubbleArea := bubbleAreaFor(winW, petY)
+	bubbleArea := bubbleAreaForMenu(winW, petY, a.menuOpen)
 	petRect := ui.Rect{X: petX, Y: petY, W: petSize, H: petSize}
 	cardBaseRect := playerCardBaseRect(winW, petY, petSize)
 	menuCardRect := a.menuCardCanvasRect()
@@ -1328,7 +1344,7 @@ func (a *PetApp) drawScene(p *ui.Painter, bubbleArea, petRect, cardBaseRect ui.R
 	if sizeAnimating {
 		winW, _, petX, petY, petSize := a.windowDims()
 		petRect = ui.Rect{X: petX, Y: petY, W: petSize, H: petSize}
-		bubbleArea = bubbleAreaFor(winW, petY)
+		bubbleArea = bubbleAreaForMenu(winW, petY, a.menuOpen)
 		cardBaseRect = playerCardBaseRect(winW, petY, petSize)
 	}
 
@@ -1497,7 +1513,7 @@ func (a *PetApp) resolveBubbleContent(snap coreSnapshot, toast toastState, annou
 
 	if snap.player.State == "playing" {
 		if len(snap.lyrics) > 0 {
-			cur, next := coreclient.ActiveLyric(snap.lyrics, posMS)
+			cur, next := coreclient.ActiveLyric(snap.lyrics, posMS-snap.lyricOffsetMS)
 			if cur != "" {
 				return cur, trackSub, false, true
 			}

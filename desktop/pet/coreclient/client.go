@@ -149,10 +149,20 @@ func (c *Client) PlayerState(ctx context.Context) (PlayerState, error) {
 	return st, err
 }
 
-// Lyrics queries `library.lyrics.get` with format="synced" and fetch=false.
+// Lyrics queries `lyrics.get` (returning structured synced lines and saved offset_ms),
+// falling back to legacy `library.lyrics.get` when connected to an older daemon.
 func (c *Client) Lyrics(ctx context.Context, songID string) (LyricsResult, error) {
 	var res LyricsResult
-	err := c.Call(ctx, "library.lyrics.get", map[string]any{
+	err := c.Call(ctx, "lyrics.get", map[string]any{
+		"song_id": songID,
+	}, &res)
+	if err == nil {
+		return res, nil
+	}
+	if !errors.Is(err, ErrMethodNotFound) {
+		return res, err
+	}
+	err = c.Call(ctx, "library.lyrics.get", map[string]any{
 		"song_id": songID,
 		"format":  "synced",
 		"fetch":   false,

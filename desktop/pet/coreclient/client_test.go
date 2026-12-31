@@ -121,11 +121,14 @@ func TestUnixSocketRPCClient(t *testing.T) {
 						Mode:       "shuffle",
 						Current:    &SongInfo{ID: "song-1", Title: "Starlight", Artist: "Zero", CoverPath: "/tmp/covers/song-1.jpg"},
 					}
-				case "library.lyrics.get":
+				case "lyrics.get":
 					result = LyricsResult{
-						SongID:    "song-1",
-						Cached:    true,
-						SyncedLRC: "[00:10.00]在零拍的节拍里轻轻晃着脑袋",
+						SongID:   "song-1",
+						Synced:   true,
+						OffsetMS: 300,
+						Lines: []RPCLyricLine{
+							{StartMS: 10000, Text: "在零拍的节拍里轻轻晃着脑袋"},
+						},
 					}
 				case "library.tags.get":
 					result = TagsResult{
@@ -173,10 +176,10 @@ func TestUnixSocketRPCClient(t *testing.T) {
 	}
 
 	lyr, err := client.Lyrics(ctx, "song-1")
-	if err != nil || !lyr.Cached || lyr.SyncedLRC == "" {
+	if err != nil || !lyr.Synced || lyr.OffsetMS != 300 || len(lyr.ParsedLines()) != 1 {
 		t.Fatalf("Lyrics = %+v, err=%v", lyr, err)
 	}
-	if lastParams["fetch"] != false || lastParams["format"] != "synced" {
+	if lastParams["song_id"] != "song-1" {
 		t.Fatalf("unexpected lyrics params: %+v", lastParams)
 	}
 
@@ -604,6 +607,117 @@ func TestSettingsNotificationDefaultsAndExplicitValues(t *testing.T) {
 		}
 		if cover.SongID != "song-99" || cover.CoverPath != "/cache/song-99.png" {
 			t.Fatalf("unexpected CoverEventData: %+v", cover)
+		}
+	})
+}
+
+func TestLyricsGetWithOffsetAndLegacyFallback(t *testing.T) {
+	t.Run("lyrics_get_returns_structured_lines_and_offset", func(t *testing.T) {
+		sock := filepath.Join(t.TempDir(), "lyrics.sock")
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatalf("listen unix: %v", err)
+		}
+		defer ln.Close()
+
+		go func() {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			var req struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+			}
+			if err := json.NewDecoder(conn).Decode(&req); err != nil {
+				return
+			}
+			if req.Method != "lyrics.get" {
+				t.Errorf("expected method lyrics.get, got %q", req.Method)
+			}
+			_ = json.NewEncoder(conn).Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result": map[string]any{
+					"song_id":   "s1",
+					"synced":    true,
+					"offset_ms": 1500,
+					"lines": []map[string]any{
+						{"start_ms": 1000, "text": "第一句歌词"},
+						{"start_ms": 5000, "text": "第二句歌词"},
+					},
+				},
+			})
+		}()
+
+		res, err := New(sock).Lyrics(context.Background(), "s1")
+		if err != nil {
+			t.Fatalf("Lyrics: %v", err)
+		}
+		if res.OffsetMS != 1500 {
+			t.Fatalf("OffsetMS = %d, want 1500", res.OffsetMS)
+		}
+		lines := res.ParsedLines()
+		if len(lines) != 2 || lines[0].TimeMS != 1000 || lines[0].Text != "第一句歌词" {
+			t.Fatalf("unexpected parsed lines: %+v", lines)
+		}
+		// With +1500ms offset, line 0 starts at effective 2500ms: at pos=2000ms not active yet, at 2600ms active.
+		if cur, _ := ActiveLyric(lines, 2000-int64(res.OffsetMS)); cur != "" {
+			t.Fatalf("at 2000ms with +1500ms offset, cur = %q, want empty", cur)
+		}
+		if cur, _ := ActiveLyric(lines, 2600-int64(res.OffsetMS)); cur != "第一句歌词" {
+			t.Fatalf("at 2600ms with +1500ms offset, cur = %q, want 第一句歌词", cur)
+		}
+	})
+
+	t.Run("legacy_fallback_to_library_lyrics_get", func(t *testing.T) {
+		sock := filepath.Join(t.TempDir(), "legacy-lyrics.sock")
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatalf("listen unix: %v", err)
+		}
+		defer ln.Close()
+
+		go func() {
+			for i := 0; i < 2; i++ {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				var req struct {
+					ID     json.RawMessage `json:"id"`
+					Method string          `json:"method"`
+				}
+				if err := json.NewDecoder(conn).Decode(&req); err == nil {
+					if req.Method == "lyrics.get" {
+						_ = json.NewEncoder(conn).Encode(map[string]any{
+							"jsonrpc": "2.0",
+							"id":      req.ID,
+							"error":   map[string]any{"code": -32601, "message": "method not found"},
+						})
+					} else {
+						_ = json.NewEncoder(conn).Encode(map[string]any{
+							"jsonrpc": "2.0",
+							"id":      req.ID,
+							"result": map[string]any{
+								"song_id":    "s1",
+								"synced_lrc": "[00:02.00]旧版兼容歌词",
+							},
+						})
+					}
+				}
+				_ = conn.Close()
+			}
+		}()
+
+		res, err := New(sock).Lyrics(context.Background(), "s1")
+		if err != nil {
+			t.Fatalf("Lyrics legacy fallback: %v", err)
+		}
+		lines := res.ParsedLines()
+		if len(lines) != 1 || lines[0].Text != "旧版兼容歌词" {
+			t.Fatalf("unexpected fallback lines: %+v", lines)
 		}
 	})
 }
