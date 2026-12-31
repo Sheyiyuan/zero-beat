@@ -6,6 +6,7 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.text.Layout
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -13,7 +14,49 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import kotlin.math.ceil
 import kotlin.math.roundToInt
+
+/**
+ * [TextView] that shrinks its measured width to the widest wrapped line when
+ * multi-line wrapping occurs, preventing 2-line pills from stretching to the
+ * full screen width with empty horizontal margins.
+ */
+internal class TightWrapTextView(context: Context) : TextView(context) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.EXACTLY) return
+        val textLayout = layout ?: return
+        if (textLayout.lineCount <= 1) return
+
+        var maxLineWidth = 0f
+        for (i in 0 until textLayout.lineCount) {
+            val lineWidth = textLayout.getLineWidth(i)
+            if (lineWidth > maxLineWidth) {
+                maxLineWidth = lineWidth
+            }
+        }
+
+        val desiredWidth = (ceil(maxLineWidth).toInt() + compoundPaddingLeft + compoundPaddingRight)
+            .coerceAtLeast(suggestedMinimumWidth)
+            .coerceAtMost(measuredWidth)
+        if (desiredWidth >= measuredWidth) return
+
+        val originalLineCount = textLayout.lineCount
+        val originalEllipsisCount = textLayout.getEllipsisCount(originalLineCount - 1)
+        val exactWidthSpec = MeasureSpec.makeMeasureSpec(desiredWidth, MeasureSpec.EXACTLY)
+        super.onMeasure(exactWidthSpec, heightMeasureSpec)
+
+        val tightenedLayout = layout
+        if (tightenedLayout != null &&
+            (tightenedLayout.lineCount > originalLineCount ||
+                (originalEllipsisCount == 0 &&
+                    tightenedLayout.getEllipsisCount(tightenedLayout.lineCount - 1) > 0))
+        ) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+    }
+}
 
 /**
  * View hierarchy, styling, and persisted screen position helpers for
@@ -33,29 +76,77 @@ internal class FloatingLyricsOverlayViews(
         currentTranslation: String,
         showTranslation: Boolean,
         locked: Boolean,
-    ) {
+    ): Boolean {
+        val normalizedText = normalizeLyricLine(currentText)
+        val normalizedTranslation = normalizeLyricLine(currentTranslation)
+        val maxTextWidth = computeMaxTextWidth(context)
+
+        val maxWidthChanged = primaryTextView.maxWidth != maxTextWidth ||
+            translationTextView.maxWidth != maxTextWidth
+        if (primaryTextView.maxWidth != maxTextWidth) {
+            primaryTextView.maxWidth = maxTextWidth
+        }
+        if (translationTextView.maxWidth != maxTextWidth) {
+            translationTextView.maxWidth = maxTextWidth
+        }
+
         pillView.background = pillBackground(context, locked)
-        primaryTextView.text = currentText
-        val showTransLine = showTranslation && currentTranslation.isNotEmpty()
+
+        val textChanged = primaryTextView.text?.toString() != normalizedText
+        if (textChanged) {
+            primaryTextView.text = normalizedText
+        }
+
+        val showTransLine = showTranslation && normalizedTranslation.isNotEmpty()
+        val desiredTransVisibility = if (showTransLine) View.VISIBLE else View.GONE
+        val desiredTransText = if (showTransLine) normalizedTranslation else ""
+        val transChanged = translationTextView.visibility != desiredTransVisibility ||
+            translationTextView.text?.toString() != desiredTransText
         translationTextView.apply {
-            if (showTransLine) {
-                text = currentTranslation
-                visibility = View.VISIBLE
-            } else {
-                text = ""
-                visibility = View.GONE
+            if (text?.toString() != desiredTransText) {
+                text = desiredTransText
+            }
+            if (visibility != desiredTransVisibility) {
+                visibility = desiredTransVisibility
             }
         }
         translationButton.apply {
             background = actionButtonBackground(context, highlighted = showTranslation)
             setTextColor(if (showTranslation) Color.WHITE else 0xCCFFFFFF.toInt())
         }
+        return maxWidthChanged || textChanged || transChanged
     }
 
     companion object {
         private const val PREFS_NAME = "zero_beat_floating_lyrics"
         private const val KEY_X_PX = "overlay_x_px"
         private const val KEY_Y_PX = "overlay_y_px"
+        private const val OUTER_HORIZONTAL_MARGIN_DP = 24
+        private const val PILL_HORIZONTAL_PADDING_DP = 14
+        private const val MIN_TEXT_WIDTH_DP = 160
+        private const val DEFAULT_OVERLAY_WIDTH_DP = 160
+        private const val DEFAULT_OVERLAY_HEIGHT_DP = 72
+        private const val EDGE_MARGIN_X_DP = 8
+        private const val MIN_TOP_MARGIN_DP = 12
+        private const val BOTTOM_MARGIN_DP = 24
+        private val WHITESPACE_RUN_REGEX = Regex("\\s+")
+
+        fun normalizeLyricLine(raw: String?): String {
+            if (raw.isNullOrBlank()) return ""
+            return raw.trim().replace(WHITESPACE_RUN_REGEX, " ")
+        }
+
+        fun computeMaxTextWidth(context: Context): Int {
+            val metrics = context.resources.displayMetrics
+            return computeMaxTextWidthPx(metrics.widthPixels, metrics.density)
+        }
+
+        internal fun computeMaxTextWidthPx(screenWidthPx: Int, density: Float): Int {
+            val outerMarginPx = dpPx(OUTER_HORIZONTAL_MARGIN_DP, density)
+            val pillHorizontalPaddingPx = dpPx(PILL_HORIZONTAL_PADDING_DP * 2, density)
+            val minWidthPx = dpPx(MIN_TEXT_WIDTH_DP, density)
+            return (screenWidthPx - outerMarginPx - pillHorizontalPaddingPx).coerceAtLeast(minWidthPx)
+        }
 
         fun create(
             context: Context,
@@ -65,8 +156,7 @@ internal class FloatingLyricsOverlayViews(
             onClose: () -> Unit,
         ): FloatingLyricsOverlayViews {
             val density = context.resources.displayMetrics.density
-            val screenWidth = context.resources.displayMetrics.widthPixels
-            val maxTextWidth = (screenWidth - dp(context, 56)).coerceAtLeast(dp(context, 180))
+            val maxTextWidth = computeMaxTextWidth(context)
 
             val root = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
@@ -78,11 +168,18 @@ internal class FloatingLyricsOverlayViews(
             val pill = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
-                setPadding(dp(context, 14), dp(context, 8), dp(context, 14), dp(context, 8))
+                clipChildren = false
+                clipToPadding = false
+                setPadding(
+                    dp(context, PILL_HORIZONTAL_PADDING_DP),
+                    dp(context, 8),
+                    dp(context, PILL_HORIZONTAL_PADDING_DP),
+                    dp(context, 8),
+                )
                 elevation = 4f * density
             }
 
-            val primary = TextView(context).apply {
+            val primary = TightWrapTextView(context).apply {
                 setTextColor(Color.WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                 typeface = Typeface.DEFAULT_BOLD
@@ -90,16 +187,28 @@ internal class FloatingLyricsOverlayViews(
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
                 maxWidth = maxTextWidth
+                includeFontPadding = false
+                setLineSpacing(dp(context, 2).toFloat(), 1f)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    breakStrategy = Layout.BREAK_STRATEGY_BALANCED
+                    hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
+                }
                 setShadowLayer(4f, 0f, 1.5f, 0xCC000000.toInt())
             }
 
-            val translation = TextView(context).apply {
+            val translation = TightWrapTextView(context).apply {
                 setTextColor(0xCCFFFFFF.toInt())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 gravity = Gravity.CENTER_HORIZONTAL
-                maxLines = 1
+                maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
                 maxWidth = maxTextWidth
+                includeFontPadding = false
+                setLineSpacing(dp(context, 2).toFloat(), 1f)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    breakStrategy = Layout.BREAK_STRATEGY_BALANCED
+                    hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
+                }
                 setShadowLayer(3f, 0f, 1f, 0xBB000000.toInt())
                 visibility = View.GONE
             }
@@ -258,16 +367,46 @@ internal class FloatingLyricsOverlayViews(
 
         fun clampX(context: Context, xPx: Int, viewWidth: Int): Int {
             val metrics = context.resources.displayMetrics
-            val width = if (viewWidth > 0) viewWidth else dp(context, 160)
-            val maxOffset = ((metrics.widthPixels - width) / 2 - dp(context, 8)).coerceAtLeast(0)
+            return clampXPx(
+                xPx = xPx,
+                viewWidthPx = viewWidth,
+                screenWidthPx = metrics.widthPixels,
+                density = metrics.density,
+            )
+        }
+
+        internal fun clampXPx(
+            xPx: Int,
+            viewWidthPx: Int,
+            screenWidthPx: Int,
+            density: Float,
+        ): Int {
+            val width = if (viewWidthPx > 0) viewWidthPx else dpPx(DEFAULT_OVERLAY_WIDTH_DP, density)
+            val maxOffset = ((screenWidthPx - width) / 2 - dpPx(EDGE_MARGIN_X_DP, density)).coerceAtLeast(0)
             return xPx.coerceIn(-maxOffset, maxOffset)
         }
 
         fun clampY(context: Context, yPx: Int, viewHeight: Int): Int {
             val metrics = context.resources.displayMetrics
-            val minY = statusBarHeight(context).coerceAtLeast(dp(context, 12))
-            val estimatedHeight = if (viewHeight > 0) viewHeight else dp(context, 72)
-            val maxY = (metrics.heightPixels - estimatedHeight - dp(context, 24)).coerceAtLeast(minY)
+            return clampYPx(
+                yPx = yPx,
+                viewHeightPx = viewHeight,
+                screenHeightPx = metrics.heightPixels,
+                statusBarHeightPx = statusBarHeight(context),
+                density = metrics.density,
+            )
+        }
+
+        internal fun clampYPx(
+            yPx: Int,
+            viewHeightPx: Int,
+            screenHeightPx: Int,
+            statusBarHeightPx: Int,
+            density: Float,
+        ): Int {
+            val minY = statusBarHeightPx.coerceAtLeast(dpPx(MIN_TOP_MARGIN_DP, density))
+            val estimatedHeight = if (viewHeightPx > 0) viewHeightPx else dpPx(DEFAULT_OVERLAY_HEIGHT_DP, density)
+            val maxY = (screenHeightPx - estimatedHeight - dpPx(BOTTOM_MARGIN_DP, density)).coerceAtLeast(minY)
             return yPx.coerceIn(minY, maxY)
         }
 
@@ -277,7 +416,11 @@ internal class FloatingLyricsOverlayViews(
         }
 
         fun dp(context: Context, value: Int): Int {
-            return (value * context.resources.displayMetrics.density).roundToInt()
+            return dpPx(value, context.resources.displayMetrics.density)
+        }
+
+        internal fun dpPx(value: Int, density: Float): Int {
+            return (value * density).roundToInt()
         }
     }
 }

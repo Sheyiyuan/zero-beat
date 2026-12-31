@@ -64,6 +64,9 @@ internal object FloatingLyricsOverlay {
     private val hideStripRunnable = Runnable {
         setStripVisible(false)
     }
+    private val reclampRunnable = Runnable {
+        reclampAttachedWindow()
+    }
 
     fun unlockFromNotification(context: Context) {
         val ctx = context.applicationContext
@@ -158,8 +161,8 @@ internal object FloatingLyricsOverlay {
                     result.success(null)
                 }
                 "updateLine" -> {
-                    val nextText = call.argument<String>("text")?.trim().orEmpty()
-                    val nextTranslation = call.argument<String>("translation")?.trim().orEmpty()
+                    val nextText = FloatingLyricsOverlayViews.normalizeLyricLine(call.argument<String>("text"))
+                    val nextTranslation = FloatingLyricsOverlayViews.normalizeLyricLine(call.argument<String>("translation"))
                     val nextActive = call.argument<Boolean>("active") ?: false
                     val nextPlaying = call.argument<Boolean>("playing") ?: nextActive
                     runOnMain {
@@ -255,7 +258,7 @@ internal object FloatingLyricsOverlay {
         }
         val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         ensureViews(ctx)
-        bindContent(ctx)
+        val contentChanged = bindContent(ctx)
         val root = overlayViews?.rootView ?: return
         val params = layoutParams ?: return
         val desiredFlags = computeWindowFlags()
@@ -278,7 +281,14 @@ internal object FloatingLyricsOverlay {
             } catch (_: Exception) {
                 attached = false
             }
-        } else if (flagsChanged) {
+        } else if (flagsChanged || contentChanged) {
+            if (contentChanged) {
+                root.requestLayout()
+            }
+            val clampedX = FloatingLyricsOverlayViews.clampX(ctx, params.x, root.width)
+            val clampedY = FloatingLyricsOverlayViews.clampY(ctx, params.y, root.height)
+            params.x = clampedX
+            params.y = clampedY
             try {
                 wm.updateViewLayout(root, params)
             } catch (_: Exception) {
@@ -290,6 +300,7 @@ internal object FloatingLyricsOverlay {
     private fun detachWindow(context: Context) {
         touchController?.cancelPendingSingleTap()
         mainHandler.removeCallbacks(hideStripRunnable)
+        mainHandler.removeCallbacks(reclampRunnable)
         stripVisible = false
         overlayViews?.actionStripView?.visibility = View.GONE
         val root = overlayViews?.rootView
@@ -324,7 +335,10 @@ internal object FloatingLyricsOverlay {
             onLock = { pill -> lockOverlay(pill) },
             onToggleTranslation = {
                 showTranslation = !showTranslation
-                bindContent(context)
+                val contentChanged = bindContent(context)
+                if (attached && contentChanged) {
+                    requestOverlayRelayout(context)
+                }
                 scheduleStripAutoHide()
                 emitToDart("translationChanged", mapOf("showTranslation" to showTranslation))
             },
@@ -352,22 +366,73 @@ internal object FloatingLyricsOverlay {
             onTripleTapLock = { target -> lockOverlay(target) },
         )
         controller.install(views.pillView)
+        views.rootView.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+            if (!attached) return@addOnLayoutChangeListener
+            val newWidth = right - left
+            val newHeight = bottom - top
+            if (newWidth <= 0 || newHeight <= 0) return@addOnLayoutChangeListener
+            val ctx = appContext ?: return@addOnLayoutChangeListener
+            val params = layoutParams ?: return@addOnLayoutChangeListener
+            val clampedX = FloatingLyricsOverlayViews.clampX(ctx, params.x, newWidth)
+            val clampedY = FloatingLyricsOverlayViews.clampY(ctx, params.y, newHeight)
+            if (clampedX != params.x || clampedY != params.y) {
+                scheduleReclamp()
+            }
+        }
 
         overlayViews = views
         touchController = controller
         layoutParams = FloatingLyricsOverlayViews.createLayoutParams(context, computeWindowFlags())
     }
 
-    private fun bindContent(context: Context) {
-        overlayViews?.bindContent(
+    private fun bindContent(context: Context): Boolean {
+        val contentChanged = overlayViews?.bindContent(
             context = context,
             currentText = currentText,
             currentTranslation = currentTranslation,
             showTranslation = showTranslation,
             locked = locked,
-        )
+        ) ?: false
         if (locked && stripVisible) {
             setStripVisible(false)
+        }
+        return contentChanged
+    }
+
+    private fun requestOverlayRelayout(context: Context) {
+        if (!attached) return
+        val root = overlayViews?.rootView ?: return
+        val params = layoutParams ?: return
+        root.requestLayout()
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        try {
+            wm.updateViewLayout(root, params)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun scheduleReclamp() {
+        mainHandler.removeCallbacks(reclampRunnable)
+        mainHandler.post(reclampRunnable)
+    }
+
+    private fun reclampAttachedWindow() {
+        if (!attached) return
+        val ctx = appContext ?: return
+        val root = overlayViews?.rootView ?: return
+        val params = layoutParams ?: return
+        val width = root.width
+        val height = root.height
+        if (width <= 0 || height <= 0) return
+        val clampedX = FloatingLyricsOverlayViews.clampX(ctx, params.x, width)
+        val clampedY = FloatingLyricsOverlayViews.clampY(ctx, params.y, height)
+        if (clampedX == params.x && clampedY == params.y) return
+        params.x = clampedX
+        params.y = clampedY
+        val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        try {
+            wm.updateViewLayout(root, params)
+        } catch (_: Exception) {
         }
     }
 
@@ -417,7 +482,13 @@ internal object FloatingLyricsOverlay {
     private fun setStripVisible(visible: Boolean) {
         mainHandler.removeCallbacks(hideStripRunnable)
         stripVisible = visible && !locked
-        overlayViews?.actionStripView?.visibility = if (stripVisible) View.VISIBLE else View.GONE
+        val strip = overlayViews?.actionStripView
+        val desiredVisibility = if (stripVisible) View.VISIBLE else View.GONE
+        val visibilityChanged = strip != null && strip.visibility != desiredVisibility
+        strip?.visibility = desiredVisibility
+        if (visibilityChanged && attached) {
+            appContext?.let { requestOverlayRelayout(it) }
+        }
         if (stripVisible) {
             scheduleStripAutoHide()
         }
