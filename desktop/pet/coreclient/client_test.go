@@ -119,7 +119,7 @@ func TestUnixSocketRPCClient(t *testing.T) {
 						DurationMS: 210000,
 						Volume:     0.65,
 						Mode:       "shuffle",
-						Current:    &SongInfo{ID: "song-1", Title: "Starlight", Artist: "Zero"},
+						Current:    &SongInfo{ID: "song-1", Title: "Starlight", Artist: "Zero", CoverPath: "/tmp/covers/song-1.jpg"},
 					}
 				case "library.lyrics.get":
 					result = LyricsResult{
@@ -168,7 +168,7 @@ func TestUnixSocketRPCClient(t *testing.T) {
 	}
 
 	ps, err := client.PlayerState(ctx)
-	if err != nil || ps.State != "playing" || ps.Current == nil || ps.Current.ID != "song-1" {
+	if err != nil || ps.State != "playing" || ps.Current == nil || ps.Current.ID != "song-1" || ps.Current.CoverPath != "/tmp/covers/song-1.jpg" {
 		t.Fatalf("PlayerState = %+v, err=%v", ps, err)
 	}
 
@@ -220,6 +220,13 @@ func TestUnixSocketRPCClient(t *testing.T) {
 	}
 	if lastMethod != "settings.set" || lastParams["key"] != "comp_db" || lastParams["value"] != 3.0 {
 		t.Fatalf("unexpected settings.set call: %s %+v", lastMethod, lastParams)
+	}
+
+	if err := client.SetSettingBool(ctx, "notify_music_card", false); err != nil {
+		t.Fatalf("SetSettingBool: %v", err)
+	}
+	if lastMethod != "settings.set" || lastParams["key"] != "notify_music_card" || lastParams["value"] != false {
+		t.Fatalf("unexpected SetSettingBool call: %s %+v", lastMethod, lastParams)
 	}
 
 	ls, err := client.LikeStatus(ctx)
@@ -445,4 +452,158 @@ func TestSubscribeEventsStreamAndCancel(t *testing.T) {
 	if len(got) != 2 || got[0].Cursor != "cur-1" || got[1].Cursor != "cur-2" || len(got[1].Events) != 1 || got[1].Events[0].Type != "playback_track" {
 		t.Fatalf("unexpected event batches: %+v", got)
 	}
+}
+
+func TestSettingsNotificationDefaultsAndExplicitValues(t *testing.T) {
+	t.Run("omitted_fields_legacy_daemon_defaults", func(t *testing.T) {
+		sock := filepath.Join(t.TempDir(), "legacy.sock")
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatalf("listen unix: %v", err)
+		}
+		defer ln.Close()
+
+		go func() {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			var req struct {
+				ID json.RawMessage `json:"id"`
+			}
+			if err := json.NewDecoder(conn).Decode(&req); err != nil {
+				return
+			}
+			// Simulate older daemon returning only legacy playback fields.
+			_ = json.NewEncoder(conn).Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result": map[string]any{
+					"volume":       0.75,
+					"muted":        true,
+					"comp_db":      1.5,
+					"song_comp_db": -0.5,
+				},
+			})
+		}()
+
+		st, err := New(sock).Settings(context.Background())
+		if err != nil {
+			t.Fatalf("Settings: %v", err)
+		}
+		if st.Volume != 0.75 || !st.Muted || st.CompDB != 1.5 || st.SongCompDB != -0.5 {
+			t.Fatalf("unexpected legacy fields: %+v", st)
+		}
+		if st.DesktopNotifications || st.NotifySound || !st.NotifyPetBubble || !st.NotifyMusicCard {
+			t.Fatalf("expected fallback defaults (sys=false, sound=false, bubble=true, card=true), got %+v", st)
+		}
+	})
+
+	t.Run("explicit_notification_fields", func(t *testing.T) {
+		sock := filepath.Join(t.TempDir(), "new.sock")
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatalf("listen unix: %v", err)
+		}
+		defer ln.Close()
+
+		go func() {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			var req struct {
+				ID json.RawMessage `json:"id"`
+			}
+			if err := json.NewDecoder(conn).Decode(&req); err != nil {
+				return
+			}
+			_ = json.NewEncoder(conn).Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result": map[string]any{
+					"volume":                0.5,
+					"desktop_notifications": true,
+					"notify_sound":          true,
+					"notify_pet_bubble":     false,
+					"notify_music_card":     false,
+				},
+			})
+		}()
+
+		st, err := New(sock).Settings(context.Background())
+		if err != nil {
+			t.Fatalf("Settings: %v", err)
+		}
+		if !st.DesktopNotifications || !st.NotifySound || st.NotifyPetBubble || st.NotifyMusicCard {
+			t.Fatalf("expected explicit values (sys=true, sound=true, bubble=false, card=false), got %+v", st)
+		}
+	})
+
+	t.Run("playback_cover_event_data_decode", func(t *testing.T) {
+		sock := filepath.Join(t.TempDir(), "cover.sock")
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatalf("listen unix: %v", err)
+		}
+		defer ln.Close()
+
+		go func() {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			var req struct {
+				ID json.RawMessage `json:"id"`
+			}
+			if err := json.NewDecoder(conn).Decode(&req); err != nil {
+				return
+			}
+			enc := json.NewEncoder(conn)
+			_ = enc.Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result":  EventBatch{Cursor: "c1", Events: []Event{}},
+			})
+			_ = enc.Encode(map[string]any{
+				"jsonrpc": "2.0",
+				"method":  "events.batch",
+				"params": map[string]any{
+					"cursor": "c2",
+					"events": []map[string]any{
+						{
+							"type": "playback.cover",
+							"data": map[string]any{
+								"song_id":    "song-99",
+								"cover_path": "/cache/song-99.png",
+							},
+						},
+					},
+				},
+			})
+			var buf [16]byte
+			_, _ = conn.Read(buf[:])
+		}()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var cover CoverEventData
+		err = New(sock).SubscribeEvents(ctx, "", func(b EventBatch) {
+			for _, ev := range b.Events {
+				if ev.Type == "playback.cover" {
+					_ = json.Unmarshal(ev.Data, &cover)
+					cancel()
+				}
+			}
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("SubscribeEvents err = %v", err)
+		}
+		if cover.SongID != "song-99" || cover.CoverPath != "/cache/song-99.png" {
+			t.Fatalf("unexpected CoverEventData: %+v", cover)
+		}
+	})
 }

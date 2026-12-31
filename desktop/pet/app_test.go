@@ -40,7 +40,7 @@ func TestConfigRoundTripAndNormalize(t *testing.T) {
 		t.Fatal("DefaultConfig().PersistentBubble must be false by default")
 	}
 
-	// Legacy pet.json with old show_lyrics/show_bubble flags must upgrade cleanly to PersistentBubble=false
+	// Legacy pet.json lacking PersistentBubble and MusicCard* fields must upgrade cleanly with defaults
 	legacyPath := filepath.Join(t.TempDir(), "legacy_pet.json")
 	if err := os.WriteFile(legacyPath, []byte(`{"size":168,"show_lyrics":true,"show_bubble":true,"always_on_top":true}`), 0o600); err != nil {
 		t.Fatalf("write legacy config: %v", err)
@@ -49,17 +49,32 @@ func TestConfigRoundTripAndNormalize(t *testing.T) {
 	if upgraded.PersistentBubble {
 		t.Fatalf("expected legacy config to default PersistentBubble=false, got %+v", upgraded)
 	}
+	if upgraded.MusicCardCorner != MusicCardCornerTopLeft ||
+		upgraded.MusicCardScreen != MusicCardScreenCursor ||
+		upgraded.MusicCardDurationMS != MusicCardDefaultDurationMS ||
+		upgraded.MusicCardHover != MusicCardHoverNone ||
+		upgraded.MusicCardClick != MusicCardActionNone ||
+		upgraded.MusicCardDoubleClick != MusicCardActionNone ||
+		!upgraded.CardClickThrough() {
+		t.Fatalf("expected legacy config to get valid MusicCard defaults, got %+v", upgraded)
+	}
 
 	path := filepath.Join(t.TempDir(), "pet.json")
 	cfg := Config{
-		X:                120,
-		Y:                340,
-		HasPosition:      true,
-		Size:             SizeLarge,
-		VibeMode:         puppet.VibeRock,
-		PersistentBubble: true,
-		AlwaysOnTop:      false,
-		SleepAfterSec:    30,
+		X:                    120,
+		Y:                    340,
+		HasPosition:          true,
+		Size:                 SizeLarge,
+		VibeMode:             puppet.VibeRock,
+		PersistentBubble:     true,
+		AlwaysOnTop:          false,
+		SleepAfterSec:        30,
+		MusicCardCorner:      MusicCardCornerBottomRight,
+		MusicCardScreen:      "DP-1",
+		MusicCardDurationMS:  6500,
+		MusicCardHover:       MusicCardHoverPause,
+		MusicCardClick:       MusicCardActionTogglePlay,
+		MusicCardDoubleClick: MusicCardActionNext,
 	}
 	if err := SaveConfig(path, cfg); err != nil {
 		t.Fatalf("SaveConfig: %v", err)
@@ -69,10 +84,33 @@ func TestConfigRoundTripAndNormalize(t *testing.T) {
 		t.Fatalf("loaded=%+v, want %+v", loaded, cfg)
 	}
 
-	bad := Config{Size: 999, VibeMode: "invalid", SleepAfterSec: 1}
+	bad := Config{
+		Size:                 999,
+		VibeMode:             "invalid",
+		SleepAfterSec:        1,
+		MusicCardCorner:      "center",
+		MusicCardScreen:      "   ",
+		MusicCardDurationMS:  500,
+		MusicCardHover:       "bogus",
+		MusicCardClick:       "bogus",
+		MusicCardDoubleClick: "bogus",
+	}
 	bad.Normalize()
-	if bad.Size != SizeMedium || bad.VibeMode != puppet.VibeAuto || bad.SleepAfterSec != 20 {
+	if bad.Size != SizeMedium || bad.VibeMode != puppet.VibeAuto || bad.SleepAfterSec != 20 ||
+		bad.MusicCardCorner != MusicCardCornerTopLeft || bad.MusicCardScreen != MusicCardScreenCursor ||
+		bad.MusicCardDurationMS != MusicCardMinDurationMS || bad.MusicCardHover != MusicCardHoverNone ||
+		bad.MusicCardClick != MusicCardActionNone || bad.MusicCardDoubleClick != MusicCardActionNone {
 		t.Fatalf("Normalize failed: %+v", bad)
+	}
+	tooLong := Config{MusicCardDurationMS: 99999}
+	tooLong.Normalize()
+	if tooLong.MusicCardDurationMS != MusicCardMaxDurationMS {
+		t.Fatalf("expected duration clamped to %d, got %d", MusicCardMaxDurationMS, tooLong.MusicCardDurationMS)
+	}
+	zeroDur := Config{}
+	zeroDur.Normalize()
+	if zeroDur.MusicCardDurationMS != MusicCardDefaultDurationMS {
+		t.Fatalf("expected zero duration to default to %d, got %d", MusicCardDefaultDurationMS, zeroDur.MusicCardDurationMS)
 	}
 }
 
@@ -298,21 +336,25 @@ func TestSongChangeAnnouncementAndBubblePriority(t *testing.T) {
 		t.Fatalf("resuming same song should not announce, got %+v", ann)
 	}
 
-	// 3) Song changes to song-2 (empty artist -> sub falls back to "正在播放") -> 4.5s announcement!
+	// 3) Genuine song change to song-2 -> announces in bubble AND produces cardTrack when both channels enabled!
 	tChange := t0.Add(5 * time.Second)
 	track2 := coreclient.PlayerState{
 		State:      "playing",
+		Mode:       "shuffle",
 		DurationMS: 185000,
 		PositionMS: 0,
 		Current:    &coreclient.SongInfo{ID: "song-2", Title: "Starlight Signal", Artist: ""},
 	}
 	app.mu.Lock()
-	app.applyCoreStateLocked(info, track2, tChange)
+	_, _, _, _, cardTrack, _ := app.applyCoreStateLocked(info, track2, tChange)
 	ann = app.announce
 	snap = app.core
 	app.mu.Unlock()
 	if ann.title != "Starlight Signal" || ann.sub != "正在播放" {
 		t.Fatalf("expected announcement for song-2, got %+v", ann)
+	}
+	if cardTrack == nil || cardTrack.SongID != "song-2" || cardTrack.Title != "Starlight Signal" {
+		t.Fatalf("expected cardTrack for song-2 when notifyMusicCard=true, got %+v", cardTrack)
 	}
 	if gotDur := ann.until.Sub(tChange); gotDur != announceDuration {
 		t.Fatalf("announcement duration = %v, want %v", gotDur, announceDuration)
@@ -333,14 +375,46 @@ func TestSongChangeAnnouncementAndBubblePriority(t *testing.T) {
 		t.Fatalf("expected hidden bubble after announce expiry, got (%q, %q)", m, s)
 	}
 
-	// 4) Startup directly while playing -> DOES announce!
+	// 4) Initial startup sync while playing must NOT trigger track-change bubble or music card!
 	app2 := loadTestPetApp(t)
 	app2.mu.Lock()
-	app2.applyCoreStateLocked(info, track2, t0)
+	_, _, _, _, startCard, _ := app2.applyCoreStateLocked(info, track2, t0)
 	ann2 := app2.announce
 	app2.mu.Unlock()
-	if ann2.title != "Starlight Signal" {
-		t.Fatalf("startup while playing should announce, got %+v", ann2)
+	if ann2.title != "" || startCard != nil {
+		t.Fatalf("initial startup sync must not trigger track-change notifications: ann=%+v card=%+v", ann2, startCard)
+	}
+
+	// 5) Channel toggles independently gate pet bubble and music card
+	app2.mu.Lock()
+	app2.core.notifyPetBubble = false
+	app2.core.notifyMusicCard = true
+	track3 := coreclient.PlayerState{
+		State:   "playing",
+		Current: &coreclient.SongInfo{ID: "song-3", Title: "Quiet Bubble", Artist: "Zero"},
+	}
+	_, _, _, _, card3, _ := app2.applyCoreStateLocked(info, track3, t0.Add(2*time.Second))
+	ann3 := app2.announce
+	app2.mu.Unlock()
+	if ann3.title != "" || card3 == nil || card3.SongID != "song-3" {
+		t.Fatalf("notifyPetBubble=false, notifyMusicCard=true got ann=%+v card=%+v", ann3, card3)
+	}
+
+	// 6) playback.cover updates CoverPath & active card WITHOUT triggering a new announcement
+	app2.musicCard.ShowTrack(*card3)
+	app2.handleCoverEvent(json.RawMessage(`{"song_id":"song-3","cover_path":"/tmp/song-3.png"}`))
+	app2.mu.Lock()
+	gotCover := app2.core.player.Current.CoverPath
+	annAfterCover := app2.announce
+	app2.mu.Unlock()
+	if gotCover != "/tmp/song-3.png" || annAfterCover.title != "" {
+		t.Fatalf("handleCoverEvent got cover=%q ann=%+v", gotCover, annAfterCover)
+	}
+	app2.musicCard.mu.Lock()
+	cardCover := app2.musicCard.state.track.CoverPath
+	app2.musicCard.mu.Unlock()
+	if cardCover != "/tmp/song-3.png" {
+		t.Fatalf("musicCard coverPath = %q, want /tmp/song-3.png", cardCover)
 	}
 }
 
@@ -549,26 +623,42 @@ func TestMenuPopupRendererHeadless(t *testing.T) {
 	}
 
 	onlineState := MenuPopupState{
-		Online:           true,
-		CorePID:          42819,
-		Playing:          true,
-		TrackTitle:       "夜空中最亮的星",
-		PlayMode:         "shuffle",
-		VibeMode:         puppet.VibeAuto,
-		PetSize:          SizeMedium,
-		PersistentBubble: false,
-		AlwaysOnTop:      true,
-		Muted:            false,
-		HoverHit:         MenuHitTUI,
+		Page:                 MenuPageMain,
+		Online:               true,
+		CorePID:              42819,
+		Playing:              true,
+		TrackTitle:           "夜空中最亮的星",
+		PlayMode:             "shuffle",
+		VibeMode:             puppet.VibeAuto,
+		PetSize:              SizeMedium,
+		PersistentBubble:     false,
+		AlwaysOnTop:          true,
+		Muted:                false,
+		NotifyPetBubble:      true,
+		NotifyMusicCard:      true,
+		MusicCardCorner:      MusicCardCornerTopLeft,
+		MusicCardScreen:      MusicCardScreenCursor,
+		MusicCardHover:       MusicCardHoverNone,
+		MusicCardClick:       MusicCardActionNone,
+		MusicCardDoubleClick: MusicCardActionNone,
+		HoverHit:             MenuHitTUI,
 	}
 	offlineState := MenuPopupState{
-		Online:           false,
-		VibeMode:         puppet.VibeRock,
-		PetSize:          SizeLarge,
-		PersistentBubble: true,
-		AlwaysOnTop:      false,
-		Muted:            false,
-		HoverHit:         MenuHitCoreStart,
+		Page:                 MenuPageMain,
+		Online:               false,
+		VibeMode:             puppet.VibeRock,
+		PetSize:              SizeLarge,
+		PersistentBubble:     true,
+		AlwaysOnTop:          false,
+		Muted:                false,
+		NotifyPetBubble:      true,
+		NotifyMusicCard:      true,
+		MusicCardCorner:      MusicCardCornerTopRight,
+		MusicCardScreen:      MusicCardScreenPrimary,
+		MusicCardHover:       MusicCardHoverPause,
+		MusicCardClick:       MusicCardActionTogglePlay,
+		MusicCardDoubleClick: MusicCardActionNext,
+		HoverHit:             MenuHitCoreStart,
 	}
 
 	cases := []struct {
@@ -639,10 +729,14 @@ func TestMenuPopupRendererHeadless(t *testing.T) {
 				{"size_small", lay.SizePills[0].X + lay.SizePills[0].W*0.5, lay.SizePills[0].Y + lay.SizePills[0].H*0.5, MenuHitSizeSmall},
 				{"size_medium", lay.SizePills[1].X + lay.SizePills[1].W*0.5, lay.SizePills[1].Y + lay.SizePills[1].H*0.5, MenuHitSizeMedium},
 				{"size_large", lay.SizePills[2].X + lay.SizePills[2].W*0.5, lay.SizePills[2].Y + lay.SizePills[2].H*0.5, MenuHitSizeLarge},
+				{"notify_nav", lay.NotifyNav.X + lay.NotifyNav.W*0.5, lay.NotifyNav.Y + lay.NotifyNav.H*0.5, MenuHitNotifyNav},
 				{"toggle_bubble", lay.ToggleBubble.X + lay.ToggleBubble.W*0.5, lay.ToggleBubble.Y + lay.ToggleBubble.H*0.5, MenuHitToggleBubble},
 				{"toggle_ontop", lay.ToggleOnTop.X + lay.ToggleOnTop.W*0.5, lay.ToggleOnTop.Y + lay.ToggleOnTop.H*0.5, MenuHitToggleOnTop},
 				{"toggle_mute", lay.ToggleMute.X + lay.ToggleMute.W*0.5, lay.ToggleMute.Y + lay.ToggleMute.H*0.5, MenuHitToggleMute},
 				{"quit", lay.Quit.X + lay.Quit.W*0.5, lay.Quit.Y + lay.Quit.H*0.5, MenuHitQuit},
+			}
+			if lay.Quit.Y+lay.Quit.H > baseCard.Y+baseCard.H {
+				t.Fatalf("Page 1 Quit rect overflows card: quitBottom=%.1f cardBottom=%.1f", lay.Quit.Y+lay.Quit.H, baseCard.Y+baseCard.H)
 			}
 			if tc.state.Online {
 				rx, ry := centerOf(lay.CoreRestart)
@@ -675,6 +769,89 @@ func TestMenuPopupRendererHeadless(t *testing.T) {
 			}
 		})
 	}
+
+	// Page 2 (MenuPageNotify) headless rendering, bounds & hit-testing
+	t.Run("notify_subpage_online_and_offline", func(t *testing.T) {
+		if got := FormatNotifySummary(false, false, true, true); got != "气泡·卡片" {
+			t.Fatalf("FormatNotifySummary = %q, want 气泡·卡片", got)
+		}
+		if got := FormatNotifySummary(true, false, false, true); got != "系统·卡片" {
+			t.Fatalf("FormatNotifySummary = %q, want 系统·卡片", got)
+		}
+		if got := FormatNotifySummary(false, false, false, false); got != "已关" {
+			t.Fatalf("FormatNotifySummary = %q, want 已关", got)
+		}
+
+		for _, online := range []bool{true, false} {
+			st := onlineState
+			st.Page = MenuPageNotify
+			st.Online = online
+			st.DesktopNotifications = true
+			st.NotifySound = false
+			st.NotifyPetBubble = true
+			st.NotifyMusicCard = true
+			st.MusicCardCorner = MusicCardCornerBottomLeft
+			st.MusicCardScreen = "DP-1"
+			st.MusicCardHover = MusicCardHoverPause
+			st.MusicCardClick = MusicCardActionTogglePlay
+			st.MusicCardDoubleClick = MusicCardActionNext
+			st.HoverHit = MenuHitNotifyPreview
+
+			var renderer MenuPopupRenderer
+			baseCard := menuCardBaseRect()
+			tt := ui.NewTester(func(c *ui.Context) {
+				c.Root().Background(ui.Transparent)
+				ui.Box(c).Size(float32(menuWinW), float32(menuWinH)).Background(ui.Transparent).Draw(func(p *ui.Painter, _ ui.Rect) {
+					renderer.Draw(p, baseCard, st)
+				})
+			}, menuWinW, menuWinH)
+			tt.Frame()
+
+			lay := renderer.lastNotifyLayout
+			if lay.CardDoubleClick.Y+lay.CardDoubleClick.H > baseCard.Y+baseCard.H {
+				t.Fatalf("Page 2 overflows card: bottom=%.1f cardBottom=%.1f", lay.CardDoubleClick.Y+lay.CardDoubleClick.H, baseCard.Y+baseCard.H)
+			}
+
+			hits := []struct {
+				name string
+				r    ui.Rect
+				want MenuPopupHit
+			}{
+				{"back", lay.BackBtn, MenuHitNotifyBack},
+				{"preview", lay.PreviewBtn, MenuHitNotifyPreview},
+				{"sys", lay.NotifySys, MenuHitNotifySys},
+				{"sound", lay.NotifySound, MenuHitNotifySound},
+				{"bubble", lay.NotifyBubble, MenuHitNotifyBubble},
+				{"card", lay.NotifyCard, MenuHitNotifyCard},
+				{"corner_tl", lay.CornerPills[0], MenuHitCardCornerTL},
+				{"corner_tr", lay.CornerPills[1], MenuHitCardCornerTR},
+				{"corner_bl", lay.CornerPills[2], MenuHitCardCornerBL},
+				{"corner_br", lay.CornerPills[3], MenuHitCardCornerBR},
+				{"screen", lay.CardScreen, MenuHitCardScreen},
+				{"hover", lay.CardHover, MenuHitCardHover},
+				{"click", lay.CardClick, MenuHitCardClick},
+				{"double_click", lay.CardDoubleClick, MenuHitCardDoubleClick},
+			}
+			for _, h := range hits {
+				cx, cy := centerOf(h.r)
+				if got := renderer.HitTest(cx, cy); got != h.want {
+					t.Fatalf("Page 2 HitTest(%s) = %v, want %v", h.name, got, h.want)
+				}
+			}
+			if got := renderer.HitTest(1, 1); got != MenuHitOutside {
+				t.Fatalf("Page 2 HitTest(outside) = %v, want MenuHitOutside", got)
+			}
+			if renderer.IsHitEnabled(MenuHitNotifySys, st) != online ||
+				renderer.IsHitEnabled(MenuHitNotifyCard, st) != online {
+				t.Fatalf("channel toggle enabled mismatch for online=%v", online)
+			}
+			if !renderer.IsHitEnabled(MenuHitNotifyPreview, st) ||
+				!renderer.IsHitEnabled(MenuHitCardCornerTR, st) ||
+				!renderer.IsHitEnabled(MenuHitCardScreen, st) {
+				t.Fatalf("local Galgame card controls must remain enabled even when online=%v", online)
+			}
+		}
+	})
 
 	// Render side-by-side preview PNG (Online vs Offline) when requested
 	if outPath := os.Getenv("ZERO_PET_MENU_PREVIEW_OUT"); outPath != "" {
@@ -741,8 +918,9 @@ func TestMenuPopupRendererHeadless(t *testing.T) {
 }
 
 func TestMenuLiveActions(t *testing.T) {
-	// Live action dispatch on PetApp (vibe, size, toggles keep menu open; mute toggles state)
+	// Live action dispatch on PetApp (vibe, size, toggles keep menu open; mute & notify channels toggle state)
 	app := loadTestPetApp(t)
+	app.client = nil // isolate pure UI state transitions from background offline pollOnce
 	app.menuOpen = true
 	app.mu.Lock()
 	app.core.online = true
@@ -769,6 +947,58 @@ func TestMenuLiveActions(t *testing.T) {
 	st := app.menuState()
 	if !st.Muted || !app.menuOpen {
 		t.Fatalf("mute toggle failed: muted=%v menuOpen=%v", st.Muted, app.menuOpen)
+	}
+
+	// 2-page menu navigation & live notification / Galgame card configuration
+	app.getDisplays = func() []mygo.Display {
+		return []mygo.Display{
+			{ID: 1, Label: "DP-1", Primary: true},
+			{ID: 2, Label: "HDMI-A-2"},
+		}
+	}
+	app.handleMenuAction(MenuHitNotifyNav)
+	if !app.menuOpen || app.menuPage != MenuPageNotify {
+		t.Fatalf("expected MenuPageNotify while menu stays open: open=%v page=%v", app.menuOpen, app.menuPage)
+	}
+
+	// Toggle all 4 notification channels (optimistic update while online)
+	app.handleMenuAction(MenuHitNotifySys)
+	app.handleMenuAction(MenuHitNotifySound)
+	app.handleMenuAction(MenuHitNotifyBubble)
+	app.handleMenuAction(MenuHitNotifyCard)
+	st = app.menuState()
+	if !st.DesktopNotifications || !st.NotifySound || st.NotifyPetBubble || st.NotifyMusicCard {
+		t.Fatalf("unexpected notification channel toggles: %+v", st)
+	}
+
+	// Corner, screen, hover, click, double-click live settings + persistence
+	app.handleMenuAction(MenuHitCardCornerBR)
+	app.handleMenuAction(MenuHitCardScreen)      // cursor -> primary
+	app.handleMenuAction(MenuHitCardScreen)      // primary -> pet
+	app.handleMenuAction(MenuHitCardScreen)      // pet -> DP-1
+	app.handleMenuAction(MenuHitCardHover)       // none -> pause
+	app.handleMenuAction(MenuHitCardClick)       // none -> dismiss
+	app.handleMenuAction(MenuHitCardClick)       // dismiss -> toggle_play
+	app.handleMenuAction(MenuHitCardDoubleClick) // none -> dismiss
+
+	savedCfg := LoadConfig(app.cfgPath)
+	if savedCfg.MusicCardCorner != MusicCardCornerBottomRight ||
+		savedCfg.MusicCardScreen != "DP-1" ||
+		savedCfg.MusicCardHover != MusicCardHoverPause ||
+		savedCfg.MusicCardClick != MusicCardActionTogglePlay ||
+		savedCfg.MusicCardDoubleClick != MusicCardActionDismiss {
+		t.Fatalf("persisted MusicCard config mismatch: %+v", savedCfg)
+	}
+
+	// Back button returns to MenuPageMain; hideMenuPopup also resets to MenuPageMain
+	app.handleMenuAction(MenuHitNotifyBack)
+	if !app.menuOpen || app.menuPage != MenuPageMain {
+		t.Fatalf("back button failed: open=%v page=%v", app.menuOpen, app.menuPage)
+	}
+	app.handleMenuAction(MenuHitNotifyNav)
+	app.hideMenuPopup(false)
+	if app.menuOpen || app.menuPage != MenuPageMain {
+		t.Fatalf("hideMenuPopup must reset menuPage to Main: open=%v page=%v", app.menuOpen, app.menuPage)
 	}
 
 	// Replay from start resets local PositionMS immediately and shows toast

@@ -207,10 +207,42 @@ func (c *Client) Seek(ctx context.Context, positionMS int64) error {
 	return c.Call(ctx, "player.seek", map[string]any{"position_ms": positionMS}, nil)
 }
 
-// Settings queries `settings.get` (volume, muted, global comp_db, per-song song_comp_db).
+// Settings queries `settings.get` (volume, muted, global comp_db, per-song song_comp_db,
+// and track-change notification channels). Missing notification fields from older daemons
+// safely default to DesktopNotifications=false, NotifySound=false, NotifyPetBubble=true,
+// NotifyMusicCard=true.
 func (c *Client) Settings(ctx context.Context) (SettingsState, error) {
-	var st SettingsState
-	err := c.Call(ctx, "settings.get", nil, &st)
+	var raw struct {
+		Volume               float64 `json:"volume"`
+		Muted                bool    `json:"muted"`
+		CompDB               float64 `json:"comp_db"`
+		SongCompDB           float64 `json:"song_comp_db"`
+		DesktopNotifications *bool   `json:"desktop_notifications"`
+		NotifySound          *bool   `json:"notify_sound"`
+		NotifyPetBubble      *bool   `json:"notify_pet_bubble"`
+		NotifyMusicCard      *bool   `json:"notify_music_card"`
+	}
+	err := c.Call(ctx, "settings.get", nil, &raw)
+	st := SettingsState{
+		Volume:          raw.Volume,
+		Muted:           raw.Muted,
+		CompDB:          raw.CompDB,
+		SongCompDB:      raw.SongCompDB,
+		NotifyPetBubble: true,
+		NotifyMusicCard: true,
+	}
+	if raw.DesktopNotifications != nil {
+		st.DesktopNotifications = *raw.DesktopNotifications
+	}
+	if raw.NotifySound != nil {
+		st.NotifySound = *raw.NotifySound
+	}
+	if raw.NotifyPetBubble != nil {
+		st.NotifyPetBubble = *raw.NotifyPetBubble
+	}
+	if raw.NotifyMusicCard != nil {
+		st.NotifyMusicCard = *raw.NotifyMusicCard
+	}
 	return st, err
 }
 
@@ -221,6 +253,12 @@ func (c *Client) SetSetting(ctx context.Context, key string, value any) error {
 		"key":   key,
 		"value": value,
 	}, nil)
+}
+
+// SetSettingBool sends `settings.set` for a boolean setting key
+// (e.g. "desktop_notifications", "notify_sound", "notify_pet_bubble", "notify_music_card").
+func (c *Client) SetSettingBool(ctx context.Context, key string, value bool) error {
+	return c.SetSetting(ctx, key, value)
 }
 
 // LikeStatus queries `player.like_status` for the currently playing track.

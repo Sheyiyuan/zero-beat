@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -33,17 +34,21 @@ const (
 )
 
 type coreSnapshot struct {
-	online       bool
-	info         coreclient.CoreInfo
-	player       coreclient.PlayerState
-	polledAt     time.Time
-	songID       string
-	lyrics       []coreclient.LyricLine
-	tagEnergy    float64
-	hasTagEnergy bool
-	compDB       float64
-	songCompDB   float64
-	hasSettings  bool
+	online               bool
+	info                 coreclient.CoreInfo
+	player               coreclient.PlayerState
+	polledAt             time.Time
+	songID               string
+	lyrics               []coreclient.LyricLine
+	tagEnergy            float64
+	hasTagEnergy         bool
+	compDB               float64
+	songCompDB           float64
+	desktopNotifications bool
+	notifySound          bool
+	notifyPetBubble      bool
+	notifyMusicCard      bool
+	hasSettings          bool
 }
 
 type pendingAdjust struct {
@@ -97,6 +102,7 @@ type PetApp struct {
 	bubble     BubbleRenderer
 	playerCard PlayerCardRenderer
 	menuPopup  MenuPopupRenderer
+	musicCard  *MusicCardOverlay
 
 	win  *mygo.Window
 	tray *mygo.Tray
@@ -153,12 +159,14 @@ type PetApp struct {
 	// Custom frosted-dark right-click popover state (rendered directly inside a.win's
 	// transparent click-through left/right wing — zero KWin window placement or flicker)
 	menuOpen        bool
+	menuPage        MenuPage
 	menuOnLeft      bool
 	menuAlpha       float32
 	menuHoverHit    MenuPopupHit
 	menuPressedHit  MenuPopupHit
 	menuPressActive bool
 	onOpenMenu      func(x, y float32) // optional test hook
+	getDisplays     func() []mygo.Display
 }
 
 // NewPetApp wires all subsystems without launching the GUI yet.
@@ -187,9 +195,14 @@ func NewPetApp(cfg Config, cfgPath string, model *puppet.Model, client *coreclie
 		adjNotify:      make(chan struct{}, 1),
 		displayPetSize: float64(cfg.Size),
 		menuOnLeft:     true,
+		core: coreSnapshot{
+			notifyPetBubble: true,
+			notifyMusicCard: true,
+		},
 	}
 	a.animator.SetVibe(cfg.VibeMode)
 	a.menuPopup.Prewarm()
+	a.musicCard = NewMusicCardOverlay(cfg, a.petScreenRect, a.handleMusicCardAction)
 	a.audioMon = audio.NewMonitor(a.onAudioEnergy, a.onAudioBeat)
 	return a, nil
 }
@@ -231,6 +244,10 @@ func (a *PetApp) Shutdown() {
 	a.shutdownOnce.Do(func() {
 		a.RequestStop()
 		a.menuOpen = false
+		a.menuPage = MenuPageMain
+		if a.musicCard != nil {
+			a.musicCard.Close()
+		}
 		a.moveSaveMu.Lock()
 		if a.moveSaveTimer != nil {
 			a.moveSaveTimer.Stop()
@@ -558,6 +575,9 @@ func (a *PetApp) setupWindowAndTray() {
 		mygo.App.Quit()
 	})
 	a.win = win
+	if a.musicCard != nil {
+		a.musicCard.Init()
+	}
 
 	// Re-apply exact locked geometry & saved coordinates right after KWin maps the window
 	// (KWin XWayland ignores pre-map gtk_window_move and can apply default size rules on map).
@@ -711,15 +731,19 @@ func (a *PetApp) subscribeEventsLoop() {
 			var relevant, settingsChg, lyricsChg bool
 			for _, ev := range batch.Events {
 				switch ev.Type {
-				case "playback_track", "playback_state", "playback_mode", "playback_seeked",
+				case "playback.track", "playback.state", "playback.mode", "playback.seeked",
+					"playback.failed", "track.ended", "queue.ended", "core.shutting_down",
+					"playback_track", "playback_state", "playback_mode", "playback_seeked",
 					"playback_failed", "track_ended", "queue_ended", "core_shutting_down":
 					relevant = true
-				case "playback_settings", "settings_changed":
+				case "playback.settings", "settings.changed", "playback_settings", "settings_changed":
 					relevant = true
 					settingsChg = true
-				case "lyrics_changed":
+				case "lyrics.changed", "lyrics_changed":
 					relevant = true
 					lyricsChg = true
+				case "playback.cover", "playback_cover":
+					a.handleCoverEvent(ev.Data)
 				}
 			}
 			if relevant {
@@ -821,6 +845,10 @@ func (a *PetApp) pollOnce() {
 		a.core.hasTagEnergy = false
 		a.core.compDB = 0
 		a.core.songCompDB = 0
+		a.core.desktopNotifications = false
+		a.core.notifySound = false
+		a.core.notifyPetBubble = true
+		a.core.notifyMusicCard = true
 		a.core.hasSettings = false
 		a.initialCoreSynced = false
 		a.lastSeenSongID = ""
@@ -857,12 +885,18 @@ func (a *PetApp) pollOnce() {
 
 	now := time.Now()
 	a.mu.Lock()
-	prevSongID, songID, vibe, trayChanged := a.applyCoreStateLocked(info, ps, now)
+	prevSongID, songID, vibe, trayChanged, cardTrack, coverUpdatedPath := a.applyCoreStateLocked(info, ps, now)
 	needSettings := !a.core.hasSettings || trayChanged || songID != prevSongID || a.forceSettingsSync
 	needLyrics := (songID != "" && songID != prevSongID) || (songID != "" && a.forceLyricsSync)
 	a.forceSettingsSync = false
 	a.forceLyricsSync = false
 	a.mu.Unlock()
+
+	if cardTrack != nil && a.musicCard != nil {
+		a.musicCard.ShowTrack(*cardTrack)
+	} else if coverUpdatedPath != "" && a.musicCard != nil {
+		a.musicCard.UpdateCover(songID, coverUpdatedPath)
+	}
 
 	if needSettings {
 		if st, serr := a.client.Settings(ctx); serr == nil {
@@ -872,6 +906,10 @@ func (a *PetApp) pollOnce() {
 				if a.core.songID == songID {
 					a.core.songCompDB = st.SongCompDB
 				}
+				a.core.desktopNotifications = st.DesktopNotifications
+				a.core.notifySound = st.NotifySound
+				a.core.notifyPetBubble = st.NotifyPetBubble
+				a.core.notifyMusicCard = st.NotifyMusicCard
 				a.core.hasSettings = true
 			}
 			a.mu.Unlock()
@@ -911,7 +949,32 @@ func (a *PetApp) pollOnce() {
 	}
 }
 
-func (a *PetApp) applyCoreStateLocked(info coreclient.CoreInfo, ps coreclient.PlayerState, now time.Time) (prevSongID, songID string, vibe puppet.VibeMode, trayChanged bool) {
+func (a *PetApp) handleCoverEvent(raw json.RawMessage) {
+	if len(raw) == 0 {
+		return
+	}
+	var data coreclient.CoverEventData
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return
+	}
+	songID := strings.TrimSpace(data.SongID)
+	coverPath := strings.TrimSpace(data.CoverPath)
+	if songID == "" || coverPath == "" {
+		return
+	}
+	a.mu.Lock()
+	if a.core.player.Current != nil && strings.TrimSpace(a.core.player.Current.ID) == songID {
+		cur := *a.core.player.Current
+		cur.CoverPath = coverPath
+		a.core.player.Current = &cur
+	}
+	a.mu.Unlock()
+	if a.musicCard != nil {
+		a.musicCard.UpdateCover(songID, coverPath)
+	}
+}
+
+func (a *PetApp) applyCoreStateLocked(info coreclient.CoreInfo, ps coreclient.PlayerState, now time.Time) (prevSongID, songID string, vibe puppet.VibeMode, trayChanged bool, cardTrack *MusicCardTrack, coverUpdatedPath string) {
 	if ps.Current != nil {
 		songID = strings.TrimSpace(ps.Current.ID)
 	}
@@ -922,6 +985,19 @@ func (a *PetApp) applyCoreStateLocked(info coreclient.CoreInfo, ps coreclient.Pl
 	prevMode := a.core.player.Mode
 	prevMuted := a.core.player.Muted
 	prevPID := a.core.info.PID
+	prevCover := ""
+	if a.core.player.Current != nil && strings.TrimSpace(a.core.player.Current.ID) == songID {
+		prevCover = strings.TrimSpace(a.core.player.Current.CoverPath)
+	}
+
+	if ps.Current != nil {
+		if strings.TrimSpace(ps.Current.CoverPath) == "" && prevCover != "" && songID == prevSongID {
+			// Preserve cover_path already delivered via playback.cover event.
+			ps.Current.CoverPath = prevCover
+		} else if songID != "" && songID == prevSongID && strings.TrimSpace(ps.Current.CoverPath) != "" && strings.TrimSpace(ps.Current.CoverPath) != prevCover {
+			coverUpdatedPath = strings.TrimSpace(ps.Current.CoverPath)
+		}
+	}
 
 	a.core.online = true
 	a.core.info = info
@@ -934,34 +1010,50 @@ func (a *PetApp) applyCoreStateLocked(info coreclient.CoreInfo, ps coreclient.Pl
 	}
 	vibe = a.cfg.VibeMode
 
-	// Trigger transient 4.5s top song announcement when track changes (or on startup if playing).
-	shouldAnnounce := false
+	// Only trigger track-change notifications on genuine track changes, NOT initial startup sync.
+	genuineTrackChange := false
 	if !a.initialCoreSynced {
 		a.initialCoreSynced = true
-		shouldAnnounce = songID != "" && ps.State == "playing"
-	} else {
-		shouldAnnounce = songID != "" && songID != a.lastSeenSongID
+	} else if songID != "" && songID != a.lastSeenSongID {
+		genuineTrackChange = true
 	}
 	a.lastSeenSongID = songID
 
-	if shouldAnnounce && ps.Current != nil {
+	if genuineTrackChange && ps.Current != nil {
 		title := ps.Current.DisplayTitle()
-		sub := strings.TrimSpace(ps.Current.Artist)
-		if sub == "" {
-			sub = "正在播放"
-		}
+		artist := strings.TrimSpace(ps.Current.Artist)
 		if title != "" {
-			a.announce = announceState{
-				title: title,
-				sub:   sub,
-				until: now.Add(announceDuration),
+			if a.core.notifyPetBubble {
+				sub := artist
+				if sub == "" {
+					sub = "正在播放"
+				}
+				a.announce = announceState{
+					title: title,
+					sub:   sub,
+					until: now.Add(announceDuration),
+				}
+			}
+			if a.core.notifyMusicCard {
+				badge := ""
+				if ps.Mode != "" {
+					badge = playModeLabel(ps.Mode)
+				}
+				cardTrack = &MusicCardTrack{
+					SongID:    songID,
+					Title:     title,
+					Artist:    artist,
+					Album:     strings.TrimSpace(ps.Current.Album),
+					Badge:     badge,
+					CoverPath: strings.TrimSpace(ps.Current.CoverPath),
+				}
 			}
 		}
 	}
 
 	trayChanged = !prevOnline || prevState != ps.State || prevSongID != songID ||
 		prevMode != ps.Mode || prevMuted != ps.Muted || prevPID != info.PID
-	return prevSongID, songID, vibe, trayChanged
+	return prevSongID, songID, vibe, trayChanged, cardTrack, coverUpdatedPath
 }
 
 func (a *PetApp) refreshUIAndTray() {
@@ -1823,6 +1915,9 @@ func (a *PetApp) toggleMute() {
 	}
 	a.showToast(label, "", 1600*time.Millisecond)
 	a.refreshUIAndTray()
+	if a.client == nil {
+		return
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(a.stopCtx, 2*time.Second)
 		defer cancel()
@@ -2356,18 +2451,28 @@ func (a *PetApp) menuState() MenuPopupState {
 	}
 
 	return MenuPopupState{
-		Online:           online,
-		CorePID:          snap.info.PID,
-		Playing:          playing,
-		TrackTitle:       trackTitle,
-		PlayMode:         snap.player.Mode,
-		VibeMode:         cfg.VibeMode,
-		PetSize:          cfg.Size,
-		PersistentBubble: cfg.PersistentBubble,
-		AlwaysOnTop:      cfg.AlwaysOnTop,
-		Muted:            muted,
-		HoverHit:         a.menuHoverHit,
-		PressedHit:       a.menuPressedHit,
+		Page:                 a.menuPage,
+		Online:               online,
+		CorePID:              snap.info.PID,
+		Playing:              playing,
+		TrackTitle:           trackTitle,
+		PlayMode:             snap.player.Mode,
+		VibeMode:             cfg.VibeMode,
+		PetSize:              cfg.Size,
+		PersistentBubble:     cfg.PersistentBubble,
+		AlwaysOnTop:          cfg.AlwaysOnTop,
+		Muted:                muted,
+		DesktopNotifications: snap.desktopNotifications,
+		NotifySound:          snap.notifySound,
+		NotifyPetBubble:      snap.notifyPetBubble,
+		NotifyMusicCard:      snap.notifyMusicCard,
+		MusicCardCorner:      cfg.MusicCardCorner,
+		MusicCardScreen:      cfg.MusicCardScreen,
+		MusicCardHover:       cfg.MusicCardHover,
+		MusicCardClick:       cfg.MusicCardClick,
+		MusicCardDoubleClick: cfg.MusicCardDoubleClick,
+		HoverHit:             a.menuHoverHit,
+		PressedHit:           a.menuPressedHit,
 	}
 }
 
@@ -2433,6 +2538,7 @@ func (a *PetApp) openOrToggleMenuAt(_, _ float32) {
 	} else {
 		a.menuOnLeft = true
 	}
+	a.menuPage = MenuPageMain
 	a.menuHoverHit = MenuHitNone
 	a.menuPressedHit = MenuHitNone
 	a.menuPressActive = false
@@ -2455,6 +2561,7 @@ func (a *PetApp) hideMenuPopup(_ bool) {
 		return
 	}
 	a.menuOpen = false
+	a.menuPage = MenuPageMain
 	a.menuHoverHit = MenuHitNone
 	a.menuPressedHit = MenuHitNone
 	a.menuPressActive = false
@@ -2549,6 +2656,40 @@ func (a *PetApp) handleMenuAction(hit MenuPopupHit) {
 		a.setSize(SizeMedium)
 	case MenuHitSizeLarge:
 		a.setSize(SizeLarge)
+	case MenuHitNotifyNav:
+		a.menuPage = MenuPageNotify
+		a.menuHoverHit = MenuHitNone
+		a.menuPressedHit = MenuHitNone
+	case MenuHitNotifyBack:
+		a.menuPage = MenuPageMain
+		a.menuHoverHit = MenuHitNone
+		a.menuPressedHit = MenuHitNone
+	case MenuHitNotifyPreview:
+		a.previewMusicCard()
+	case MenuHitNotifySys:
+		a.toggleNotifyChannel("desktop_notifications")
+	case MenuHitNotifySound:
+		a.toggleNotifyChannel("notify_sound")
+	case MenuHitNotifyBubble:
+		a.toggleNotifyChannel("notify_pet_bubble")
+	case MenuHitNotifyCard:
+		a.toggleNotifyChannel("notify_music_card")
+	case MenuHitCardCornerTL:
+		a.setMusicCardCorner(MusicCardCornerTopLeft)
+	case MenuHitCardCornerTR:
+		a.setMusicCardCorner(MusicCardCornerTopRight)
+	case MenuHitCardCornerBL:
+		a.setMusicCardCorner(MusicCardCornerBottomLeft)
+	case MenuHitCardCornerBR:
+		a.setMusicCardCorner(MusicCardCornerBottomRight)
+	case MenuHitCardScreen:
+		a.cycleMusicCardScreen()
+	case MenuHitCardHover:
+		a.cycleMusicCardHover()
+	case MenuHitCardClick:
+		a.cycleMusicCardClick()
+	case MenuHitCardDoubleClick:
+		a.cycleMusicCardDoubleClick()
 	case MenuHitToggleBubble:
 		a.setPersistentBubble(!a.cfgSnapshot().PersistentBubble)
 	case MenuHitToggleOnTop:
@@ -2560,6 +2701,193 @@ func (a *PetApp) handleMenuAction(hit MenuPopupHit) {
 		a.Shutdown()
 		mygo.App.Quit()
 	}
+}
+
+func (a *PetApp) petScreenRect() mygo.Rectangle {
+	if a.win != nil && !a.win.IsDestroyed() {
+		wx, wy := a.win.Position()
+		return mygo.Rectangle{X: wx, Y: wy, Width: petCanvasW, Height: petCanvasH}
+	}
+	cfg := a.cfgSnapshot()
+	return mygo.Rectangle{X: cfg.X, Y: cfg.Y, Width: petCanvasW, Height: petCanvasH}
+}
+
+func (a *PetApp) connectedDisplays() []mygo.Display {
+	if a.getDisplays != nil {
+		return a.getDisplays()
+	}
+	if a.win != nil && !a.win.IsDestroyed() {
+		return mygo.Screen.Displays()
+	}
+	return nil
+}
+
+func (a *PetApp) handleMusicCardAction(action string) {
+	switch normalizeMusicCardAction(action) {
+	case MusicCardActionTogglePlay:
+		a.mu.Lock()
+		online := a.core.online
+		a.mu.Unlock()
+		if !online {
+			a.startCore()
+		} else {
+			a.togglePlayPause()
+		}
+	case MusicCardActionNext:
+		a.nextTrack()
+	case MusicCardActionPrev:
+		a.prevTrack()
+	case MusicCardActionOpenTUI:
+		a.launchTUI()
+	}
+}
+
+func (a *PetApp) toggleNotifyChannel(key string) {
+	a.mu.Lock()
+	if !a.core.online {
+		a.mu.Unlock()
+		return
+	}
+	var nextVal bool
+	switch key {
+	case "desktop_notifications":
+		a.core.desktopNotifications = !a.core.desktopNotifications
+		nextVal = a.core.desktopNotifications
+	case "notify_sound":
+		a.core.notifySound = !a.core.notifySound
+		nextVal = a.core.notifySound
+	case "notify_pet_bubble":
+		a.core.notifyPetBubble = !a.core.notifyPetBubble
+		nextVal = a.core.notifyPetBubble
+	case "notify_music_card":
+		a.core.notifyMusicCard = !a.core.notifyMusicCard
+		nextVal = a.core.notifyMusicCard
+	default:
+		a.mu.Unlock()
+		return
+	}
+	a.mu.Unlock()
+
+	a.invalidateMenu()
+	if a.client == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(a.stopCtx, 2*time.Second)
+		defer cancel()
+		err := a.client.SetSettingBool(ctx, key, nextVal)
+		if err != nil {
+			a.mu.Lock()
+			a.forceSettingsSync = true
+			a.mu.Unlock()
+		}
+		a.pollOnce()
+	}()
+}
+
+func (a *PetApp) setMusicCardCorner(corner string) {
+	a.mu.Lock()
+	a.cfg.MusicCardCorner = corner
+	a.cfg.Normalize()
+	cfg := a.cfg
+	a.mu.Unlock()
+
+	_ = SaveConfig(a.cfgPath, cfg)
+	if a.musicCard != nil {
+		a.musicCard.ApplyConfig(cfg)
+	}
+	a.previewMusicCard()
+	a.invalidateMenu()
+}
+
+func (a *PetApp) cycleMusicCardScreen() {
+	displays := a.connectedDisplays()
+	a.mu.Lock()
+	a.cfg.MusicCardScreen = NextMusicCardScreen(a.cfg.MusicCardScreen, displays)
+	a.cfg.Normalize()
+	cfg := a.cfg
+	a.mu.Unlock()
+
+	_ = SaveConfig(a.cfgPath, cfg)
+	if a.musicCard != nil {
+		a.musicCard.ApplyConfig(cfg)
+	}
+	a.previewMusicCard()
+	a.invalidateMenu()
+}
+
+func (a *PetApp) cycleMusicCardHover() {
+	a.mu.Lock()
+	a.cfg.MusicCardHover = NextMusicCardHover(a.cfg.MusicCardHover)
+	a.cfg.Normalize()
+	cfg := a.cfg
+	a.mu.Unlock()
+
+	_ = SaveConfig(a.cfgPath, cfg)
+	if a.musicCard != nil {
+		a.musicCard.ApplyConfig(cfg)
+	}
+	a.invalidateMenu()
+}
+
+func (a *PetApp) cycleMusicCardClick() {
+	a.mu.Lock()
+	a.cfg.MusicCardClick = NextMusicCardAction(a.cfg.MusicCardClick)
+	a.cfg.Normalize()
+	cfg := a.cfg
+	a.mu.Unlock()
+
+	_ = SaveConfig(a.cfgPath, cfg)
+	if a.musicCard != nil {
+		a.musicCard.ApplyConfig(cfg)
+	}
+	a.invalidateMenu()
+}
+
+func (a *PetApp) cycleMusicCardDoubleClick() {
+	a.mu.Lock()
+	a.cfg.MusicCardDoubleClick = NextMusicCardAction(a.cfg.MusicCardDoubleClick)
+	a.cfg.Normalize()
+	cfg := a.cfg
+	a.mu.Unlock()
+
+	_ = SaveConfig(a.cfgPath, cfg)
+	if a.musicCard != nil {
+		a.musicCard.ApplyConfig(cfg)
+	}
+	a.invalidateMenu()
+}
+
+func (a *PetApp) previewMusicCard() {
+	if a.musicCard == nil {
+		return
+	}
+	a.mu.Lock()
+	snap := a.core
+	a.mu.Unlock()
+
+	track := MusicCardTrack{
+		SongID: "preview",
+		Title:  "夜空中最亮的星",
+		Artist: "Zero Beat",
+		Album:  "音乐卡片预览",
+		Badge:  "预览",
+	}
+	if snap.online && snap.player.Current != nil {
+		if t := snap.player.Current.DisplayTitle(); t != "" {
+			track.SongID = strings.TrimSpace(snap.player.Current.ID)
+			track.Title = t
+			track.Artist = strings.TrimSpace(snap.player.Current.Artist)
+			track.Album = strings.TrimSpace(snap.player.Current.Album)
+			track.CoverPath = strings.TrimSpace(snap.player.Current.CoverPath)
+			if snap.player.Mode != "" {
+				track.Badge = playModeLabel(snap.player.Mode)
+			} else {
+				track.Badge = "预览"
+			}
+		}
+	}
+	a.musicCard.ShowTrack(track)
 }
 
 // buildTrayMenu builds the native StatusNotifierItem system tray menu.

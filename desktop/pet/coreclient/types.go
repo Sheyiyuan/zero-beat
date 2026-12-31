@@ -1,6 +1,7 @@
 package coreclient
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 )
@@ -25,6 +26,7 @@ type SongInfo struct {
 	Album         string `json:"album,omitempty"`
 	Duration      int    `json:"duration,omitempty"`
 	Source        string `json:"source,omitempty"`
+	CoverPath     string `json:"cover_path,omitempty"`
 }
 
 // DisplayTitle returns the preferred song title.
@@ -76,10 +78,14 @@ type TagsResult struct {
 
 // SettingsState matches Zero Core's `settings.get` RPC response fields relevant to playback.
 type SettingsState struct {
-	Volume     float64 `json:"volume"`
-	Muted      bool    `json:"muted"`
-	CompDB     float64 `json:"comp_db"`
-	SongCompDB float64 `json:"song_comp_db"`
+	Volume               float64 `json:"volume"`
+	Muted                bool    `json:"muted"`
+	CompDB               float64 `json:"comp_db"`
+	SongCompDB           float64 `json:"song_comp_db"`
+	DesktopNotifications bool    `json:"desktop_notifications"`
+	NotifySound          bool    `json:"notify_sound"`
+	NotifyPetBubble      bool    `json:"notify_pet_bubble"`
+	NotifyMusicCard      bool    `json:"notify_music_card"`
 }
 
 // LikeStatus matches Zero Core's `player.like_status` RPC response.
@@ -91,8 +97,15 @@ type LikeStatus struct {
 
 // Event matches a single pushed event item from Zero Core's `events.subscribe` stream.
 type Event struct {
-	ID   string `json:"id,omitempty"`
-	Type string `json:"type"`
+	ID   string          `json:"id,omitempty"`
+	Type string          `json:"type"`
+	Data json.RawMessage `json:"data,omitempty"`
+}
+
+// CoverEventData matches the `data` payload of a `playback.cover` event.
+type CoverEventData struct {
+	SongID    string `json:"song_id"`
+	CoverPath string `json:"cover_path"`
 }
 
 // EventBatch matches Zero Core's `events.subscribe` initial reply and `events.batch` notifications.

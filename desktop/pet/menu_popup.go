@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"zero-beat-pet/puppet"
@@ -12,14 +13,22 @@ import (
 
 const (
 	menuCardW      float32 = 232
-	menuCardH      float32 = 344
+	menuCardH      float32 = 356
 	menuCardRadius float32 = 15
 	menuPadX       float32 = 10
 	menuPadTop     float32 = 8
-	menuPadBot     float32 = 12
+	menuPadBot     float32 = 10
 
 	menuWinW = int(menuCardW + menuPadX*2)
 	menuWinH = int(menuCardH + menuPadTop + menuPadBot)
+)
+
+// MenuPage identifies which page is shown inside the inline frosted-dark right-click menu card.
+type MenuPage int
+
+const (
+	MenuPageMain MenuPage = iota
+	MenuPageNotify
 )
 
 // MenuPopupHit identifies every interactive zone inside the custom frosted-dark popover menu.
@@ -39,29 +48,56 @@ const (
 	MenuHitSizeSmall
 	MenuHitSizeMedium
 	MenuHitSizeLarge
+	MenuHitNotifyNav
 	MenuHitToggleBubble
 	MenuHitToggleOnTop
 	MenuHitToggleMute
 	MenuHitQuit
+
+	// Page 2 (MenuPageNotify)
+	MenuHitNotifyBack
+	MenuHitNotifyPreview
+	MenuHitNotifySys
+	MenuHitNotifySound
+	MenuHitNotifyBubble
+	MenuHitNotifyCard
+	MenuHitCardCornerTL
+	MenuHitCardCornerTR
+	MenuHitCardCornerBL
+	MenuHitCardCornerBR
+	MenuHitCardScreen
+	MenuHitCardHover
+	MenuHitCardClick
+	MenuHitCardDoubleClick
 )
 
 // MenuPopupState holds the live snapshot rendered inside the custom popover menu.
 type MenuPopupState struct {
-	Online           bool
-	CorePID          int
-	Playing          bool
-	TrackTitle       string
-	PlayMode         string
-	VibeMode         puppet.VibeMode
-	PetSize          int
-	PersistentBubble bool
-	AlwaysOnTop      bool
-	Muted            bool
-	HoverHit         MenuPopupHit
-	PressedHit       MenuPopupHit
+	Page                 MenuPage
+	Online               bool
+	CorePID              int
+	Playing              bool
+	TrackTitle           string
+	PlayMode             string
+	VibeMode             puppet.VibeMode
+	PetSize              int
+	PersistentBubble     bool
+	AlwaysOnTop          bool
+	Muted                bool
+	DesktopNotifications bool
+	NotifySound          bool
+	NotifyPetBubble      bool
+	NotifyMusicCard      bool
+	MusicCardCorner      string
+	MusicCardScreen      string
+	MusicCardHover       string
+	MusicCardClick       string
+	MusicCardDoubleClick string
+	HoverHit             MenuPopupHit
+	PressedHit           MenuPopupHit
 }
 
-// MenuPopupLayout caches all computed DIP rectangles for rendering and hit-testing.
+// MenuPopupLayout caches all computed DIP rectangles for Page 1 (MenuPageMain).
 type MenuPopupLayout struct {
 	Card ui.Rect
 
@@ -84,12 +120,37 @@ type MenuPopupLayout struct {
 	SizePills  [3]ui.Rect
 
 	Div3Y        float32
+	NotifyNav    ui.Rect
 	ToggleBubble ui.Rect
 	ToggleOnTop  ui.Rect
 	ToggleMute   ui.Rect
 
 	Div4Y float32
 	Quit  ui.Rect
+}
+
+// MenuNotifyLayout caches all computed DIP rectangles for Page 2 (MenuPageNotify).
+type MenuNotifyLayout struct {
+	Card ui.Rect
+
+	BackBtn    ui.Rect
+	PreviewBtn ui.Rect
+
+	Div1Y         float32
+	ChannelLabelY float32
+	NotifySys     ui.Rect
+	NotifySound   ui.Rect
+	NotifyBubble  ui.Rect
+	NotifyCard    ui.Rect
+
+	Div2Y           float32
+	CornerLabelY    float32
+	CornerTrack     ui.Rect
+	CornerPills     [4]ui.Rect
+	CardScreen      ui.Rect
+	CardHover       ui.Rect
+	CardClick       ui.Rect
+	CardDoubleClick ui.Rect
 }
 
 // menuCardBaseRect returns the card rectangle inside the popup window canvas.
@@ -102,21 +163,149 @@ func menuCardBaseRect() ui.Rect {
 	}
 }
 
-// ComputeMenuPopupLayout computes exact symmetrical DIP hit boxes inside cardRect.
+// FormatNotifySummary builds the compact right-side status summary shown on MenuPageMain's
+// "切歌通知" navigation row (e.g. "气泡·卡片", "系统·卡片", "已关").
+func FormatNotifySummary(sys, sound, bubble, card bool) string {
+	parts := make([]string, 0, 3)
+	if sys {
+		parts = append(parts, "系统")
+	}
+	if bubble {
+		parts = append(parts, "气泡")
+	}
+	if card {
+		parts = append(parts, "卡片")
+	}
+	if len(parts) == 0 {
+		if sound {
+			return "提示音"
+		}
+		return "已关"
+	}
+	return strings.Join(parts, "·")
+}
+
+// MusicCardScreenLabel returns the concise Chinese label for a screen target preference.
+func MusicCardScreenLabel(screen string) string {
+	switch strings.ToLower(strings.TrimSpace(screen)) {
+	case "", MusicCardScreenCursor:
+		return "当前屏"
+	case MusicCardScreenPrimary:
+		return "主屏"
+	case MusicCardScreenPet:
+		return "桌宠屏"
+	default:
+		return truncateRunes(strings.TrimSpace(screen), 10)
+	}
+}
+
+// MusicCardHoverLabel returns the concise Chinese label for card hover behavior.
+func MusicCardHoverLabel(hover string) string {
+	switch strings.TrimSpace(hover) {
+	case MusicCardHoverPause:
+		return "暂停"
+	case MusicCardHoverDismiss:
+		return "关闭"
+	default:
+		return "穿透(无)"
+	}
+}
+
+// MusicCardActionLabel returns the concise Chinese label for card click / double-click actions.
+func MusicCardActionLabel(act string) string {
+	switch strings.TrimSpace(act) {
+	case MusicCardActionDismiss:
+		return "关闭"
+	case MusicCardActionTogglePlay:
+		return "播放/暂停"
+	case MusicCardActionNext:
+		return "下一曲"
+	case MusicCardActionPrev:
+		return "上一曲"
+	case MusicCardActionOpenTUI:
+		return "打开TUI"
+	default:
+		return "无"
+	}
+}
+
+// NextMusicCardScreen cycles through: cursor -> primary -> pet -> detected display labels -> cursor.
+func NextMusicCardScreen(current string, displays []mygo.Display) string {
+	options := make([]string, 0, 3+len(displays))
+	options = append(options, MusicCardScreenCursor, MusicCardScreenPrimary, MusicCardScreenPet)
+	seen := map[string]bool{
+		MusicCardScreenCursor:  true,
+		MusicCardScreenPrimary: true,
+		MusicCardScreenPet:     true,
+	}
+	for _, d := range displays {
+		lbl := strings.TrimSpace(d.Label)
+		if lbl == "" {
+			continue
+		}
+		key := strings.ToLower(lbl)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		options = append(options, lbl)
+	}
+	cur := strings.TrimSpace(current)
+	for i, opt := range options {
+		if strings.EqualFold(opt, cur) {
+			return options[(i+1)%len(options)]
+		}
+	}
+	return options[0]
+}
+
+// NextMusicCardHover cycles through: none -> pause -> dismiss -> none.
+func NextMusicCardHover(current string) string {
+	switch strings.TrimSpace(current) {
+	case MusicCardHoverNone, "":
+		return MusicCardHoverPause
+	case MusicCardHoverPause:
+		return MusicCardHoverDismiss
+	default:
+		return MusicCardHoverNone
+	}
+}
+
+// NextMusicCardAction cycles through: none -> dismiss -> toggle_play -> next -> prev -> open_tui -> none.
+func NextMusicCardAction(current string) string {
+	order := []string{
+		MusicCardActionNone,
+		MusicCardActionDismiss,
+		MusicCardActionTogglePlay,
+		MusicCardActionNext,
+		MusicCardActionPrev,
+		MusicCardActionOpenTUI,
+	}
+	cur := normalizeMusicCardAction(current)
+	for i, opt := range order {
+		if opt == cur {
+			return order[(i+1)%len(order)]
+		}
+	}
+	return MusicCardActionNone
+}
+
+// ComputeMenuPopupLayout computes exact symmetrical DIP hit boxes inside cardRect for MenuPageMain.
 func ComputeMenuPopupLayout(cardRect ui.Rect, online bool) MenuPopupLayout {
 	const (
 		innerPadX  float32 = 12
-		topPad     float32 = 10
-		headerH    float32 = 30
-		tuiBtnH    float32 = 28
-		coreBtnH   float32 = 26
+		topPad     float32 = 9
+		headerH    float32 = 28
+		tuiBtnH    float32 = 26
+		coreBtnH   float32 = 25
 		coreGap    float32 = 6
-		captionH   float32 = 13
-		captionGap float32 = 4
-		segTrackH  float32 = 25
+		captionH   float32 = 12
+		captionGap float32 = 3
+		segTrackH  float32 = 24
 		segInset   float32 = 2
 		segGap     float32 = 2
-		toggleRowH float32 = 25
+		navRowH    float32 = 25
+		toggleRowH float32 = 24
 		toggleGap  float32 = 1
 		quitRowH   float32 = 26
 	)
@@ -128,11 +317,11 @@ func ComputeMenuPopupLayout(cardRect ui.Rect, online bool) MenuPopupLayout {
 	headerRect := ui.Rect{X: ix, Y: y, W: iw, H: headerH}
 	y += headerH
 
-	div1Y := y + 5
-	y = div1Y + 7
+	div1Y := y + 4
+	y = div1Y + 6
 
 	tuiRect := ui.Rect{X: ix, Y: y, W: iw, H: tuiBtnH}
-	y += tuiBtnH + 5
+	y += tuiBtnH + 4
 
 	var coreStart, coreRestart, coreStop ui.Rect
 	if online {
@@ -144,7 +333,7 @@ func ComputeMenuPopupLayout(cardRect ui.Rect, online bool) MenuPopupLayout {
 	}
 	y += coreBtnH
 
-	div2Y := y + 6
+	div2Y := y + 5
 	y = div2Y + 6
 
 	vibeLabelY := y
@@ -160,7 +349,7 @@ func ComputeMenuPopupLayout(cardRect ui.Rect, online bool) MenuPopupLayout {
 			H: segTrackH - segInset*2,
 		}
 	}
-	y += segTrackH + 7
+	y += segTrackH + 6
 
 	sizeLabelY := y
 	y += captionH + captionGap
@@ -177,9 +366,11 @@ func ComputeMenuPopupLayout(cardRect ui.Rect, online bool) MenuPopupLayout {
 	}
 	y += segTrackH
 
-	div3Y := y + 6
+	div3Y := y + 5
 	y = div3Y + 5
 
+	notifyNav := ui.Rect{X: ix, Y: y, W: iw, H: navRowH}
+	y += navRowH + toggleGap
 	toggleBubble := ui.Rect{X: ix, Y: y, W: iw, H: toggleRowH}
 	y += toggleRowH + toggleGap
 	toggleOnTop := ui.Rect{X: ix, Y: y, W: iw, H: toggleRowH}
@@ -187,7 +378,7 @@ func ComputeMenuPopupLayout(cardRect ui.Rect, online bool) MenuPopupLayout {
 	toggleMute := ui.Rect{X: ix, Y: y, W: iw, H: toggleRowH}
 	y += toggleRowH
 
-	div4Y := y + 4
+	div4Y := y + 5
 	y = div4Y + 6
 
 	quitRect := ui.Rect{X: ix, Y: y, W: iw, H: quitRowH}
@@ -209,11 +400,106 @@ func ComputeMenuPopupLayout(cardRect ui.Rect, online bool) MenuPopupLayout {
 		SizeTrack:    sizeTrack,
 		SizePills:    sizePills,
 		Div3Y:        div3Y,
+		NotifyNav:    notifyNav,
 		ToggleBubble: toggleBubble,
 		ToggleOnTop:  toggleOnTop,
 		ToggleMute:   toggleMute,
 		Div4Y:        div4Y,
 		Quit:         quitRect,
+	}
+}
+
+// ComputeMenuNotifyLayout computes exact DIP hit boxes inside cardRect for MenuPageNotify.
+func ComputeMenuNotifyLayout(cardRect ui.Rect) MenuNotifyLayout {
+	const (
+		innerPadX  float32 = 12
+		topPad     float32 = 9
+		headerH    float32 = 26
+		previewW   float32 = 46
+		previewH   float32 = 22
+		captionH   float32 = 12
+		captionGap float32 = 3
+		toggleRowH float32 = 23
+		toggleGap  float32 = 1
+		segTrackH  float32 = 24
+		segInset   float32 = 2
+		segGap     float32 = 2
+		cyclerH    float32 = 28
+		cyclerGap  float32 = 4
+	)
+
+	ix := cardRect.X + innerPadX
+	iw := cardRect.W - innerPadX*2
+
+	y := cardRect.Y + topPad
+	backBtn := ui.Rect{X: ix, Y: y, W: iw - previewW - 6, H: headerH}
+	previewBtn := ui.Rect{
+		X: ix + iw - previewW,
+		Y: y + (headerH-previewH)*0.5,
+		W: previewW,
+		H: previewH,
+	}
+	y += headerH
+
+	div1Y := y + 5
+	y = div1Y + 6
+
+	channelLabelY := y
+	y += captionH + captionGap
+
+	notifySys := ui.Rect{X: ix, Y: y, W: iw, H: toggleRowH}
+	y += toggleRowH + toggleGap
+	notifySound := ui.Rect{X: ix, Y: y, W: iw, H: toggleRowH}
+	y += toggleRowH + toggleGap
+	notifyBubble := ui.Rect{X: ix, Y: y, W: iw, H: toggleRowH}
+	y += toggleRowH + toggleGap
+	notifyCard := ui.Rect{X: ix, Y: y, W: iw, H: toggleRowH}
+	y += toggleRowH
+
+	div2Y := y + 6
+	y = div2Y + 6
+
+	cornerLabelY := y
+	y += captionH + captionGap
+	cornerTrack := ui.Rect{X: ix, Y: y, W: iw, H: segTrackH}
+	var cornerPills [4]ui.Rect
+	pillW := (iw - segInset*2 - segGap*3) / 4
+	for i := 0; i < 4; i++ {
+		cornerPills[i] = ui.Rect{
+			X: ix + segInset + float32(i)*(pillW+segGap),
+			Y: y + segInset,
+			W: pillW,
+			H: segTrackH - segInset*2,
+		}
+	}
+	y += segTrackH + 8
+
+	cardScreen := ui.Rect{X: ix, Y: y, W: iw, H: cyclerH}
+	y += cyclerH + cyclerGap
+	cardHover := ui.Rect{X: ix, Y: y, W: iw, H: cyclerH}
+	y += cyclerH + cyclerGap
+	cardClick := ui.Rect{X: ix, Y: y, W: iw, H: cyclerH}
+	y += cyclerH + cyclerGap
+	cardDoubleClick := ui.Rect{X: ix, Y: y, W: iw, H: cyclerH}
+
+	return MenuNotifyLayout{
+		Card:            cardRect,
+		BackBtn:         backBtn,
+		PreviewBtn:      previewBtn,
+		Div1Y:           div1Y,
+		ChannelLabelY:   channelLabelY,
+		NotifySys:       notifySys,
+		NotifySound:     notifySound,
+		NotifyBubble:    notifyBubble,
+		NotifyCard:      notifyCard,
+		Div2Y:           div2Y,
+		CornerLabelY:    cornerLabelY,
+		CornerTrack:     cornerTrack,
+		CornerPills:     cornerPills,
+		CardScreen:      cardScreen,
+		CardHover:       cardHover,
+		CardClick:       cardClick,
+		CardDoubleClick: cardDoubleClick,
 	}
 }
 
@@ -228,9 +514,11 @@ type menuTextKey struct {
 
 // MenuPopupRenderer draws the custom native frosted-dark popover menu using mygo/ui.Painter.
 type MenuPopupRenderer struct {
-	lastLayout MenuPopupLayout
-	alpha      float32
-	textCache  map[menuTextKey]*ui.TextLayout
+	lastPage         MenuPage
+	lastLayout       MenuPopupLayout
+	lastNotifyLayout MenuNotifyLayout
+	alpha            float32
+	textCache        map[menuTextKey]*ui.TextLayout
 }
 
 func (r *MenuPopupRenderer) a(col ui.Color) ui.Color {
@@ -242,7 +530,7 @@ func (r *MenuPopupRenderer) a(col ui.Color) ui.Color {
 
 func (r *MenuPopupRenderer) textLayout(text string, font ui.Font, shape ui.TextShape) *ui.TextLayout {
 	if r.textCache == nil {
-		r.textCache = make(map[menuTextKey]*ui.TextLayout, 32)
+		r.textCache = make(map[menuTextKey]*ui.TextLayout, 64)
 	}
 	k := menuTextKey{
 		text:       text,
@@ -255,7 +543,7 @@ func (r *MenuPopupRenderer) textLayout(text string, font ui.Font, shape ui.TextS
 	if lay, ok := r.textCache[k]; ok {
 		return lay
 	}
-	if len(r.textCache) > 64 {
+	if len(r.textCache) > 160 {
 		clear(r.textCache)
 	}
 	lay := ui.ShapeRichTextWith([]ui.Span{{Text: text}}, font, shape)
@@ -264,15 +552,19 @@ func (r *MenuPopupRenderer) textLayout(text string, font ui.Font, shape ui.TextS
 }
 
 // Prewarm shapes all static popover labels once at startup so the very first right-click
-// opens with zero font-shaping latency.
+// and page switch open with zero font-shaping latency.
 func (r *MenuPopupRenderer) Prewarm() {
-	lay := ComputeMenuPopupLayout(menuCardBaseRect(), true)
+	base := menuCardBaseRect()
+	lay := ComputeMenuPopupLayout(base, true)
+	nlay := ComputeMenuNotifyLayout(base)
+
 	r.textLayout("打开 Zero TUI", ui.Font{Size: 12.0, Weight: 500, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: ui.Start})
 	r.textLayout("重启核心", ui.Font{Size: 11.5, Weight: 500, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: ui.Start})
 	r.textLayout("停止核心", ui.Font{Size: 11.5, Weight: 500, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: ui.Start})
 	r.textLayout("启动核心守护进程", ui.Font{Size: 11.5, Weight: 600, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: ui.Start})
-	r.textLayout("曲风节奏", ui.Font{Size: 10.0, Weight: 500, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: ui.Start})
-	r.textLayout("桌宠尺寸", ui.Font{Size: 10.0, Weight: 500, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: ui.Start})
+	for _, capText := range []string{"曲风节奏", "桌宠尺寸", "通知通道", "卡片位置"} {
+		r.textLayout(capText, ui.Font{Size: 10.0, Weight: 500, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: ui.Start})
+	}
 	for i, lbl := range []string{"自动", "轻柔", "流行", "Q弹"} {
 		for _, w := range []int{500, 600} {
 			r.textLayout(lbl, ui.Font{Size: 11.2, Weight: w, LineHeight: 1.18}, ui.TextShape{Width: lay.VibePills[i].W, Align: ui.Center})
@@ -283,8 +575,18 @@ func (r *MenuPopupRenderer) Prewarm() {
 			r.textLayout(lbl, ui.Font{Size: 11.2, Weight: w, LineHeight: 1.18}, ui.TextShape{Width: lay.SizePills[i].W, Align: ui.Center})
 		}
 	}
-	for _, lbl := range []string{"常驻歌词气泡", "始终置顶", "静音"} {
+	for i, lbl := range []string{"左上", "右上", "左下", "右下"} {
+		for _, w := range []int{500, 600} {
+			r.textLayout(lbl, ui.Font{Size: 11.0, Weight: w, LineHeight: 1.18}, ui.TextShape{Width: nlay.CornerPills[i].W, Align: ui.Center})
+		}
+	}
+	for _, lbl := range []string{"切歌通知", "常驻歌词气泡", "始终置顶", "静音"} {
 		r.textLayout(lbl, ui.Font{Size: 11.8, Weight: 400, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: ui.Start})
+	}
+	r.textLayout("切歌通知", ui.Font{Size: 12.0, Weight: 600, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: ui.Start})
+	r.textLayout("预览", ui.Font{Size: 10.5, Weight: 600, LineHeight: 1.18}, ui.TextShape{Width: nlay.PreviewBtn.W, Align: ui.Center})
+	for _, lbl := range []string{"系统通知", "通知提示音", "桌宠气泡", "音乐卡片", "显示屏幕", "悬停", "单击", "双击"} {
+		r.textLayout(lbl, ui.Font{Size: 11.4, Weight: 400, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: ui.Start})
 	}
 	r.textLayout("退出桌宠", ui.Font{Size: 11.8, Weight: 500, LineHeight: 1.2}, ui.TextShape{Width: 0, Align: ui.Start})
 }
@@ -304,14 +606,20 @@ func (r *MenuPopupRenderer) DrawAlpha(p *ui.Painter, cardRect ui.Rect, st MenuPo
 		alpha = 1
 	}
 	r.alpha = alpha
-
-	lay := ComputeMenuPopupLayout(cardRect, st.Online)
-	r.lastLayout = lay
+	r.lastPage = st.Page
 
 	// Soft drop shadow + frosted dark slate card + crisp hairline border
 	p.Shadow(cardRect, menuCardRadius, 0, 5, 12, 0, r.a(ui.RGBA(10, 8, 16, 0.44)))
 	p.Fill(cardRect, r.a(ui.RGBA(24, 22, 30, 0.95)), menuCardRadius)
 	p.Stroke(cardRect, r.a(ui.RGBA(255, 255, 255, 0.14)), menuCardRadius, 1.0)
+
+	if st.Page == MenuPageNotify {
+		r.drawNotifyPage(p, cardRect, st)
+		return cardRect
+	}
+
+	lay := ComputeMenuPopupLayout(cardRect, st.Online)
+	r.lastLayout = lay
 
 	// 1) Header: core status + track/mode caption
 	r.drawHeader(p, lay, st)
@@ -349,6 +657,7 @@ func (r *MenuPopupRenderer) DrawAlpha(p *ui.Painter, cardRect ui.Rect, st MenuPo
 			p,
 			lay.VibePills[i],
 			item.label,
+			11.2,
 			st.VibeMode == item.mode,
 			st.HoverHit == item.hit,
 			st.PressedHit == item.hit,
@@ -372,6 +681,7 @@ func (r *MenuPopupRenderer) DrawAlpha(p *ui.Painter, cardRect ui.Rect, st MenuPo
 			p,
 			lay.SizePills[i],
 			item.label,
+			11.2,
 			st.PetSize == item.size,
 			st.HoverHit == item.hit,
 			st.PressedHit == item.hit,
@@ -381,7 +691,9 @@ func (r *MenuPopupRenderer) DrawAlpha(p *ui.Painter, cardRect ui.Rect, st MenuPo
 	// Divider 3
 	r.drawDivider(p, cardRect, lay.Div3Y)
 
-	// 5) Live Toggle Rows
+	// 5) Notification Subpage Entry + Live Toggle Rows
+	notifySummary := FormatNotifySummary(st.DesktopNotifications, st.NotifySound, st.NotifyPetBubble, st.NotifyMusicCard)
+	r.drawNavRow(p, lay.NotifyNav, "切歌通知", notifySummary, st.HoverHit == MenuHitNotifyNav, st.PressedHit == MenuHitNotifyNav)
 	r.drawToggleRow(p, lay.ToggleBubble, "常驻歌词气泡", "bubble", st.PersistentBubble, true, st.HoverHit == MenuHitToggleBubble, st.PressedHit == MenuHitToggleBubble)
 	r.drawToggleRow(p, lay.ToggleOnTop, "始终置顶", "pin", st.AlwaysOnTop, true, st.HoverHit == MenuHitToggleOnTop, st.PressedHit == MenuHitToggleOnTop)
 	r.drawToggleRow(p, lay.ToggleMute, "静音", "mute", st.Online && st.Muted, st.Online, st.HoverHit == MenuHitToggleMute, st.PressedHit == MenuHitToggleMute)
@@ -395,8 +707,102 @@ func (r *MenuPopupRenderer) DrawAlpha(p *ui.Painter, cardRect ui.Rect, st MenuPo
 	return cardRect
 }
 
+func (r *MenuPopupRenderer) drawNotifyPage(p *ui.Painter, cardRect ui.Rect, st MenuPopupState) {
+	lay := ComputeMenuNotifyLayout(cardRect)
+	r.lastNotifyLayout = lay
+
+	// 1) Header row: "← 切歌通知" + compact "预览" pill button
+	r.drawNotifyHeader(p, lay, st)
+
+	// Divider 1
+	r.drawDivider(p, cardRect, lay.Div1Y)
+
+	// 2) Section 1: 4 Notification Channel Toggles (synced to Core Daemon)
+	r.drawSectionCaption(p, lay.NotifySys.X+1, lay.ChannelLabelY, "通知通道")
+	r.drawCompactToggleRow(p, lay.NotifySys, "系统通知", st.DesktopNotifications, st.Online, st.HoverHit == MenuHitNotifySys, st.PressedHit == MenuHitNotifySys)
+	r.drawCompactToggleRow(p, lay.NotifySound, "通知提示音", st.NotifySound, st.Online, st.HoverHit == MenuHitNotifySound, st.PressedHit == MenuHitNotifySound)
+	r.drawCompactToggleRow(p, lay.NotifyBubble, "桌宠气泡", st.NotifyPetBubble, st.Online, st.HoverHit == MenuHitNotifyBubble, st.PressedHit == MenuHitNotifyBubble)
+	r.drawCompactToggleRow(p, lay.NotifyCard, "音乐卡片", st.NotifyMusicCard, st.Online, st.HoverHit == MenuHitNotifyCard, st.PressedHit == MenuHitNotifyCard)
+
+	// Divider 2
+	r.drawDivider(p, cardRect, lay.Div2Y)
+
+	// 3) Section 2: Galgame Card Settings (local pet.json)
+	r.drawSectionCaption(p, lay.CornerTrack.X+1, lay.CornerLabelY, "卡片位置")
+	cornerItems := [4]struct {
+		corner string
+		label  string
+		hit    MenuPopupHit
+	}{
+		{MusicCardCornerTopLeft, "左上", MenuHitCardCornerTL},
+		{MusicCardCornerTopRight, "右上", MenuHitCardCornerTR},
+		{MusicCardCornerBottomLeft, "左下", MenuHitCardCornerBL},
+		{MusicCardCornerBottomRight, "右下", MenuHitCardCornerBR},
+	}
+	curCorner := normalizeCardCorner(st.MusicCardCorner)
+	p.Fill(lay.CornerTrack, r.a(ui.RGBA(255, 255, 255, 0.055)), 8.5)
+	for i, item := range cornerItems {
+		r.drawSegPill(
+			p,
+			lay.CornerPills[i],
+			item.label,
+			11.0,
+			curCorner == item.corner,
+			st.HoverHit == item.hit,
+			st.PressedHit == item.hit,
+		)
+	}
+
+	r.drawCyclerRow(p, lay.CardScreen, "显示屏幕", MusicCardScreenLabel(st.MusicCardScreen), st.HoverHit == MenuHitCardScreen, st.PressedHit == MenuHitCardScreen)
+	r.drawCyclerRow(p, lay.CardHover, "悬停", MusicCardHoverLabel(st.MusicCardHover), st.HoverHit == MenuHitCardHover, st.PressedHit == MenuHitCardHover)
+	r.drawCyclerRow(p, lay.CardClick, "单击", MusicCardActionLabel(st.MusicCardClick), st.HoverHit == MenuHitCardClick, st.PressedHit == MenuHitCardClick)
+	r.drawCyclerRow(p, lay.CardDoubleClick, "双击", MusicCardActionLabel(st.MusicCardDoubleClick), st.HoverHit == MenuHitCardDoubleClick, st.PressedHit == MenuHitCardDoubleClick)
+}
+
 // HitTest classifies a popup-window DIP coordinate against the last rendered layout.
 func (r *MenuPopupRenderer) HitTest(x, y float32) MenuPopupHit {
+	if r.lastPage == MenuPageNotify {
+		lay := r.lastNotifyLayout
+		if lay.Card.W <= 0 || lay.Card.H <= 0 {
+			return MenuHitOutside
+		}
+		if !pointInRect(x, y, lay.Card) {
+			return MenuHitOutside
+		}
+		switch {
+		case pointInRect(x, y, lay.BackBtn):
+			return MenuHitNotifyBack
+		case pointInRect(x, y, lay.PreviewBtn):
+			return MenuHitNotifyPreview
+		case pointInRect(x, y, lay.NotifySys):
+			return MenuHitNotifySys
+		case pointInRect(x, y, lay.NotifySound):
+			return MenuHitNotifySound
+		case pointInRect(x, y, lay.NotifyBubble):
+			return MenuHitNotifyBubble
+		case pointInRect(x, y, lay.NotifyCard):
+			return MenuHitNotifyCard
+		case pointInRect(x, y, lay.CornerPills[0]):
+			return MenuHitCardCornerTL
+		case pointInRect(x, y, lay.CornerPills[1]):
+			return MenuHitCardCornerTR
+		case pointInRect(x, y, lay.CornerPills[2]):
+			return MenuHitCardCornerBL
+		case pointInRect(x, y, lay.CornerPills[3]):
+			return MenuHitCardCornerBR
+		case pointInRect(x, y, lay.CardScreen):
+			return MenuHitCardScreen
+		case pointInRect(x, y, lay.CardHover):
+			return MenuHitCardHover
+		case pointInRect(x, y, lay.CardClick):
+			return MenuHitCardClick
+		case pointInRect(x, y, lay.CardDoubleClick):
+			return MenuHitCardDoubleClick
+		default:
+			return MenuHitNone
+		}
+	}
+
 	lay := r.lastLayout
 	if lay.Card.W <= 0 || lay.Card.H <= 0 {
 		return MenuHitOutside
@@ -427,6 +833,8 @@ func (r *MenuPopupRenderer) HitTest(x, y float32) MenuPopupHit {
 		return MenuHitSizeMedium
 	case pointInRect(x, y, lay.SizePills[2]):
 		return MenuHitSizeLarge
+	case pointInRect(x, y, lay.NotifyNav):
+		return MenuHitNotifyNav
 	case pointInRect(x, y, lay.ToggleBubble):
 		return MenuHitToggleBubble
 	case pointInRect(x, y, lay.ToggleOnTop):
@@ -445,7 +853,7 @@ func (r *MenuPopupRenderer) IsHitEnabled(hit MenuPopupHit, st MenuPopupState) bo
 	switch hit {
 	case MenuHitNone, MenuHitOutside:
 		return false
-	case MenuHitToggleMute:
+	case MenuHitToggleMute, MenuHitNotifySys, MenuHitNotifySound, MenuHitNotifyBubble, MenuHitNotifyCard:
 		return st.Online
 	case MenuHitCoreStart:
 		return !st.Online
@@ -494,8 +902,60 @@ func (r *MenuPopupRenderer) drawHeader(p *ui.Painter, lay MenuPopupLayout, st Me
 	)
 	p.Clip(ui.Rect{X: textX, Y: lay.HeaderRect.Y - 1, W: maxW, H: lay.HeaderRect.H + 2}, 0, func() {
 		p.TextLayout(titleLayout, textX, lay.HeaderRect.Y, r.a(ui.RGBA(248, 245, 252, 0.96)))
-		p.TextLayout(subLayout, textX, lay.HeaderRect.Y+16, r.a(ui.RGBA(188, 182, 200, 0.68)))
+		p.TextLayout(subLayout, textX, lay.HeaderRect.Y+15, r.a(ui.RGBA(188, 182, 200, 0.68)))
 	})
+}
+
+func (r *MenuPopupRenderer) drawNotifyHeader(p *ui.Painter, lay MenuNotifyLayout, st MenuPopupState) {
+	backHover := st.HoverHit == MenuHitNotifyBack
+	backPress := st.PressedHit == MenuHitNotifyBack
+	if backPress {
+		p.Fill(lay.BackBtn, r.a(ui.RGBA(255, 255, 255, 0.13)), 7)
+	} else if backHover {
+		p.Fill(lay.BackBtn, r.a(ui.RGBA(255, 255, 255, 0.075)), 7)
+	}
+
+	arrowCol := ui.RGBA(224, 218, 236, 0.85)
+	titleCol := ui.RGBA(248, 245, 252, 0.96)
+	if backHover || backPress {
+		arrowCol = ui.RGBA(255, 255, 255, 0.98)
+		titleCol = ui.RGBA(255, 255, 255, 0.99)
+	}
+	drawMiniBackIcon(p, lay.BackBtn.X+9, lay.BackBtn.Y+lay.BackBtn.H*0.5, r.a(arrowCol))
+
+	titleLay := r.textLayout(
+		"切歌通知",
+		ui.Font{Size: 12.0, Weight: 600, LineHeight: 1.2},
+		ui.TextShape{Width: 0, Align: ui.Start},
+	)
+	_, th := titleLay.Size()
+	p.TextLayout(titleLay, lay.BackBtn.X+22, lay.BackBtn.Y+(lay.BackBtn.H-th)*0.5, r.a(titleCol))
+
+	// Compact "预览" pill button on the right
+	prevHover := st.HoverHit == MenuHitNotifyPreview
+	prevPress := st.PressedHit == MenuHitNotifyPreview
+	prevBG := ui.RGBA(242, 95, 92, 0.18)
+	prevStroke := ui.RGBA(242, 95, 92, 0.42)
+	prevText := ui.RGBA(255, 148, 144, 0.96)
+	if prevPress {
+		prevBG = ui.RGBA(242, 95, 92, 0.36)
+		prevStroke = ui.RGBA(255, 128, 124, 0.70)
+		prevText = ui.RGBA(255, 255, 255, 0.98)
+	} else if prevHover {
+		prevBG = ui.RGBA(242, 95, 92, 0.28)
+		prevStroke = ui.RGBA(255, 128, 124, 0.58)
+		prevText = ui.RGBA(255, 226, 224, 0.98)
+	}
+	rad := lay.PreviewBtn.H * 0.5
+	p.Fill(lay.PreviewBtn, r.a(prevBG), rad)
+	p.Stroke(lay.PreviewBtn, r.a(prevStroke), rad, 1.0)
+	prevLay := r.textLayout(
+		"预览",
+		ui.Font{Size: 10.5, Weight: 600, LineHeight: 1.18},
+		ui.TextShape{Width: lay.PreviewBtn.W, Align: ui.Center},
+	)
+	_, pth := prevLay.Size()
+	p.TextLayout(prevLay, lay.PreviewBtn.X, lay.PreviewBtn.Y+(lay.PreviewBtn.H-pth)*0.5, r.a(prevText))
 }
 
 func (r *MenuPopupRenderer) drawTUIRow(p *ui.Painter, rect ui.Rect, hovered, pressed bool) {
@@ -525,17 +985,56 @@ func (r *MenuPopupRenderer) drawTUIRow(p *ui.Painter, rect ui.Rect, hovered, pre
 	_, th := lbl.Size()
 	p.TextLayout(lbl, rect.X+31, rect.Y+(rect.H-th)*0.5, r.a(ui.RGBA(246, 243, 252, 0.95)))
 
-	// Subtle right chevron
-	cx := rect.X + rect.W - 12
-	cy := rect.Y + rect.H*0.5
+	r.drawRightChevron(p, rect.X+rect.W-12, rect.Y+rect.H*0.5, hovered)
+}
+
+func (r *MenuPopupRenderer) drawNavRow(p *ui.Painter, rect ui.Rect, label, summary string, hovered, pressed bool) {
+	if pressed {
+		p.Fill(rect, r.a(ui.RGBA(255, 255, 255, 0.13)), 7.5)
+	} else if hovered {
+		p.Fill(rect, r.a(ui.RGBA(255, 255, 255, 0.08)), 7.5)
+	}
+
+	iconCol := ui.RGBA(218, 212, 228, 0.80)
+	textCol := ui.RGBA(238, 234, 246, 0.92)
+	sumCol := ui.RGBA(182, 176, 196, 0.72)
+	if hovered {
+		iconCol = ui.RGBA(248, 245, 252, 0.96)
+		textCol = ui.RGBA(255, 253, 255, 0.98)
+		sumCol = ui.RGBA(228, 222, 240, 0.90)
+	}
+	drawMiniBellIcon(p, rect.X+12, rect.Y+rect.H*0.5, r.a(iconCol))
+
+	lbl := r.textLayout(
+		label,
+		ui.Font{Size: 11.8, Weight: 400, LineHeight: 1.2},
+		ui.TextShape{Width: 0, Align: ui.Start},
+	)
+	_, th := lbl.Size()
+	p.TextLayout(lbl, rect.X+25, rect.Y+(rect.H-th)*0.5, r.a(textCol))
+
+	if summary != "" {
+		sumLay := r.textLayout(
+			summary,
+			ui.Font{Size: 10.0, Weight: 500, LineHeight: 1.2},
+			ui.TextShape{Width: 0, Align: ui.Start},
+		)
+		sw, sth := sumLay.Size()
+		p.TextLayout(sumLay, rect.X+rect.W-17-sw, rect.Y+(rect.H-sth)*0.5, r.a(sumCol))
+	}
+
+	r.drawRightChevron(p, rect.X+rect.W-10, rect.Y+rect.H*0.5, hovered)
+}
+
+func (r *MenuPopupRenderer) drawRightChevron(p *ui.Painter, cx, cy float32, hovered bool) {
 	var chev ui.Path
 	chev.Cap(ui.RoundCap).Join(ui.RoundJoin)
-	chev.MoveTo(cx-2.2, cy-3.5).LineTo(cx+1.6, cy).LineTo(cx-2.2, cy+3.5)
+	chev.MoveTo(cx-2.2, cy-3.4).LineTo(cx+1.5, cy).LineTo(cx-2.2, cy+3.4)
 	chevCol := ui.RGBA(205, 198, 216, 0.48)
 	if hovered {
 		chevCol = ui.RGBA(235, 230, 244, 0.85)
 	}
-	p.StrokePath(&chev, 1.45, r.a(chevCol))
+	p.StrokePath(&chev, 1.4, r.a(chevCol))
 }
 
 func (r *MenuPopupRenderer) drawCoreInlineBtn(p *ui.Painter, rect ui.Rect, label string, dangerHover, hovered, pressed bool) {
@@ -621,7 +1120,7 @@ func (r *MenuPopupRenderer) drawSectionCaption(p *ui.Painter, x, y float32, text
 	p.TextLayout(lbl, x, y, r.a(ui.RGBA(182, 176, 196, 0.72)))
 }
 
-func (r *MenuPopupRenderer) drawSegPill(p *ui.Painter, rect ui.Rect, label string, active, hovered, pressed bool) {
+func (r *MenuPopupRenderer) drawSegPill(p *ui.Painter, rect ui.Rect, label string, fontSize float32, active, hovered, pressed bool) {
 	const rad float32 = 6.5
 	textCol := ui.RGBA(218, 212, 228, 0.80)
 	weight := 500
@@ -646,7 +1145,7 @@ func (r *MenuPopupRenderer) drawSegPill(p *ui.Painter, rect ui.Rect, label strin
 
 	lbl := r.textLayout(
 		label,
-		ui.Font{Size: 11.2, Weight: weight, LineHeight: 1.18},
+		ui.Font{Size: fontSize, Weight: weight, LineHeight: 1.18},
 		ui.TextShape{Width: rect.W, Align: ui.Center},
 	)
 	_, th := lbl.Size()
@@ -692,7 +1191,6 @@ func (r *MenuPopupRenderer) drawToggleRow(p *ui.Painter, rect ui.Rect, label, ic
 	_, th := lbl.Size()
 	p.TextLayout(lbl, rect.X+25, rect.Y+(rect.H-th)*0.5, textCol)
 
-	// Crisp custom pill toggle switch on the right
 	const (
 		swW float32 = 28
 		swH float32 = 15
@@ -704,6 +1202,82 @@ func (r *MenuPopupRenderer) drawToggleRow(p *ui.Painter, rect ui.Rect, label, ic
 		H: swH,
 	}
 	r.drawToggleSwitch(p, swRect, on, enabled)
+}
+
+func (r *MenuPopupRenderer) drawCompactToggleRow(p *ui.Painter, rect ui.Rect, label string, on, enabled, hovered, pressed bool) {
+	if enabled {
+		if pressed {
+			p.Fill(rect, r.a(ui.RGBA(255, 255, 255, 0.13)), 7)
+		} else if hovered {
+			p.Fill(rect, r.a(ui.RGBA(255, 255, 255, 0.08)), 7)
+		}
+	}
+
+	alpha := float32(1.0)
+	if !enabled {
+		alpha = 0.36
+	}
+	textCol := r.a(ui.RGBA(238, 234, 246, 0.92*alpha))
+	if enabled && hovered {
+		textCol = r.a(ui.RGBA(255, 253, 255, 0.98))
+	}
+
+	lbl := r.textLayout(
+		label,
+		ui.Font{Size: 11.4, Weight: 400, LineHeight: 1.2},
+		ui.TextShape{Width: 0, Align: ui.Start},
+	)
+	_, th := lbl.Size()
+	p.TextLayout(lbl, rect.X+6, rect.Y+(rect.H-th)*0.5, textCol)
+
+	const (
+		swW float32 = 26
+		swH float32 = 14
+	)
+	swRect := ui.Rect{
+		X: rect.X + rect.W - swW - 4,
+		Y: rect.Y + (rect.H-swH)*0.5,
+		W: swW,
+		H: swH,
+	}
+	r.drawToggleSwitch(p, swRect, on, enabled)
+}
+
+func (r *MenuPopupRenderer) drawCyclerRow(p *ui.Painter, rect ui.Rect, label, value string, hovered, pressed bool) {
+	bg := ui.RGBA(255, 255, 255, 0.04)
+	if pressed {
+		bg = ui.RGBA(255, 255, 255, 0.14)
+	} else if hovered {
+		bg = ui.RGBA(255, 255, 255, 0.09)
+	}
+	p.Fill(rect, r.a(bg), 7.5)
+	if hovered || pressed {
+		p.Stroke(rect, r.a(ui.RGBA(255, 255, 255, 0.10)), 7.5, 1)
+	}
+
+	lblCol := ui.RGBA(218, 212, 230, 0.86)
+	valCol := ui.RGBA(246, 243, 252, 0.95)
+	if hovered {
+		lblCol = ui.RGBA(244, 240, 252, 0.96)
+		valCol = ui.RGBA(255, 255, 255, 0.99)
+	}
+
+	lbl := r.textLayout(
+		label,
+		ui.Font{Size: 11.4, Weight: 400, LineHeight: 1.2},
+		ui.TextShape{Width: 0, Align: ui.Start},
+	)
+	_, th := lbl.Size()
+	p.TextLayout(lbl, rect.X+8, rect.Y+(rect.H-th)*0.5, r.a(lblCol))
+
+	valText := value + " ▸"
+	valLay := r.textLayout(
+		valText,
+		ui.Font{Size: 11.0, Weight: 500, LineHeight: 1.2},
+		ui.TextShape{Width: 0, Align: ui.Start},
+	)
+	vw, vth := valLay.Size()
+	p.TextLayout(valLay, rect.X+rect.W-8-vw, rect.Y+(rect.H-vth)*0.5, r.a(valCol))
 }
 
 func (r *MenuPopupRenderer) drawToggleSwitch(p *ui.Painter, rect ui.Rect, on, enabled bool) {
@@ -757,6 +1331,32 @@ func (r *MenuPopupRenderer) drawQuitRow(p *ui.Painter, rect ui.Rect, hovered, pr
 }
 
 // --- Pure ui.Path vector icons ---
+
+func drawMiniBackIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
+	var arr ui.Path
+	arr.Cap(ui.RoundCap).Join(ui.RoundJoin)
+	arr.MoveTo(cx+3.6, cy).LineTo(cx-3.4, cy)
+	arr.MoveTo(cx-0.4, cy-3.2).LineTo(cx-3.6, cy).LineTo(cx-0.4, cy+3.2)
+	p.StrokePath(&arr, 1.45, col)
+}
+
+func drawMiniBellIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
+	var bell ui.Path
+	bell.Cap(ui.RoundCap).Join(ui.RoundJoin)
+	bell.MoveTo(cx-4.2, cy+2.4).
+		LineTo(cx+4.2, cy+2.4).
+		QuadTo(cx+3.2, cy+1.0, cx+3.0, cy-1.0).
+		QuadTo(cx+2.8, cy-4.0, cx, cy-4.0).
+		QuadTo(cx-2.8, cy-4.0, cx-3.0, cy-1.0).
+		QuadTo(cx-3.2, cy+1.0, cx-4.2, cy+2.4).
+		Close()
+	p.StrokePath(&bell, 1.25, col)
+
+	var clapper ui.Path
+	clapper.Cap(ui.RoundCap)
+	clapper.MoveTo(cx-1.0, cy+4.2).QuadTo(cx, cy+5.0, cx+1.0, cy+4.2)
+	p.StrokePath(&clapper, 1.25, col)
+}
 
 func drawMiniPlayIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
 	var tri ui.Path
@@ -820,7 +1420,6 @@ func drawMiniBubbleIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
 func drawMiniPinIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
 	var pin ui.Path
 	pin.Cap(ui.RoundCap).Join(ui.RoundJoin)
-	// Minimal upright thumbtack: top cap, tapered body, bottom needle
 	pin.MoveTo(cx-3.2, cy-4.2).LineTo(cx+3.2, cy-4.2)
 	pin.MoveTo(cx-2.1, cy-4.2).LineTo(cx-2.1, cy-0.6).LineTo(cx-3.8, cy+1.2).LineTo(cx+3.8, cy+1.2).LineTo(cx+2.1, cy-0.6).LineTo(cx+2.1, cy-4.2)
 	pin.MoveTo(cx, cy+1.2).LineTo(cx, cy+4.8)
@@ -830,7 +1429,6 @@ func drawMiniPinIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
 func drawMiniSpeakerIcon(p *ui.Painter, cx, cy float32, muted bool, col ui.Color) {
 	var sp ui.Path
 	sp.Cap(ui.RoundCap).Join(ui.RoundJoin)
-	// Speaker cone
 	sp.MoveTo(cx-5.0, cy-1.8).
 		LineTo(cx-2.6, cy-1.8).
 		LineTo(cx+0.4, cy-4.2).
@@ -855,14 +1453,12 @@ func drawMiniSpeakerIcon(p *ui.Painter, cx, cy float32, muted bool, col ui.Color
 func drawQuitIcon(p *ui.Painter, cx, cy float32, col ui.Color) {
 	var ex ui.Path
 	ex.Cap(ui.RoundCap).Join(ui.RoundJoin)
-	// Left open door bracket
 	ex.MoveTo(cx+0.2, cy-4.2).
 		LineTo(cx-3.2, cy-4.2).
 		QuadTo(cx-4.6, cy-4.2, cx-4.6, cy-2.8).
 		LineTo(cx-4.6, cy+2.8).
 		QuadTo(cx-4.6, cy+4.2, cx-3.2, cy+4.2).
 		LineTo(cx+0.2, cy+4.2)
-	// Right-pointing exit arrow
 	ex.MoveTo(cx-1.2, cy).LineTo(cx+4.8, cy)
 	ex.MoveTo(cx+2.4, cy-2.5).LineTo(cx+4.9, cy).LineTo(cx+2.4, cy+2.5)
 	p.StrokePath(&ex, 1.4, col)
