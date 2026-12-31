@@ -219,7 +219,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Beta'), findsNothing);
-        expect(find.text('网易云音乐'), findsOneWidget);
+        expect(find.text('网易云'), findsOneWidget);
         expect(find.text('哔哩哔哩'), findsWidgets);
         expect(find.text('每日推荐'), findsOneWidget);
         expect(find.text('播客与电台'), findsOneWidget);
@@ -331,7 +331,7 @@ void main() {
       );
       expect(radioCall.$2['kind'], 'radio');
       expect(radioCall.$2['query'], '夜话');
-      expect(radioCall.$2['source'], 'netease');
+      expect(radioCall.$2['source'], '');
       expect(find.text('半拍夜话'), findsOneWidget);
 
       await tester.tap(find.text('声音'));
@@ -543,14 +543,27 @@ void main() {
         cover: '',
       );
 
-      expect(isNetEaseProgram(programSong), isTrue);
+      final policy = samplePolicy(episode: true);
       expect(
-        songActionsFor(programSong).any((a) => a.id == 'related'),
+        songActionsFor(
+          programSong,
+          source: api.sources.first,
+          policy: policy,
+        ).any((a) => a.id == 'related'),
         isFalse,
       );
-      expect(isReadOnlyRemotePlaylist(api.libraryPlaylists[1]), isTrue);
-      expect(isReadOnlyRemotePlaylist(api.libraryPlaylists[2]), isTrue);
-      expect(isReadOnlyRemotePlaylist(api.libraryPlaylists[3]), isFalse);
+      expect(
+        isReadOnlyRemotePlaylist(api.libraryPlaylists[1], api.sources.first),
+        isTrue,
+      );
+      expect(
+        isReadOnlyRemotePlaylist(api.libraryPlaylists[2], api.sources.last),
+        isTrue,
+      );
+      expect(
+        isReadOnlyRemotePlaylist(api.libraryPlaylists[3], api.sources.first),
+        isFalse,
+      );
 
       await tester.pumpWidget(
         ProviderScope(
@@ -576,7 +589,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('我的本地歌单'), findsOneWidget);
-      expect(find.text('可写云端歌单'), findsOneWidget);
+      expect(find.text('可写云端歌单'), findsNothing);
       expect(find.text('每日推荐'), findsNothing);
       expect(find.text('全站排行榜'), findsNothing);
       expect(find.text('网易云歌单'), findsNothing);

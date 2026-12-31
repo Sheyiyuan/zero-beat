@@ -85,7 +85,6 @@ const (
 	actPlaylistCloudDelete
 	actPlaylistCloudUnsubscribe
 	actCloudRemoveSong
-	actOpenBilibili = actOpenSource
 )
 
 type menuItem struct {

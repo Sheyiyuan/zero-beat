@@ -167,10 +167,10 @@ func (s *Service) ImportBrowsePlaylist(ctx context.Context, ref source.BrowseRef
 		return store.Playlist{}, fmt.Errorf("没有可用的存储")
 	}
 	ref.ID = strings.TrimSpace(ref.ID)
-	if err := source.ValidateBrowseRef(ref); err != nil {
+	if err := s.sources.ValidateBrowseRef(ref); err != nil {
 		return store.Playlist{}, err
 	}
-	if !source.CanImportBrowseRef(ref) {
+	if !s.sources.CanImportBrowseRef(ref) {
 		return store.Playlist{}, fmt.Errorf("页面 %s 不能作为歌单加入曲库", ref.String())
 	}
 	src := s.sources.Get(ref.Source)

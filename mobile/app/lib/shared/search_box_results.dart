@@ -234,7 +234,12 @@ class _SearchBodyState extends ConsumerState<SearchBody> {
               if (entry.ref != null)
                 ListTile(
                   leading: entry.cover.isNotEmpty
-                      ? CoverArt(cover: entry.cover, size: 48, radius: 10)
+                      ? CoverArt(
+                          source: entry.ref?.source,
+                          cover: entry.cover,
+                          size: 48,
+                          radius: 10,
+                        )
                       : Container(
                           width: 48,
                           height: 48,

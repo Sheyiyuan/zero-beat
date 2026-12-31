@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'package:test/test.dart';
 import 'package:zero_beat_rpc/client.dart';
+import 'package:zero_beat_core/zero_beat_core.dart';
+import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 import 'client_test.dart' show FakeHost;
 
 void main() {
@@ -20,12 +22,33 @@ void main() {
         expect(native.socketPath.isNotEmpty, platform == 'android');
         if (platform == 'android') expect(native.port, 0);
         final first = await native.connect(host: FakeHost());
-        expect(first.helloResult!.coreVersion, '0.8.0');
+        final version = first.helloResult!.coreVersion;
+        expect(version, isNotEmpty);
+        final sources = await first.sources();
+        final music = sources.singleWhere((s) => s.id == SourceID.valueNetease);
+        expect(music.webLogin?.requiredCookie, 'MUSIC_U');
+        expect(music.supportsTypedSearch, isTrue);
+        expect(music.brand.accentHex, isNotEmpty);
+        expect(
+          (await first.lyricsProviders()).map((p) => p.id),
+          contains('lrclib'),
+        );
+        final ref = TrackRef(
+          source: SourceID.valueBilibili,
+          externalId: 'BV1xx411c7mD',
+          page: 2,
+          cid: BigInt.zero,
+        );
+        final link = await first.openTrackLink(ref, 42);
+        expect(Uri.parse(link.webUrl).queryParameters, {'p': '2', 't': '42'});
+        expect(link.androidPackages, isNotEmpty);
+        expect((await first.trackPolicies([ref])).single.canOpenLink, isTrue);
         await first.stop();
         expect((await first.playerState()).playWhenReady, isFalse);
         await first.close();
         final second = await native.connect(host: FakeHost());
         expect(second.connected, isTrue);
+        expect(second.helloResult!.coreVersion, version);
         expect((await second.playerState()).playWhenReady, isFalse);
         await second.close();
         await native.close();

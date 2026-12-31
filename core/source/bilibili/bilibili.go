@@ -27,6 +27,7 @@ var (
 )
 
 type Source struct {
+	source.BilibiliBrowseRules
 	client *bili.Client
 }
 

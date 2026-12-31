@@ -263,7 +263,12 @@ class _PlaylistManageBodyState extends ConsumerState<PlaylistManageBody> {
           children: [
             Opacity(
               opacity: hidden ? 0.48 : 1.0,
-              child: CoverArt(cover: song.cover, size: 42, radius: 8),
+              child: CoverArt(
+                source: song.source,
+                cover: song.cover,
+                size: 42,
+                radius: 8,
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(

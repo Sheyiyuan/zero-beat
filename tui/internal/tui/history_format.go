@@ -342,19 +342,18 @@ func historyOriginLabel(origin string) string {
 	}
 }
 
-func historySourceLabel(src string) string {
-	switch strings.ToLower(strings.TrimSpace(src)) {
-	case string(source.Bilibili):
-		return "B 站"
-	case string(source.NetEase):
-		return "网易云"
-	case "local":
-		return "本地"
-	case "", "unknown":
+func (m *Model) historySourceLabel(src string) string {
+	src = strings.TrimSpace(src)
+	if src == "" || strings.EqualFold(src, "unknown") {
 		return "其他"
-	default:
-		return src
 	}
+	if info, ok := m.sourceInfo(source.ID(src)); ok && info.Name != "" {
+		return info.Name
+	}
+	if src == string(source.Local) {
+		return "本地"
+	}
+	return src
 }
 
 // formatRecentPlayMeta 构造最近播放行的实听/总时长、播次与状态标记。

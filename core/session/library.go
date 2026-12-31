@@ -107,7 +107,7 @@ func (s *Session) Search(ctx context.Context, keyword string, page int, sourceID
 	return hit, nil
 }
 
-// OpenLink 先使用注册表的 ParseTarget 识别单曲，未命中时回退调用 source.ParseBrowseTarget 识别浏览页面。未识别不是错误。
+// OpenLink 先使用注册表的 ParseTarget 识别单曲，未命中时回退调用注册表的 ParseBrowseTarget 识别浏览页面。未识别不是错误。
 func (s *Session) OpenLink(ctx context.Context, text string) (LinkResult, error) {
 	if err := s.ready(ctx); err != nil {
 		return LinkResult{}, err
@@ -125,7 +125,7 @@ func (s *Session) OpenLink(ctx context.Context, text string) (LinkResult, error)
 		})
 		return LinkResult{Matched: true, Kind: LinkTrack, Ref: ref, Song: song}, nil
 	}
-	if browseRef, berr := source.ParseBrowseTarget(text); berr == nil && source.ValidateBrowseRef(browseRef) == nil {
+	if browseRef, berr := s.svc.Sources().ParseBrowseTarget(text); berr == nil {
 		return LinkResult{Matched: true, Kind: LinkBrowse, BrowseRef: &browseRef}, nil
 	}
 	return LinkResult{Matched: false, Kind: LinkUnknown}, nil
@@ -138,17 +138,17 @@ func (s *Session) Sources(ctx context.Context) ([]SourceStatus, error) {
 	}
 	var out []SourceStatus
 	err := s.call(ctx, func() error {
-		if s.svc.Sources() == nil {
-			return nil
-		}
-		for _, src := range s.svc.Sources().All() {
+		reg := s.svc.Sources()
+		for _, src := range reg.All() {
 			user := src.User()
+			manifest := reg.Manifest(src.ID())
 			item := SourceStatus{
+				Manifest:     manifest,
 				ID:           string(src.ID()),
 				Name:         src.Name(),
 				LoggedIn:     src.LoggedIn(),
 				UserName:     user.Name,
-				Capabilities: capabilityNames(src.Caps()),
+				Capabilities: manifest.CapNames,
 			}
 			if src.Caps().Has(source.CapAccount) && !src.LoggedIn() {
 				item.Notice = "未登录，匿名访问部分内容受限"
@@ -170,31 +170,4 @@ func (s *Session) ready(ctx context.Context) error {
 		return ErrClosed
 	}
 	return nil
-}
-
-func capabilityNames(caps source.Capability) []string {
-	known := []struct {
-		bit  source.Capability
-		name string
-	}{
-		{source.CapSearch, "search"},
-		{source.CapMultiPart, "multi_part"},
-		{source.CapRemotePlaylists, "remote_playlists"},
-		{source.CapOfficialLyrics, "official_lyrics"},
-		{source.CapQualitySelect, "quality_select"},
-		{source.CapLossless, "lossless"},
-		{source.CapDailyRecommendations, "daily_recommendations"},
-		{source.CapPlaylistWrite, "playlist_write"},
-		{source.CapAccount, "account"},
-		{source.CapComments, "comments"},
-		{source.CapRelated, "related"},
-		{source.CapBrowse, "browse"},
-	}
-	var names []string
-	for _, item := range known {
-		if caps.Has(item.bit) {
-			names = append(names, item.name)
-		}
-	}
-	return names
 }

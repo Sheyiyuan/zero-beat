@@ -51,6 +51,15 @@ func newZB014CloudSource(id source.ID, name, mark string, loggedIn bool) *zb014C
 func (s *zb014CloudSource) Name() string { return s.name }
 func (s *zb014CloudSource) Mark() string { return s.mark }
 
+func (s *zb014CloudSource) Manifest() source.SourceManifest {
+	m := source.DefaultManifest(s)
+	if s.id == source.Bilibili {
+		// This fixture also declares the legacy hyphenated alias.
+		m.NonWritableRemotePrefixes = []string{"season:", "series:", "watchlater", "watch-later"}
+	}
+	return m
+}
+
 func (s *zb014CloudSource) CreatePlaylist(_ context.Context, title string, private bool) (source.Playlist, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -376,10 +385,10 @@ func TestZB014CloudPlaylistFullWriteThinDaemon(t *testing.T) {
 
 	// 1. Logged-out Bilibili create item shows clear login hint and does not open prompt.
 	_, _ = m.openPlaylistListMenu(4, 4)
-	if _, _, ok := findMenuItemByLabel(m.menu.items, "新建网易云歌单…"); !ok {
-		t.Fatalf("playlist list menu missing 新建网易云歌单…: %+v", m.menu.items)
+	if _, _, ok := findMenuItemByLabel(m.menu.items, "新建 网易云音乐 云端歌单…"); !ok {
+		t.Fatalf("playlist list menu missing 新建 网易云音乐 云端歌单…: %+v", m.menu.items)
 	}
-	biliIdx, biliItem, ok := findMenuItemByLabel(m.menu.items, "新建 B 站收藏夹…")
+	biliIdx, biliItem, ok := findMenuItemByLabel(m.menu.items, "新建 哔哩哔哩 云端歌单…")
 	if !ok || biliItem.hint != "需登录" {
 		t.Fatalf("expected logged-out bilibili create hint=需登录, got ok=%v item=%+v", ok, biliItem)
 	}

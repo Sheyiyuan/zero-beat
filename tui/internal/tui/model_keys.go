@@ -114,7 +114,7 @@ func (m *Model) handleKey(key tea.Key) (tea.Model, tea.Cmd) {
 		if song, ok := m.actionSong(); ok {
 			return m, m.openVideoParts(song)
 		}
-		m.setNotice("当前页面没有选中的 B 站视频", true)
+		m.setNotice("当前页面没有选中的曲目", true)
 		return m, nil
 	case m.match(keymap.EditAlias, key):
 		if song, ok := m.actionSong(); ok {

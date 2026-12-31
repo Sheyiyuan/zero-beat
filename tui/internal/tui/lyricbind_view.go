@@ -7,7 +7,6 @@ import (
 
 	"github.com/sheyiyuan/zero-beat/core/app"
 	"github.com/sheyiyuan/zero-beat/core/lyrics"
-	"github.com/sheyiyuan/zero-beat/core/store"
 )
 
 // lyricBindLines 渲染歌词来源浮层。
@@ -71,7 +70,11 @@ func (m *Model) lyricBindLayout() ([]string, int) {
 		if b.err != "" {
 			out = append(out, boxLine(st.err.Render(truncate(b.err, inner-1)), inner))
 		}
-		out = append(out, boxLine(st.dim.Render("enter 预览 · esc 返回"), inner))
+		if b.previewPending {
+			out = append(out, boxLine(st.muted.Render("正在获取预览… · esc 返回"), inner))
+		} else {
+			out = append(out, boxLine(st.dim.Render("enter 预览 · esc 返回"), inner))
+		}
 	case bindStageLocalSongs:
 		out = append(out, boxLine(st.dim.Render("选择本机曲目：用它旁边的 .lrc 或内嵌歌词"), inner))
 		if len(b.localSongs) == 0 {
@@ -101,7 +104,7 @@ func (m *Model) lyricBindLayout() ([]string, int) {
 		} else {
 			out = append(out, boxLine(st.muted.Render(truncate(input+"  ·  / 编辑", inner-1)), inner))
 		}
-		out = append(out, boxLine(st.dim.Render(b.filterTabs(inner)), inner))
+		out = append(out, boxLine(st.dim.Render(m.filterTabs(inner)), inner))
 		out = append(out, boxLine(st.dim.Render(strings.Repeat("─", max(1, inner-1))), inner))
 		if b.busy {
 			out = append(out, boxLine(st.muted.Render("搜索中…"), inner))
@@ -129,18 +132,21 @@ func (m *Model) lyricBindLayout() ([]string, int) {
 }
 
 // filterTabs 渲染来源筛选页签。
-func (b *lyricBindState) filterTabs(inner int) string {
-	tabs := []struct {
-		value string
-		label string
-	}{{"", "全部"}, {"netease", "网易云"}, {"lrclib", "LRCLIB"}}
+func (m *Model) filterTabs(inner int) string {
+	tabs := m.lyricFilters()
 	parts := make([]string, 0, len(tabs))
-	for _, tab := range tabs {
-		if b.filter == tab.value {
-			parts = append(parts, "["+tab.label+"]")
-			continue
+	active := 0
+	for i, tab := range tabs {
+		if m.lyricBind.filter == tab.ID {
+			active = i
+			parts = append(parts, "["+tab.Name+"]")
+		} else {
+			parts = append(parts, " "+tab.Name+" ")
 		}
-		parts = append(parts, " "+tab.label+" ")
+	}
+	// 来源多于一行时，至少让当前选中的页签可见。
+	if visWidth("来源 "+strings.Join(parts[:active+1], " ")) > inner-1 {
+		parts = parts[active:]
 	}
 	return truncate("来源 "+strings.Join(parts, " "), inner-1)
 }
@@ -152,12 +158,10 @@ func (m *Model) renderLyricCandidate(c app.LyricCandidate, focused bool, inner i
 		mark = "·"
 	}
 	badge := ""
-	if c.Kind == store.BindingKindLRCLIB {
-		if c.Known && !c.HasSynced {
-			badge = "无时间轴"
-		} else if c.HasSynced {
-			badge = "同步歌词"
-		}
+	if c.HasSynced {
+		badge = "同步歌词"
+	} else if c.Known {
+		badge = "无时间轴"
 	}
 	left := fmt.Sprintf(" ● %-4s %s · %s", mark, c.Title, c.Artist)
 	if c.Duration > 0 {

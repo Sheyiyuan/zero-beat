@@ -15,6 +15,7 @@ import '../core/developer_log.dart';
 import '../shared/brand_mark.dart';
 import '../shared/cover_art.dart';
 import '../shared/playback.dart';
+import '../shared/sources.dart';
 import '../shared/zero_toast.dart';
 import 'navigation.dart';
 import 'session.dart';
@@ -25,13 +26,6 @@ import 'track_feedback.dart';
 part 'content_comments_pane.dart';
 part 'content_comment_widgets.dart';
 part 'content_browse_body.dart';
-
-TrackRef songRef(Song song) => TrackRef(
-  source: song.source,
-  externalId: song.remoteId,
-  page: song.page < 1 ? 1 : song.page,
-  cid: song.cid,
-);
 
 bool _openingAuthors = false;
 
@@ -76,7 +70,12 @@ Future<void> openAuthors(
                 for (final e in profiles.entries)
                   ListTile(
                     leading: e.cover.isNotEmpty
-                        ? CoverArt(cover: e.cover, size: 40, radius: 8)
+                        ? CoverArt(
+                            source: e.ref?.source ?? song.source,
+                            cover: e.cover,
+                            size: 40,
+                            radius: 8,
+                          )
                         : Icon(browseKindIcon(e.ref?.kind), size: 22),
                     title: Text(
                       e.title.trim().isNotEmpty
@@ -142,6 +141,16 @@ class _ContentSheetState extends ConsumerState<_ContentSheet> {
       playerProvider.select((view) => view.snapshot.current),
     );
     final effectiveSong = widget.song ?? current;
+    final source = effectiveSong == null
+        ? null
+        : ref.watch(sourceListProvider).lookup(effectiveSong.source);
+    final comments = source?.has('comments') == true;
+    final related = source?.has('related') == true;
+    final tab = comments && related
+        ? _tab
+        : related
+        ? 1
+        : 0;
     final scheme = Theme.of(context).colorScheme;
 
     return DraggableScrollableSheet(
@@ -173,11 +182,19 @@ class _ContentSheetState extends ConsumerState<_ContentSheet> {
                     Expanded(
                       child: SegmentedButton<int>(
                         showSelectedIcon: false,
-                        segments: const [
-                          ButtonSegment<int>(value: 0, label: Text('评论')),
-                          ButtonSegment<int>(value: 1, label: Text('相关推荐')),
+                        segments: [
+                          ButtonSegment<int>(
+                            value: 0,
+                            label: const Text('评论'),
+                            enabled: comments,
+                          ),
+                          ButtonSegment<int>(
+                            value: 1,
+                            label: const Text('相关推荐'),
+                            enabled: related,
+                          ),
                         ],
-                        selected: {_tab},
+                        selected: {tab},
                         onSelectionChanged: (next) {
                           if (next.isNotEmpty) {
                             setState(() => _tab = next.first);
@@ -203,7 +220,9 @@ class _ContentSheetState extends ConsumerState<_ContentSheet> {
                           style: TextStyle(color: context.zero.muted),
                         ),
                       )
-                    : _tab == 0
+                    : !comments && !related
+                    ? const Center(child: Text('该来源暂无评论或相关推荐'))
+                    : tab == 0
                     ? _CommentsPane(
                         key: ValueKey('sheet-comments-${effectiveSong.id}'),
                         song: effectiveSong,
@@ -341,12 +360,18 @@ class _RelatedPane extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (isNetEaseProgram(song)) {
+    final policy = ref.watch(trackPolicyProvider(trackKey(song)));
+    if (policy.isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (ref.watch(sourceListProvider).lookup(song.source)?.has('related') !=
+            true ||
+        policy.valueOrNull?.supportsRelated != true) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Text(
-            '播客单集暂无相似歌曲，可前往所属电台查看更多节目',
+            '该曲目暂无相关推荐',
             textAlign: TextAlign.center,
             style: TextStyle(color: context.zero.muted),
           ),

@@ -4,6 +4,9 @@ import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_gui/app/icons.dart';
 import 'package:zero_beat_gui/shared/brand_mark.dart';
 import 'package:zero_beat_gui/shared/song_tile.dart';
+import 'package:zero_beat_gui/shared/sources.dart';
+
+import 'support/feature_api.dart';
 
 void main() {
   testWidgets('mixed playlists use a layers badge and bilibili uses its mark', (
@@ -24,11 +27,14 @@ void main() {
     );
     await tester.pumpWidget(
       MaterialApp(
-        home: Column(
-          children: [
-            PlaylistSourceIcon(playlist: mixed),
-            const PlatformSourceIcon(source: SourceID.valueBilibili),
-          ],
+        home: SourceScope(
+          sources: sampleSources(),
+          child: Column(
+            children: [
+              PlaylistSourceIcon(playlist: mixed),
+              const PlatformSourceIcon(source: SourceID.valueBilibili),
+            ],
+          ),
         ),
       ),
     );

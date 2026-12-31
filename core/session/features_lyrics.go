@@ -6,12 +6,20 @@ import (
 	"strings"
 
 	"github.com/sheyiyuan/zero-beat/core/app"
+	"github.com/sheyiyuan/zero-beat/core/lyrics"
 	"github.com/sheyiyuan/zero-beat/core/store"
 )
 
 func (f *Features) Lyrics(ctx context.Context, song store.Song) (app.LyricsResult, error) {
 	return feature(f, ctx, func(ctx context.Context) (app.LyricsResult, error) {
 		return f.s.svc.Lyrics(ctx, store.NormalizeSong(song)), nil
+	})
+}
+
+// LyricProviders 返回可用于歌词来源筛选的提供方及其能力。
+func (f *Features) LyricProviders(ctx context.Context) ([]lyrics.ProviderInfo, error) {
+	return feature(f, ctx, func(context.Context) ([]lyrics.ProviderInfo, error) {
+		return f.s.svc.LyricProviders(), nil
 	})
 }
 

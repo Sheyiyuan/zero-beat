@@ -8,6 +8,7 @@ import '../app/theme.dart';
 import '../features/session.dart';
 import '../shared/cover_art.dart';
 import '../shared/player_bar.dart';
+import '../shared/sources.dart';
 
 /// Route name registered by [showFullPlayerSheet] so secondary routes pushed on
 /// top of the player can pop back to the existing player sheet instead of
@@ -112,8 +113,8 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage>
 
   @override
   Widget build(BuildContext context) {
-    final cover = ref.watch(
-      playerProvider.select((view) => view.snapshot.current?.cover ?? ''),
+    final song = ref.watch(
+      playerProvider.select((view) => view.snapshot.current),
     );
     final dragging = _dismissOffset > 0;
     final overlayStyle = Theme.of(context).brightness == Brightness.dark
@@ -129,7 +130,14 @@ class _FullPlayerPageState extends ConsumerState<FullPlayerPage>
               : BorderRadius.zero,
           child: Stack(
             children: [
-              Positioned.fill(child: CoverBackdrop(cover: cover)),
+              Positioned.fill(
+                child: CoverBackdrop(
+                  cover: song?.cover ?? '',
+                  headers:
+                      SourceScope.lookup(context, song?.source)?.coverHeaders ??
+                      const {},
+                ),
+              ),
               Scaffold(
                 backgroundColor: Colors.transparent,
                 body: SafeArea(
@@ -165,7 +173,12 @@ ColorFilter _saturate(double s) {
 /// decoded at a tiny size, so the blur stays cheap, and it fades into the
 /// canvas before the text and controls start.
 class CoverBackdrop extends StatelessWidget {
-  const CoverBackdrop({required this.cover, super.key});
+  const CoverBackdrop({
+    required this.cover,
+    this.headers = const {},
+    super.key,
+  });
+  final Map<String, String> headers;
 
   final String cover;
 
@@ -206,7 +219,7 @@ class CoverBackdrop extends StatelessWidget {
                               image: ResizeImage.resizeIfNeeded(
                                 48,
                                 null,
-                                CoverImageProvider(requested),
+                                CoverImageProvider(requested, headers: headers),
                               ),
                               fit: BoxFit.cover,
                               filterQuality: FilterQuality.low,

@@ -32,6 +32,55 @@ func (p rpcPlaylistManageParams) playlistID() string {
 	return strings.TrimSpace(p.ID)
 }
 
+// 旧客户端可能只传 external_id。优先让音源识别，再要求唯一可用的分 P 来源。
+func (p rpcPlaylistManageParams) videoRef(svc *app.Service) (string, string) {
+	id, extID := strings.TrimSpace(p.Source), strings.TrimSpace(p.ExternalID)
+	if id != "" || extID == "" {
+		return id, extID
+	}
+	reg := svc.Sources()
+	var parsed source.Ref
+	var ambiguous bool
+	for _, src := range reg.All() {
+		if _, ok := src.(source.Browser); !ok {
+			continue
+		}
+		if !src.Caps().Has(source.CapMultiPart) {
+			// 兼容未声明能力位、但旧库已有多分 P 记录的音源。
+			song, err := svc.Store().Song(store.SongID(string(src.ID()), extID, 1))
+			if err != nil || song.PartCount <= 1 {
+				continue
+			}
+		}
+		if parser, ok := src.(source.TargetParser); ok {
+			ref, matched, err := parser.ParseTarget(extID, 0)
+			if matched {
+				if err != nil || ref.Source != src.ID() || ref.ExternalID == "" ||
+					reg.ValidateBrowseRef(source.BrowseRef{Source: src.ID(), Kind: source.BrowseVideoParts, ID: ref.ExternalID}) != nil {
+					continue
+				}
+				if parsed.Source != "" {
+					return "", extID
+				}
+				parsed = ref
+				continue
+			}
+		}
+		if reg.ValidateBrowseRef(source.BrowseRef{Source: src.ID(), Kind: source.BrowseVideoParts, ID: extID}) != nil {
+			continue
+		}
+		ambiguous = id != ""
+		id = string(src.ID())
+	}
+	if parsed.Source != "" {
+		return string(parsed.Source), parsed.ExternalID
+	}
+	if ambiguous {
+		return "", extID
+	}
+	return id, extID
+}
+
 type rpcManagedPartItem struct {
 	Song      rpcLibraryTrack `json:"song"`
 	PartTitle string          `json:"part_title"`
@@ -138,11 +187,7 @@ func (d *Daemon) handlePlaylistManageRPC(req control.Invocation) {
 		}, nil)
 
 	case "library.video_parts":
-		src := strings.TrimSpace(p.Source)
-		extID := strings.TrimSpace(p.ExternalID)
-		if src == "" && strings.HasPrefix(extID, "BV") {
-			src = string(source.Bilibili)
-		}
+		src, extID := p.videoRef(svc)
 		if src == "" || extID == "" {
 			req.Respond(nil, control.InvalidParams("缺少 source 或 external_id"))
 			return
@@ -156,12 +201,8 @@ func (d *Daemon) handlePlaylistManageRPC(req control.Invocation) {
 
 	case "library.playlist.parts_mode":
 		id := p.playlistID()
-		src := strings.TrimSpace(p.Source)
-		extID := strings.TrimSpace(p.ExternalID)
+		src, extID := p.videoRef(svc)
 		mode := strings.TrimSpace(p.Mode)
-		if src == "" && strings.HasPrefix(extID, "BV") {
-			src = string(source.Bilibili)
-		}
 		if id == "" || src == "" || extID == "" {
 			req.Respond(nil, control.InvalidParams("缺少 playlist_id、source 或 external_id"))
 			return
@@ -278,15 +319,11 @@ func parseCanonicalSongID(songID string) (store.Song, bool) {
 	if err != nil || page <= 0 {
 		return store.Song{}, false
 	}
-	bvid := ""
-	if src == string(source.Bilibili) {
-		bvid = ext
-	}
 	return store.NormalizeSong(store.Song{
 		ID:       songID,
 		Source:   src,
 		RemoteID: ext,
-		BVID:     bvid,
+		BVID:     source.LegacyBVID(source.ID(src), ext),
 		Page:     page,
 	}), true
 }

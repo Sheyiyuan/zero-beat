@@ -21,7 +21,13 @@ import 'support/pump_app.dart';
 import 'support/samples.dart';
 
 List<SemanticsNode> findSemanticsNodesById(WidgetTester tester, String id) {
-  final root = tester.binding.pipelineOwner.semanticsOwner?.rootSemanticsNode;
+  final root = tester
+      .binding
+      .renderViews
+      .single
+      .owner!
+      .semanticsOwner
+      ?.rootSemanticsNode;
   if (root == null) return const [];
   final matches = <SemanticsNode>[];
   void visit(SemanticsNode node) {
@@ -55,10 +61,7 @@ SemanticsNode findSingleSemanticsNodeById(WidgetTester tester, String id) {
 List<String> customActionLabels(SemanticsNode node) {
   final ids = node.getSemanticsData().customSemanticsActionIds;
   if (ids == null) return const [];
-  return [
-    for (final id in ids)
-      if (CustomSemanticsAction.getAction(id)?.label case final label?) label,
-  ];
+  return [for (final id in ids) ?CustomSemanticsAction.getAction(id)?.label];
 }
 
 void performCustomActionByLabel(
@@ -82,11 +85,7 @@ void performCustomActionByLabel(
         '"${node.getSemanticsData().identifier}" '
         '(available: ${customActionLabels(node)}).',
   );
-  tester.binding.pipelineOwner.semanticsOwner!.performAction(
-    node.id,
-    SemanticsAction.customAction,
-    targetId,
-  );
+  node.owner!.performAction(node.id, SemanticsAction.customAction, targetId);
 }
 
 bool isSemanticsSelected(SemanticsNode node) {
@@ -207,10 +206,7 @@ void main() {
 
         // Direct accessibility increase invokes Slider.onChanged without
         // onChangeStart/onChangeEnd.
-        tester.binding.pipelineOwner.semanticsOwner!.performAction(
-          seekNode.id,
-          SemanticsAction.increase,
-        );
+        seekNode.owner!.performAction(seekNode.id, SemanticsAction.increase);
         await tester.pump();
 
         expect(seekCalls, hasLength(1));

@@ -104,7 +104,7 @@ func (m *Model) renderDiscover(h int) []string {
 		if b.isRoots {
 			out = append(out, "",
 				st.dim.Render(" 当前没有支持发现与浏览的音源"),
-				st.dim.Render(" 启用网易云或 B 站音源后按 "+m.firstKey(keymap.Refresh)+" 刷新"))
+				st.dim.Render(" 启用支持浏览的音源后按 "+m.firstKey(keymap.Refresh)+" 刷新"))
 			return out
 		}
 		out = append(out, "", st.dim.Render(" 暂无公开内容"))

@@ -10,95 +10,6 @@ Future<void> Function(String url)? externalUrlOpenerOverride;
 @visibleForTesting
 Future<void> Function(String path)? localLocationOpenerOverride;
 
-/// Whether [song] is a NetEase Cloud Music podcast/radio program episode.
-bool isNetEaseProgram(Song song) =>
-    song.source == SourceID.valueNetease &&
-    song.remoteId.startsWith('program:');
-
-/// Builds the Bilibili video watch URL for [song], carrying multi-part page and
-/// optional playback timestamp when opening the currently playing track.
-String? bilibiliVideoUrl(Song song, {int positionSeconds = 0}) {
-  if (song.source != SourceID.valueBilibili) return null;
-  final bvid = song.remoteId.trim();
-  if (bvid.isEmpty) return null;
-  final query = <String, String>{};
-  if (song.page > 1) {
-    query['p'] = '${song.page}';
-  }
-  if (positionSeconds > 0) {
-    query['t'] = '$positionSeconds';
-  }
-  return Uri.https(
-    'www.bilibili.com',
-    '/video/$bvid',
-    query.isEmpty ? null : query,
-  ).toString();
-}
-
-const _bilibiliAndroidPackages = <String>[
-  'tv.danmaku.bili',
-  'com.bilibili.app.in',
-  'com.bilibili.app.blue',
-  'tv.danmaku.bilibilihd',
-];
-
-const _neteaseAndroidPackages = <String>[
-  'com.netease.cloudmusic',
-  'com.netease.cloudmusic.lite',
-];
-
-/// Builds the Bilibili app deep-link URI for [song], used as a secondary
-/// client-direct target when an installed Bilibili app is detected.
-String? bilibiliAppUrl(Song song, {int positionSeconds = 0}) {
-  if (song.source != SourceID.valueBilibili) return null;
-  final bvid = song.remoteId.trim();
-  if (bvid.isEmpty) return null;
-  final query = <String, String>{};
-  if (song.page > 1) {
-    query['page'] = '${song.page}';
-  }
-  if (positionSeconds > 0) {
-    query['start_progress'] = '${positionSeconds * 1000}';
-  }
-  return Uri(
-    scheme: 'bilibili',
-    host: 'video',
-    path: '/$bvid',
-    queryParameters: query.isEmpty ? null : query,
-  ).toString();
-}
-
-/// Builds the NetEase Cloud Music Web URL for [song], supporting both regular
-/// songs and `program:<id>` podcast episodes.
-String? neteaseSourceUrl(Song song) {
-  if (song.source != SourceID.valueNetease) return null;
-  if (isNetEaseProgram(song)) {
-    final programId = song.remoteId.substring('program:'.length).trim();
-    if (programId.isEmpty) return null;
-    return 'https://music.163.com/#/program?id=${Uri.encodeQueryComponent(programId)}';
-  }
-  final id = song.remoteId.trim();
-  if (id.isEmpty) return null;
-  return 'https://music.163.com/#/song?id=${Uri.encodeQueryComponent(id)}';
-}
-
-/// Builds the NetEase Cloud Music app deep-link URI for [song].
-String? neteaseAppUrl(Song song) {
-  if (song.source != SourceID.valueNetease) return null;
-  if (isNetEaseProgram(song)) {
-    final programId = song.remoteId.substring('program:'.length).trim();
-    if (programId.isEmpty) return null;
-    return Uri(
-      scheme: 'orpheus',
-      host: 'program',
-      path: '/$programId',
-    ).toString();
-  }
-  final id = song.remoteId.trim();
-  if (id.isEmpty) return null;
-  return Uri(scheme: 'orpheus', host: 'song', path: '/$id').toString();
-}
-
 final _windowsDrivePattern = RegExp(r'^[a-zA-Z]:[\\/]');
 
 /// Returns a direct local path or content URI when [song.remoteId] itself
@@ -117,11 +28,8 @@ String? localSongPathHint(Song song) {
 }
 
 /// Whether [song] supports the unified "在来源打开" action.
-bool canOpenInSource(Song song) =>
-    bilibiliVideoUrl(song) != null ||
-    neteaseSourceUrl(song) != null ||
-    song.source == SourceID.valueLocal ||
-    localSongPathHint(song) != null;
+bool canOpenInSource(Song song, TrackPolicy? policy) =>
+    song.source == SourceID.valueLocal || policy?.canOpenLink == true;
 
 Future<void> openExternalUrl(
   String url, {
@@ -257,49 +165,39 @@ Future<String?> _resolveLocalSongPath(WidgetRef ref, Song song) async {
 Future<void> _openInSource(WidgetRef ref, Song song) async {
   final playerSnap = ref.read(playerProvider).snapshot;
   final isCurrent = playerSnap.current?.id == song.id;
-  final isActive =
-      isCurrent &&
-      (playerSnap.state == PlaybackStatus.valuePlaying ||
-          playerSnap.state == PlaybackStatus.valueBuffering);
-
-  if (song.source == SourceID.valueBilibili) {
-    final posSeconds = isCurrent
+  if (song.source != SourceID.valueLocal) {
+    final position = isCurrent
         ? ref.read(playbackClockProvider).positionMs ~/ 1000
         : 0;
-    final url = bilibiliVideoUrl(song, positionSeconds: posSeconds);
-    if (url == null) return;
-    if (isActive) {
+    final context = ref.context;
+    final link = await ref
+        .read(coreApiProvider)
+        .openTrackLink(songRef(song), position);
+    if (!context.mounted) return;
+    final uri = Uri.tryParse(link.webUrl);
+    if (uri == null ||
+        uri.host.isEmpty ||
+        !(uri.isScheme('https') || uri.isScheme('http'))) {
+      throw StateError('无法打开${link.label.isEmpty ? '来源' : link.label}链接');
+    }
+    final now = ref.read(playerProvider).snapshot;
+    if (now.current?.id == song.id &&
+        (now.state == PlaybackStatus.valuePlaying ||
+            now.state == PlaybackStatus.valueBuffering)) {
       unawaited(ref.read(transportProvider).pause().catchError((Object _) {}));
     }
     await openExternalUrl(
-      url,
-      appUrl: bilibiliAppUrl(song, positionSeconds: posSeconds),
-      preferredPackages: _bilibiliAndroidPackages,
+      link.webUrl,
+      appUrl: link.appUrl,
+      preferredPackages: link.androidPackages,
     );
     return;
   }
-
-  if (song.source == SourceID.valueNetease) {
-    final url = neteaseSourceUrl(song);
-    if (url == null) return;
-    if (isActive) {
-      unawaited(ref.read(transportProvider).pause().catchError((Object _) {}));
-    }
-    await openExternalUrl(
-      url,
-      appUrl: neteaseAppUrl(song),
-      preferredPackages: _neteaseAndroidPackages,
-    );
-    return;
+  final path = await _resolveLocalSongPath(ref, song);
+  if (path == null || path.isEmpty) {
+    throw StateError('未找到该本地曲目的文件位置');
   }
-
-  if (song.source == SourceID.valueLocal || localSongPathHint(song) != null) {
-    final path = await _resolveLocalSongPath(ref, song);
-    if (path == null || path.isEmpty) {
-      throw StateError('未找到该本地曲目的文件位置');
-    }
-    await openLocalLocation(path);
-  }
+  await openLocalLocation(path);
 }
 
 SongAction _openSourceActionFor(Song song) => SongAction(

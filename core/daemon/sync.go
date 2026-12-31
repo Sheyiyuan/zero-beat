@@ -379,28 +379,7 @@ func (d *Daemon) fetchCoverAsync(trackID, songSource, rawURL string) {
 }
 
 func (d *Daemon) coverHeaders(songSource, rawURL string) map[string]string {
-	if d.session != nil {
-		if svc := d.session.Service(); svc != nil && svc.Sources() != nil {
-			if src := svc.Sources().GetString(songSource); src != nil {
-				if p, ok := src.(source.CoverHeadersProvider); ok {
-					if headers := p.CoverHeaders(); len(headers) > 0 {
-						return headers
-					}
-				}
-			}
-		}
-	}
-	if strings.EqualFold(strings.TrimSpace(songSource), string(source.Bilibili)) {
-		return map[string]string{"Referer": "https://www.bilibili.com/"}
-	}
-	if u, err := url.Parse(rawURL); err == nil {
-		host := strings.ToLower(u.Hostname())
-		if host == "hdslb.com" || strings.HasSuffix(host, ".hdslb.com") ||
-			host == "bilibili.com" || strings.HasSuffix(host, ".bilibili.com") {
-			return map[string]string{"Referer": "https://www.bilibili.com/"}
-		}
-	}
-	return nil
+	return d.session.Service().Sources().CoverHeaders(source.ID(strings.TrimSpace(songSource)), rawURL)
 }
 
 func isHTTPURL(raw string) bool {

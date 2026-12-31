@@ -230,47 +230,35 @@ class MainActivity : AudioServiceActivity() {
             result.error("invalid_url", "不支持的链接格式", null)
             return
         }
-        val appUri = if (appRaw.isNotEmpty()) Uri.parse(appRaw) else null
-        val allowedAppSchemes = setOf("bilibili", "orpheus")
-        val hasAllowedAppScheme = appUri != null && appUri.scheme in allowedAppSchemes
+        // Only expose browser-accessible handlers to source-provided deep links.
+        val appUri = Uri.parse(appRaw).takeIf {
+            it.isHierarchical && !it.host.isNullOrBlank() && !it.scheme.isNullOrBlank() &&
+                it.scheme?.lowercase() !in setOf("file", "content", "intent", "javascript", "data", "android.resource")
+        }
 
         fun tryLaunch(intent: Intent): Boolean {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (intent.resolveActivity(packageManager) == null) return false
+            intent.addCategory(Intent.CATEGORY_BROWSABLE)
             return try {
                 startActivity(intent)
                 true
             } catch (_: ActivityNotFoundException) {
+                false
+            } catch (_: SecurityException) {
                 false
             }
         }
 
         // 1. Prefer an installed official source client directly (no browser detour).
         for (pkg in preferredPackages) {
-            if (hasAllowedAppScheme && appUri!!.scheme == "orpheus") {
-                if (tryLaunch(Intent(Intent.ACTION_VIEW, appUri).setPackage(pkg))) {
-                    result.success(null)
-                    return
-                }
-                if (tryLaunch(Intent(Intent.ACTION_VIEW, webUri).setPackage(pkg))) {
-                    result.success(null)
-                    return
-                }
-            } else {
-                if (tryLaunch(Intent(Intent.ACTION_VIEW, webUri).setPackage(pkg))) {
-                    result.success(null)
-                    return
-                }
-                if (hasAllowedAppScheme &&
-                    tryLaunch(Intent(Intent.ACTION_VIEW, appUri).setPackage(pkg))
-                ) {
-                    result.success(null)
-                    return
-                }
+            if ((appUri != null && tryLaunch(Intent(Intent.ACTION_VIEW, appUri).setPackage(pkg))) ||
+                tryLaunch(Intent(Intent.ACTION_VIEW, webUri).setPackage(pkg))
+            ) {
+                result.success(null)
+                return
             }
         }
-        // 2. Fallback to any client handling the deep-link scheme.
-        if (hasAllowedAppScheme && tryLaunch(Intent(Intent.ACTION_VIEW, appUri))) {
+        if (appUri != null && tryLaunch(Intent(Intent.ACTION_VIEW, appUri))) {
             result.success(null)
             return
         }

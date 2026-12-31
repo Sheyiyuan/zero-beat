@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -107,6 +106,9 @@ func (s *Service) LikeTrack(ctx context.Context, song store.Song, like bool) err
 		return fmt.Errorf("%s 不支持红心喜欢", src.Name())
 	}
 	ref := RefFromSong(song)
+	if !s.sources.SupportsFeedback(ref) {
+		return fmt.Errorf("该曲目不支持反馈")
+	}
 	err := liker.LikeTrack(ctx, ref, like)
 	if errors.Is(err, source.ErrSessionExpired) {
 		if refresher, ok := src.(source.SessionRefresher); ok {
@@ -143,7 +145,7 @@ func (s *Service) IsTrackLiked(ctx context.Context, song store.Song) (liked bool
 		return false, false, nil
 	}
 	ref := RefFromSong(song)
-	if ref.ExternalID == "" || strings.HasPrefix(ref.ExternalID, "program:") {
+	if ref.ExternalID == "" || !s.sources.SupportsFeedback(ref) {
 		return false, false, nil
 	}
 	now := time.Now()
@@ -182,6 +184,9 @@ func (s *Service) TrashFMTrack(ctx context.Context, song store.Song, playedSecon
 		return fmt.Errorf("%s 不支持私人 FM 不喜欢", src.Name())
 	}
 	ref := RefFromSong(song)
+	if !s.sources.SupportsFeedback(ref) {
+		return fmt.Errorf("该曲目不支持反馈")
+	}
 	err := trasher.TrashFMTrack(ctx, ref, playedSeconds)
 	if errors.Is(err, source.ErrSessionExpired) {
 		if refresher, ok := src.(source.SessionRefresher); ok {

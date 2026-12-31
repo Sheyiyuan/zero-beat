@@ -20,12 +20,15 @@ import (
 // ---- Daemon 模式的播放与队列 RPC 命令封装 ----
 
 func daemonTrackRefParam(song store.Song) map[string]any {
-	song = store.NormalizeSong(song)
+	return daemonRefParam(app.RefFromSong(song))
+}
+
+func daemonRefParam(ref source.Ref) map[string]any {
 	return map[string]any{
-		"source":      song.Source,
-		"external_id": song.ExternalID(),
-		"page":        max(1, song.Page),
-		"cid":         strconv.FormatInt(song.CID, 10),
+		"source":      string(ref.Source),
+		"external_id": ref.ExternalID,
+		"page":        max(1, ref.Page),
+		"cid":         strconv.FormatInt(ref.CID, 10),
 	}
 }
 
@@ -382,15 +385,11 @@ func (t daemonManagedTrack) toSong() store.Song {
 	if extID == "" {
 		extID = strings.TrimSpace(t.TrackRef.RemoteID)
 	}
-	bvid := ""
-	if t.Source == string(source.Bilibili) {
-		bvid = extID
-	}
 	return store.NormalizeSong(store.Song{
 		ID:          t.ID,
 		Source:      t.Source,
 		RemoteID:    extID,
-		BVID:        bvid,
+		BVID:        source.LegacyBVID(source.ID(t.Source), extID),
 		Page:        t.TrackRef.Page,
 		CID:         int64(t.TrackRef.CID),
 		PartCount:   t.PartCount,

@@ -125,8 +125,12 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
     return current;
   }
 
-  void _onReorder(List<_QueueEntry> entries, int currentIndex, int from, int to) {
-    final target = to > from ? to - 1 : to;
+  void _onReorder(
+    List<_QueueEntry> entries,
+    int currentIndex,
+    int from,
+    int target,
+  ) {
     if (target == from || from < 0 || from >= entries.length) return;
     final delta = target - from;
     final nextEntries = List<_QueueEntry>.of(entries);
@@ -142,6 +146,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
     _reorderChain = _reorderChain.then((_) async {
       var failed = false;
       try {
+        if (!mounted) return;
         await perform(context, () async {
           try {
             await ref.read(coreApiProvider).moveQueue(from, delta);
@@ -369,7 +374,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                     autoScrollerVelocityScalar: 36,
                     proxyDecorator: (child, itemIndex, animation) =>
                         _QueueDragProxy(animation: animation, child: child),
-                    onReorder: (from, to) =>
+                    onReorderItem: (from, to) =>
                         _onReorder(entries, index, from, to),
                     itemCount: entries.length,
                     itemBuilder: (context, itemIndex) {

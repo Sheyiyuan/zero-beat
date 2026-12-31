@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zero_beat_core/zero_beat_core.dart';
+import 'support/feature_api.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
 import 'support/fake_core.dart';
@@ -25,24 +26,9 @@ void main() {
         accounts: {'netease': AccountBrief(loggedIn: true, name: '旧账号')},
         player: hello.player,
       )
-      ..sources = [
-        SourceInfo(
-          id: SourceID.valueNetease,
-          name: '网易云',
-          mark: '云',
-          capabilities: SourceCapabilities(
-            names: const ['account'],
-            unknownBits: BigInt.zero,
-          ),
-          user: User(id: '', name: '', avatar: '', loggedIn: false),
-        ),
-      ];
+      ..sources = [sampleSource(id: 'netease', name: '网易云', mark: '云')];
     addTearDown(api.closeControllers);
-    await pumpApp(
-      tester,
-      api: api,
-      size: const Size(800, 900),
-    );
+    await pumpApp(tester, api: api, size: const Size(800, 900));
 
     await tester.tap(find.text('我的'));
     await tester.pumpAndSettle();

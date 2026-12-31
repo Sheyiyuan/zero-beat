@@ -9,15 +9,15 @@ import '../app/semantics_ids.dart';
 import '../app/theme.dart';
 import '../core/developer_log.dart';
 import '../shared/playback.dart';
+import '../shared/sources.dart';
 import '../shared/zero_toast.dart';
 import 'session.dart';
 
-/// Whether [song] supports NetEase heart-like feedback (regular NetEase tracks
-/// only; excludes podcasts/programs and non-NetEase sources).
-bool supportsTrackLike(Song song) =>
-    song.source == SourceID.valueNetease &&
+bool supportsTrackLike(Song song, SourceInfo? source, TrackPolicy? policy) =>
     song.remoteId.trim().isNotEmpty &&
-    !song.remoteId.startsWith('program:');
+    source?.id == song.source &&
+    source?.supportsLike == true &&
+    policy?.supportsFeedback == true;
 
 class _FeedbackVersionController extends Notifier<int> {
   @override
@@ -89,7 +89,12 @@ final trackLikeStatusProvider = FutureProvider.autoDispose
       final targetSong = current != null && current.id == songId
           ? current
           : null;
-      if (targetSong != null && !supportsTrackLike(targetSong)) {
+      if (targetSong != null &&
+          !supportsTrackLike(
+            targetSong,
+            ref.watch(sourceListProvider).lookup(targetSong.source),
+            ref.watch(trackPolicyProvider(trackKey(targetSong))).valueOrNull,
+          )) {
         return _unsupportedLikeStatus(songId);
       }
       try {
@@ -108,7 +113,6 @@ final trackLikeStatusProvider = FutureProvider.autoDispose
 
 /// Synchronous best-known liked state for menus and actions.
 bool isTrackLikedNow(WidgetRef ref, Song song) {
-  if (!supportsTrackLike(song)) return false;
   final override = ref.read(trackLikeOverridesProvider)[song.id];
   if (override != null) return override;
   return ref.read(trackLikeStatusProvider(song.id)).valueOrNull?.liked ?? false;
@@ -130,7 +134,9 @@ Future<void> toggleTrackLike(
   WidgetRef ref,
   Song song,
 ) async {
-  if (!supportsTrackLike(song)) return;
+  if (ref.read(sourceListProvider).lookup(song.source)?.supportsLike != true) {
+    return;
+  }
   final guard = ref.read(_feedbackGuardProvider);
   if (!guard.pendingLikes.add(song.id)) return;
 
@@ -178,6 +184,12 @@ Future<bool> trashFmTrackAction(
   Song? song,
   bool skip = true,
 }) async {
+  final target = song ?? ref.read(playerProvider).snapshot.current;
+  if (target == null ||
+      ref.read(sourceListProvider).lookup(target.source)?.supportsFmTrash !=
+          true) {
+    return false;
+  }
   final guard = ref.read(_feedbackGuardProvider);
   if (guard.trashPending) return false;
   guard.trashPending = true;

@@ -100,7 +100,7 @@ func (m *Model) helpLines(width int) []string {
 	add(m.helpKeys(keymap.New), "命令面板 → 自动响度均衡（-16 LUFS）")
 	add(joinKeys(m.helpKeys(keymap.Mode), m.helpKeys(keymap.Mute)), "播放模式 / 静音")
 	add(joinKeys(m.helpKeys(keymap.Quality), m.helpKeys(keymap.Sleep)), "音质偏好 / 睡眠定时")
-	add(m.helpKeys(keymap.LikeTrack), "红心喜欢 / 取消红心（网易云单曲；优先选中曲目，无选中时作用于当前播放）")
+	add(m.helpKeys(keymap.LikeTrack), "红心喜欢 / 取消红心（优先选中曲目，无选中时作用于当前播放）")
 	add(m.helpKeys(keymap.FMTrash), "私人漫游：不喜欢并跳过（移出私人 FM 并切到下一首）")
 
 	section("歌词")
@@ -110,7 +110,7 @@ func (m *Model) helpLines(width int) []string {
 	add("Y", "按顺序复制标记的歌词，未标记时复制当前句，包含可见的译文")
 	add("esc", "先取消标记，再回到播放行，最后返回曲库")
 	add(joinKeys(m.helpKeys(keymap.OffsetDown), m.helpKeys(keymap.OffsetUp), m.helpKeys(keymap.OffsetReset)), "歌词偏移 0.5 秒 / 归零（任意视图；偏移随当前歌词来源）")
-	add(m.helpKeys(keymap.BindLyrics), "歌词来源：绑定平台歌曲 / LRCLIB / 本地 LRC / 本机曲目，x 解除")
+	add(m.helpKeys(keymap.BindLyrics), "歌词来源：绑定平台歌曲 / 歌词提供方 / 本地 LRC / 本机曲目，x 解除")
 
 	section("浏览")
 	navNames := make([]string, 0, len(m.activeNavPages()))
@@ -125,8 +125,8 @@ func (m *Model) helpLines(width int) []string {
 	add(m.helpKeys(keymap.QueueView), "打开播放列表")
 	add(m.helpKeys(keymap.New), "打开命令面板（直达各页面、新建本地/仅本机/混合歌单、添加本地文件夹、自动响度均衡、在来源打开、查看分 P、跨设备同步、关于）")
 	add(m.helpKeys(keymap.EditAlias), "为选中或当前播放曲目设置 / 清除歌名别名")
-	add(m.helpKeys(keymap.OpenSource), "在来源打开（B 站 / 网易云网页自动暂停播放，本地文件在文件管理器定位）")
-	add(m.helpKeys(keymap.VideoParts), "查看 B 站视频全部分 P（曲库 / 队列 / 搜索 / 下载 / 歌词 / 发现 / 推荐通用；播中多 P 底栏徽标可点击切集）")
+	add(m.helpKeys(keymap.OpenSource), "在来源打开（打开当前曲目的网页时自动暂停播放，本地文件在文件管理器定位）")
+	add(m.helpKeys(keymap.VideoParts), "查看全部分 P（曲库 / 队列 / 搜索 / 下载 / 歌词 / 发现 / 推荐通用；播中多 P 底栏徽标可点击切集）")
 	add(m.helpKeys(keymap.ManagePlaylist), "切换当前歌单管理树视图（显示隐藏歌曲与多 P 目录树；space 隐藏/解锁，→/enter 展开，a 全解锁，1 仅留 P1，x 全隐藏，esc 退出）；在「最近播放」中一键切换子视图")
 	add("[历] 最近播放", "曲库左侧内置入口（也可在命令面板直达）：支持最近播放（o 切去重/流水）、完整操作时间线（o 筛选全部/播放/队列/曲库信号）、听歌统计；s/ctrl+e/Z 或 1/2/3 切子视图，r 刷新")
 	add("文件夹歌单", "只读：只扫描当前层，子文件夹不进入；r 重新扫描，R 改名，D 移除（不删音频）；仅本机歌单不进同步")

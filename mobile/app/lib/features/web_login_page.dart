@@ -2,17 +2,18 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import '../app/icons.dart';
 import 'package:flutter/services.dart';
-import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
+import 'package:zero_beat_core/zero_beat_core.dart';
+import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
+import '../app/icons.dart';
 import '../app/providers.dart';
-import '../shared/brand_mark.dart';
 import '../app/theme.dart';
 import '../core/developer_log.dart';
+import '../shared/brand_mark.dart';
 import '../shared/playback.dart';
 import 'web_login_policy.dart';
 
@@ -22,9 +23,16 @@ typedef WebCookieClear = Future<void> Function();
 
 final _channel = MethodChannel('zero_beat/web_login');
 
-Future<Map<String, String>> readSystemWebCookies(List<String> urls) async {
+bool useMobileLogin(BuildContext context) =>
+    defaultTargetPlatform == TargetPlatform.android ||
+    defaultTargetPlatform == TargetPlatform.iOS ||
+    MediaQuery.sizeOf(context).shortestSide < 600;
+
+Future<Map<String, String>> readSystemWebCookies(WebLoginPolicy policy) async {
   final raw = await _channel.invokeMapMethod<Object?, Object?>('read', {
-    'urls': urls,
+    'urls': loginCookieUrls(policy),
+    'allowedDomains': policy.allowedDomains,
+    'allowedCookies': policy.allowedCookies,
   });
   final out = <String, String>{};
   raw?.forEach((key, value) {
@@ -43,6 +51,7 @@ class WebLoginPage extends ConsumerStatefulWidget {
   const WebLoginPage({
     required this.source,
     required this.title,
+    required this.policy,
     this.cookies,
     this.clearCookies,
     this.viewport,
@@ -51,6 +60,7 @@ class WebLoginPage extends ConsumerStatefulWidget {
 
   final String source;
   final String title;
+  final WebLoginPolicy policy;
   final WebCookieReader? cookies;
   final WebCookieClear? clearCookies;
   final Widget? viewport;
@@ -85,17 +95,15 @@ class _WebLoginPageState extends ConsumerState<WebLoginPage> {
   Future<void> _openOfficialPage() async {
     final controller = _controller;
     if (!mounted || controller == null) return;
-    final phone =
-        defaultTargetPlatform == TargetPlatform.android ||
-        defaultTargetPlatform == TargetPlatform.iOS ||
-        MediaQuery.sizeOf(context).shortestSide < 600;
+    final phone = useMobileLogin(context);
+    if (!canWebLogin(widget.policy, phone: phone)) return;
     await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
-    await controller.setUserAgent(loginUserAgent(widget.source, phone: phone));
+    await controller.setUserAgent(loginUserAgent(widget.policy, phone: phone));
     await controller.setNavigationDelegate(
       NavigationDelegate(
         onNavigationRequest: (request) {
           if (!request.isMainFrame) return NavigationDecision.navigate;
-          if (allowedLoginNavigation(widget.source, request.url)) {
+          if (allowedLoginNavigation(widget.policy, request.url)) {
             return NavigationDecision.navigate;
           }
           return NavigationDecision.prevent;
@@ -108,7 +116,7 @@ class _WebLoginPageState extends ConsumerState<WebLoginPage> {
     await _tighten(controller);
     if (!mounted) return;
     await controller.loadRequest(
-      Uri.parse(loginPageUrl(widget.source, phone: phone)),
+      Uri.parse(loginPageUrl(widget.policy, phone: phone)),
     );
   }
 
@@ -117,7 +125,7 @@ class _WebLoginPageState extends ConsumerState<WebLoginPage> {
     if (platform is AndroidWebViewController) {
       await platform.setAllowFileAccess(false);
       await platform.setMixedContentMode(MixedContentMode.compatibilityMode);
-      await platform.setUseWideViewPort(widget.source != 'netease');
+      await platform.setUseWideViewPort(widget.policy.wideViewportOnMobile);
     }
   }
 
@@ -135,10 +143,12 @@ class _WebLoginPageState extends ConsumerState<WebLoginPage> {
 
   Future<void> _tryComplete() async {
     if (!mounted || _done || _busy) return;
-    final reader = widget.cookies ?? readSystemWebCookies;
+    final reader = widget.cookies;
     Map<String, String> found;
     try {
-      found = await reader(loginCookieUrls(widget.source));
+      found = reader == null
+          ? await readSystemWebCookies(widget.policy)
+          : await reader(loginCookieUrls(widget.policy));
     } catch (_) {
       DeveloperLog.instance.warning('登录', '无法读取系统 Cookie');
       if (mounted && !_done) {
@@ -146,8 +156,12 @@ class _WebLoginPageState extends ConsumerState<WebLoginPage> {
       }
       return;
     }
-    final cookies = sessionCookies(widget.source, found);
+    final cookies = sessionCookies(widget.policy, found);
     found.clear();
+    if (!mounted || _done || _busy) {
+      cookies.clear();
+      return;
+    }
     if (cookies.isEmpty) {
       if (mounted && !_done) setState(() => _hint = '请在官方页面完成登录，成功后会自动返回。');
       return;
@@ -187,7 +201,6 @@ class _WebLoginPageState extends ConsumerState<WebLoginPage> {
 
   @override
   Widget build(BuildContext context) {
-    final phone = loginPageUrl(widget.source, phone: true);
     return Scaffold(
       backgroundColor: context.zero.canvas,
       appBar: AppBar(
@@ -231,7 +244,7 @@ class _WebLoginPageState extends ConsumerState<WebLoginPage> {
                             (_controller == null
                                 ? const SizedBox.shrink()
                                 : WebViewWidget(controller: _controller!)))
-                      : _missingBrowser(phone),
+                      : _missingBrowser(),
                 ),
               ),
             ),
@@ -249,7 +262,7 @@ class _WebLoginPageState extends ConsumerState<WebLoginPage> {
     );
   }
 
-  Widget _missingBrowser(String url) {
+  Widget _missingBrowser() {
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(

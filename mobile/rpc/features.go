@@ -15,7 +15,10 @@ import (
 	"github.com/sheyiyuan/zero-beat/mobile/wire"
 )
 
-type featureSession interface{ Features() *session.Features }
+type featureSession interface {
+	Features() *session.Features
+	Service() *app.Service
+}
 type featureError struct{ error }
 
 func projectList[A, B any](list []A, fn func(A) B) []B {
@@ -31,9 +34,10 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 		return nil, errMethod
 	}
 	f := owner.Features()
+	reg := owner.Service().Sources()
 	switch method {
 	case "library.playlist.manage", "library.playlist.hide", "library.video_parts", "library.playlist.parts_mode":
-		return c.handleManageFeature(ctx, method, raw, f)
+		return c.handleManageFeature(ctx, method, raw, f, reg)
 	}
 	var p struct {
 		Subdirs  int    `json:"subdirs"`
@@ -55,6 +59,9 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 		Cookies     map[string]string   `json:"cookies"`
 		Page        int                 `json:"page"`
 		CommentID   string              `json:"comment_id"`
+		TrackRef    wire.TrackRef       `json:"track_ref"`
+		TrackRefs   []wire.TrackRef     `json:"track_refs"`
+		PositionSec int                 `json:"position_sec"`
 		Ref         wire.TrackRef       `json:"ref"`
 		BrowseRef   wire.BrowseRef      `json:"browse_ref"`
 		AuthorsOnly bool                `json:"authors_only"`
@@ -187,7 +194,9 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 				}
 			}
 			all, err := f.SourceInfos(ctx)
-			return map[string]any{"sources": projectList(all, wire.FromSource)}, err
+			return map[string]any{"sources": projectList(all, func(src source.Source) wire.SourceInfo {
+				return wire.FromSourceInfo(src, reg.Manifest(src.ID()))
+			})}, err
 		case "auth.qr.start":
 			v, err := f.StartLogin(ctx, p.Source)
 			return wire.FromLoginQR(v), err
@@ -200,12 +209,38 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 			return empty(f.CancelLogin(ctx, p.Source, p.Key))
 		case "auth.web.commit":
 			return c.withLogin(func() (any, error) {
-				return c.commitWebLogin(ctx, f, p.Source, p.Cookies)
+				return c.commitWebLogin(ctx, reg, p.Source, p.Cookies)
 			})
 		case "auth.logout":
 			return c.withLogin(func() (any, error) {
 				return empty(f.Logout(ctx, p.Source))
 			})
+		case "lyrics.providers":
+			providers, err := f.LyricProviders(ctx)
+			return map[string]any{"providers": projectList(providers, wire.FromLyricProvider)}, err
+		case "source.open_track_link":
+			ref, err := p.TrackRef.Core()
+			if err != nil {
+				return nil, errParams
+			}
+			link, err := f.OpenTrackLink(ctx, ref, p.PositionSec)
+			return wire.FromExternalLink(link), err
+		case "source.track_policies":
+			policies := make([]wire.TrackPolicy, 0, len(p.TrackRefs))
+			for _, item := range p.TrackRefs {
+				ref, err := item.Core()
+				if err != nil {
+					return nil, errParams
+				}
+				_, canOpen := reg.OpenTrackLink(ref, 0)
+				policies = append(policies, wire.TrackPolicy{
+					CanWrite:         reg.CanWriteTrack(ref),
+					SupportsFeedback: reg.SupportsFeedback(ref),
+					SupportsRelated:  reg.SupportsRelated(ref),
+					CanOpenLink:      canOpen,
+				})
+			}
+			return map[string]any{"policies": policies}, nil
 		case "content.comments", "content.related", "browse.profiles":
 			ref, err := p.Ref.Core()
 			if err != nil {
@@ -230,14 +265,16 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 			v, err := f.Roots(ctx)
 			return wire.FromProfiles(v), err
 		case "browse.page":
-			ref, err := p.BrowseRef.Core()
+			ref, err := p.BrowseRef.CoreFor(reg)
 			if err != nil {
 				return nil, errParams
 			}
 			v, err := f.Browse(ctx, ref, p.Page)
-			return wire.FromBrowsePageFor(v, ref), err
+			page := wire.FromBrowsePage(v)
+			page.Importable = reg.CanImportBrowseRef(ref)
+			return page, err
 		case "browse.parse":
-			ref, err := source.ParseBrowseTarget(p.Text)
+			ref, err := reg.ParseBrowseTarget(p.Text)
 			return map[string]any{"ref": wire.FromBrowseRef(ref)}, err
 		case "library.create":
 			v, err := f.CreatePlaylist(ctx, session.PlaylistEdit{
@@ -301,7 +338,7 @@ func (c *clientConn) featureDispatch(ctx context.Context, method string, raw jso
 			v, err := f.ImportPlaylist(ctx, source.Playlist{ID: p.Remote.ID, Source: source.ID(p.Remote.Source), RemoteID: p.Remote.RemoteID, Title: p.Remote.Title, Count: p.Remote.Count, ReadOnly: p.Remote.ReadOnly})
 			return wire.FromPlaylist(v), err
 		case "library.import_browse":
-			ref, err := p.BrowseRef.Core()
+			ref, err := p.BrowseRef.CoreFor(reg)
 			if err != nil {
 				return nil, errParams
 			}

@@ -18,8 +18,8 @@ type videoKey struct {
 
 type partsBackfiller struct {
 	mu       sync.Mutex
-	queue    []string
-	queued   map[string]bool
+	queue    []videoKey
+	queued   map[videoKey]bool
 	running  bool
 	closed   bool
 	disabled bool
@@ -61,20 +61,11 @@ func (s *Service) Close() {
 	}
 }
 
-// SchedulePartsBackfill 异步调度需要补全分 P 缓存的 B 站曲目（零阻塞、FIFO 去重、严格串行后台队列）。
-// 仅筛选 source=="bilibili" 且 (PartCount==0 || PartCount>1) 且本地无有效 7 天 TTL 缓存的视频。
+// SchedulePartsBackfill 按音源批量检查 7 天缓存，按原顺序串行补全未知或多分 P 曲目。
 func (s *Service) SchedulePartsBackfill(songs []store.Song) {
 	if s == nil || s.store == nil || s.sources == nil || len(songs) == 0 {
 		return
 	}
-	src := s.sources.Get(source.Bilibili)
-	if src == nil {
-		return
-	}
-	if _, ok := src.(source.Browser); !ok {
-		return
-	}
-
 	s.backfill.mu.Lock()
 	if s.backfill.closed || s.backfill.disabled {
 		s.backfill.mu.Unlock()
@@ -82,41 +73,37 @@ func (s *Service) SchedulePartsBackfill(songs []store.Song) {
 	}
 	s.backfill.mu.Unlock()
 
-	candidates := make([]string, 0, len(songs))
-	seen := make(map[string]bool, len(songs))
-	for _, raw := range songs {
-		song := store.NormalizeSong(raw)
-		if song.Source != string(source.Bilibili) {
-			continue
-		}
+	var candidates []videoKey
+	bySource := make(map[string][]string)
+	needed := make(map[videoKey]bool)
+	for _, song := range songs {
 		if song.PartCount != 0 && song.PartCount <= 1 {
 			continue
 		}
-		extID := strings.TrimSpace(song.ExternalID())
-		if extID == "" || seen[extID] {
+		id := source.ID(song.Source)
+		if !s.sources.SupportsMultiPart(id) {
 			continue
 		}
-		if source.ValidateBrowseRef(source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseVideoParts, ID: extID}) != nil {
+		key := videoKey{source: song.Source, externalID: strings.TrimSpace(song.ExternalID())}
+		if key.externalID == "" || needed[key] {
 			continue
 		}
-		seen[extID] = true
-		candidates = append(candidates, extID)
-	}
-	if len(candidates) == 0 {
-		return
-	}
-
-	cached, err := s.store.VideoPartsBatch(string(source.Bilibili), candidates)
-	if err != nil {
-		return
+		ref := source.BrowseRef{Source: id, Kind: source.BrowseVideoParts, ID: key.externalID}
+		if s.sources.ValidateBrowseRef(ref) != nil {
+			continue
+		}
+		needed[key] = true
+		candidates = append(candidates, key)
+		bySource[song.Source] = append(bySource[song.Source], key.externalID)
 	}
 	now := time.Now()
-	needed := make([]string, 0, len(candidates))
-	for _, extID := range candidates {
-		if hasFreshVideoParts(cached[extID], now) {
-			continue
+	for id, externalIDs := range bySource {
+		cached, err := s.store.VideoPartsBatch(id, externalIDs)
+		for _, extID := range externalIDs {
+			if err != nil || hasFreshVideoParts(cached[extID], now) {
+				delete(needed, videoKey{source: id, externalID: extID})
+			}
 		}
-		needed = append(needed, extID)
 	}
 	if len(needed) == 0 {
 		return
@@ -128,15 +115,15 @@ func (s *Service) SchedulePartsBackfill(songs []store.Song) {
 		return
 	}
 	if s.backfill.queued == nil {
-		s.backfill.queued = make(map[string]bool)
+		s.backfill.queued = make(map[videoKey]bool)
 	}
 	added := 0
-	for _, extID := range needed {
-		if s.backfill.queued[extID] {
+	for _, key := range candidates {
+		if !needed[key] || s.backfill.queued[key] {
 			continue
 		}
-		s.backfill.queued[extID] = true
-		s.backfill.queue = append(s.backfill.queue, extID)
+		s.backfill.queued[key] = true
+		s.backfill.queue = append(s.backfill.queue, key)
 		added++
 	}
 	if added == 0 || s.backfill.running {
@@ -166,29 +153,32 @@ func (s *Service) runPartsBackfill(ctx context.Context) {
 			s.backfill.mu.Unlock()
 			return
 		}
-		extID := s.backfill.queue[0]
+		key := s.backfill.queue[0]
 		s.backfill.queue = s.backfill.queue[1:]
 		s.backfill.mu.Unlock()
 
-		_, err := s.EnsureVideoParts(ctx, source.Bilibili, extID, false, false)
+		_, err := s.EnsureVideoParts(ctx, source.ID(key.source), key.externalID, false, false)
 
 		s.backfill.mu.Lock()
-		delete(s.backfill.queued, extID)
+		delete(s.backfill.queued, key)
 		if netguard.IsBackgroundCircuitOpen(err) {
-			// 命中后台风控熔断：立即丢弃剩余队列，等待下次触发，避免撞风控。
-			s.backfill.queue = nil
-			s.backfill.queued = nil
-			s.backfill.running = false
-			s.backfill.cancel = nil
-			s.backfill.mu.Unlock()
-			return
+			// 熔断仅丢弃当前音源的待处理项，其他音源继续按原顺序补全。
+			remaining := s.backfill.queue[:0]
+			for _, pending := range s.backfill.queue {
+				if pending.source == key.source {
+					delete(s.backfill.queued, pending)
+				} else {
+					remaining = append(remaining, pending)
+				}
+			}
+			s.backfill.queue = remaining
 		}
 		s.backfill.mu.Unlock()
 	}
 }
 
 func (s *Service) schedulePlaylistPartsBackfill(p store.Playlist) {
-	if s == nil || s.store == nil || p.Source != string(source.Bilibili) {
+	if s == nil || s.store == nil || !s.sources.SupportsMultiPart(source.ID(p.Source)) {
 		return
 	}
 	songs, err := s.store.PlaylistSongs(p.ID)

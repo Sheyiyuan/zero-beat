@@ -202,8 +202,8 @@ func TestLyricBindKeys(t *testing.T) {
 	}
 	updated, _ = m.Update(keyPress("", tea.KeyTab))
 	m = updated.(*Model)
-	if m.lyricBind.filter != "netease" {
-		t.Fatalf("tab 应切到网易云: %q", m.lyricBind.filter)
+	if m.lyricBind.filter != string(source.Bilibili) {
+		t.Fatalf("tab 应切到首个可搜索的歌词来源: %q", m.lyricBind.filter)
 	}
 	updated, _ = m.Update(keyPress("", tea.KeyEscape))
 	m = updated.(*Model)

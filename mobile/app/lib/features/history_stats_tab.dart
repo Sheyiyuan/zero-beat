@@ -455,7 +455,7 @@ class _SourceDistributionCard extends StatelessWidget {
   final int total;
 
   Color _colorFor(BuildContext context, String source, int index) {
-    final branded = BrandMark.colors[source];
+    final branded = BrandMark.accent(context, source);
     if (branded != null) return branded;
     if (source == 'local') return context.zero.positive;
     return index.isEven ? context.zero.accent : context.zero.muted;
@@ -511,7 +511,7 @@ class _SourceDistributionCard extends StatelessWidget {
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        '${sourceLabel(SourceID(entries[i].key))} '
+                        '${sourceLabel(context, SourceID(entries[i].key))} '
                         '${(entries[i].value * 100 / total).round()}% '
                         '(${entries[i].value})',
                         style: TextStyle(

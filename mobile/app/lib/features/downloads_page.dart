@@ -161,7 +161,7 @@ class _DownloadsBodyState extends ConsumerState<DownloadsBody> {
     final parts = <String>[
       if (song != null && song.artist.trim().isNotEmpty) song.artist.trim(),
       if (durationMs > 0) formatClock(durationMs),
-      if (song != null) sourceShortLabel(song.source),
+      if (song != null) sourceShortLabel(context, song.source),
       if (d.size > BigInt.zero) _formatBytes(d.size),
     ];
     return parts.isEmpty ? '已下载音频' : parts.join(' · ');

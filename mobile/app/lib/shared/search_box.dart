@@ -15,6 +15,7 @@ import '../features/tag_filter_page.dart';
 import 'brand_mark.dart';
 import 'cover_art.dart';
 import 'playback.dart';
+import 'sources.dart';
 
 part 'search_box_chips.dart';
 part 'search_box_results.dart';
@@ -170,13 +171,23 @@ final _draftKeywordProvider = NotifierProvider<_DraftKeywordController, String>(
   _DraftKeywordController.new,
 );
 
-bool _looksLikeLink(String text) {
-  final trimmed = text.trim();
-  if (trimmed.isEmpty) return false;
-  return RegExp(
-    r'^(https?://|b23\.tv/|www\.bilibili\.com/|m\.bilibili\.com/|space\.bilibili\.com/|bilibili\.com/|music\.163\.com/|y\.music\.163\.com/|BV[0-9A-Za-z]{10}\b|netease:|bilibili:)',
-    caseSensitive: false,
-  ).hasMatch(trimmed);
+bool looksLikeSourceLink(String text, List<SourceInfo> sources) {
+  final input = text.trim().toLowerCase();
+  if (input.startsWith('https://') || input.startsWith('http://')) return true;
+  final host = Uri.tryParse('https://$input')?.host ?? '';
+  for (final source in sources) {
+    if (input.startsWith('${source.id.value.toLowerCase()}:')) return true;
+    for (final raw in source.urlHints) {
+      final hint = raw.trim().toLowerCase();
+      if (hint.isEmpty) continue;
+      if (host == hint ||
+          host.endsWith('.$hint') ||
+          (hint.contains(RegExp('[:/]')) && input.startsWith(hint))) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /// Whether the search pane is currently showing or loading active search
@@ -256,7 +267,7 @@ class _SearchBoxState extends ConsumerState<SearchBox> {
 
   Future<void> _submit([String? raw]) async {
     final text = (raw ?? _keyword.text).trim();
-    if (_looksLikeLink(text)) {
+    if (looksLikeSourceLink(text, ref.read(sourceListProvider))) {
       await _openLink(text);
       return;
     }
@@ -303,9 +314,10 @@ class _SearchBoxState extends ConsumerState<SearchBox> {
         _keyword.text.isNotEmpty ||
         showingResults ||
         _showLink;
+    final sources = ref.watch(sourceListProvider);
     final showKindChips =
-        !localActive && (search.source.isEmpty || search.source == 'netease');
-    final isLinkDraft = _looksLikeLink(_keyword.text);
+        !localActive && sources.supportsTypedSearch(search.source);
+    final isLinkDraft = looksLikeSourceLink(_keyword.text, sources);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

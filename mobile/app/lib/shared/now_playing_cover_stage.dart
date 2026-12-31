@@ -28,6 +28,12 @@ class _NowPlayingCoverStage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final currentSong = song;
+    final source = currentSong == null
+        ? null
+        : ref.watch(sourceListProvider).lookup(currentSong.source);
+    final policy = currentSong == null || source == null
+        ? null
+        : ref.watch(trackPolicyProvider(trackKey(currentSong))).valueOrNull;
     final currentClip = clip;
     return Column(
       key: const ValueKey(PlayerStage.cover),
@@ -68,8 +74,11 @@ class _NowPlayingCoverStage extends ConsumerWidget {
                         frame: frame,
                         size: coverSize,
                         gap: 32,
-                        coverBuilder: (context, cover, size) =>
-                            CoverArt(cover: cover, size: size),
+                        coverBuilder: (context, track, size) => CoverArt(
+                          source: track?.source,
+                          cover: track?.cover ?? '',
+                          size: size,
+                        ),
                       ),
                     ),
                   ),
@@ -115,7 +124,8 @@ class _NowPlayingCoverStage extends ConsumerWidget {
                             : '未在播放',
                       ),
                     ),
-                    if (currentSong != null && supportsTrackLike(currentSong))
+                    if (currentSong != null &&
+                        supportsTrackLike(currentSong, source, policy))
                       TrackLikeButton(song: currentSong),
                     if (currentSong != null)
                       IconButton(
@@ -179,7 +189,7 @@ class _NowPlayingCoverStage extends ConsumerWidget {
                       SourcePill(
                         key: const Key('now-playing-source'),
                         source: currentSong.source,
-                        label: sourceLabel(currentSong.source),
+                        label: sourceLabel(context, currentSong.source),
                         fontSize: 11,
                       ),
                       if (currentSong.partCount > 1) ...[
@@ -310,7 +320,9 @@ class _NowPlayingCoverStage extends ConsumerWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    if (view.fmSource.isNotEmpty)
+                    if (view.fmSource.isNotEmpty &&
+                        source?.supportsFmTrash == true &&
+                        policy?.supportsFeedback == true)
                       FmTrashButton(song: currentSong)
                     else
                       PlaybackModeButton(

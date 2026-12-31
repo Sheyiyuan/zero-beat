@@ -45,6 +45,14 @@ func Fixtures() []Fixture {
 	}
 	stream := media.Stream{URL: "https://example.invalid/audio", Headers: map[string]string{"Referer": "https://www.bilibili.com/"}, Codec: "aac", DurationMS: 245123, ExpiresAt: now, Quality: "192k", ClipStartMS: 1234, ClipEndMS: 4321}
 	binding := store.LyricBinding{Kind: store.BindingKindLRCLIB, LRCLIBID: 9223372036854775807, Title: "歌词", Duration: 123, OffsetMS: -456, BoundAt: now.Unix()}
+	info := sourceInfo(source.SourceManifest{
+		ID: "demo", Name: "示例", Mark: "示", Caps: source.CapAccount | source.CapBrowse,
+		LoginAppName: "示例 App", LyricName: "示例歌词", Aliases: []string{"sample"}, URLHints: []string{"example.invalid"},
+		Brand:        source.BrandMeta{BadgeText: "示", AccentHex: "#204080", IconKey: "demo"},
+		WebLogin:     &source.WebLoginPolicy{MobileURL: "https://example.invalid/login", WideURL: "https://example.invalid/", AllowedDomains: []string{"example.invalid"}, CookieURLs: []string{"https://example.invalid"}, AllowedCookies: []string{"session"}, RequiredCookie: "session"},
+		SupportsLike: true, SupportsFM: true, SupportsFMTrash: true, SupportsTypedSearch: true,
+		CoverHeaders: map[string]string{"Referer": "https://example.invalid"}, NonWritableRemotePrefixes: []string{"feed:"},
+	}, source.User{ID: "32953014", Name: "听众", LoggedIn: true})
 	return []Fixture{
 		fixture("download-task", DownloadTask{ID: 1, Song: FromSong(song), State: "running", Done: Decimal("1234"), Total: Decimal("5678")}),
 		fixture("archive", Archive{Name: "20261118/deleted-playlists/example.json", Title: "归档歌单"}),
@@ -71,7 +79,10 @@ func Fixtures() []Fixture {
 		fixture("typed-search", FromTypedSearch(app.TypedSearchResult{Entries: []source.BrowseEntry{entry, playable}, HasMore: true, Warn: fmt.Errorf("部分音源搜索失败：超时")})),
 		fixture("library-scan", FromLibraryScan(app.LibraryScan{Playlist: store.Playlist{ID: "folder-1", Kind: store.PlaylistKindFolder, SyncExcluded: true}, Scanned: 4, Added: 2, Reused: 1, Missing: 1, Warnings: []string{"secret URL"}})),
 		fixture("all-capabilities-and-future-bit", FromCapabilities(source.CapSearch|source.CapMultiPart|source.CapRemotePlaylists|source.CapOfficialLyrics|source.CapQualitySelect|source.CapLossless|source.CapDailyRecommendations|source.CapPlaylistWrite|source.CapAccount|source.CapComments|source.CapRelated|source.CapBrowse|source.Capability(1<<31))),
-		fixture("source-summary", SourceInfo{SourceID(source.NetEase), "网易云", "网", FromCapabilities(source.CapAccount | source.CapBrowse), FromUser(source.User{ID: "32953014", Name: "听众", LoggedIn: true})}),
+		fixture("source-summary", info), fixture("source-brand", info.Brand), fixture("web-login", *info.WebLogin),
+		fixture("external-link", FromExternalLink(source.ExternalLink{WebURL: "https://example.invalid/track", Label: "示例"})),
+		fixture("lyric-provider", FromLyricProvider(lyrics.ProviderInfo{ID: "demo", Name: "示例", Kind: "plugin", SupportsSearch: true, SupportsWordSync: true})),
+		fixture("track-policy", TrackPolicy{CanOpenLink: true}),
 		fixture("user", FromUser(source.User{ID: "9223372036854775807", Name: "听众", Avatar: "https://example.invalid/avatar", LoggedIn: true})),
 		fixture("program-ref", FromRef(track.Ref())), fixture("program-track", FromTrack(track)), fixture("multipart-track", FromTrack(multipartTrack)), fixture("legacy-song", FromSong(song)), fixture("zero-song-time", FromSong(store.Song{Source: "local", RemoteID: "file-1"})),
 		fixture("candidate", FromCandidate(candidate)), fixture("search", FromSearchPage(source.SearchPage{Candidates: []source.Candidate{candidate}, Page: 1, Pages: 3})), fixture("related", FromRelated([]source.Candidate{candidate})), fixture("empty-related", FromRelated(nil)),
@@ -111,6 +122,7 @@ func Fixtures() []Fixture {
 // CoreTypes are fingerprinted in schema.json. New/removed/changed core fields
 // invalidate generator -check, forcing a deliberate projection decision.
 var CoreTypes = []reflect.Type{
+	reflect.TypeFor[source.SourceManifest](), reflect.TypeFor[source.BrandMeta](), reflect.TypeFor[source.WebLoginPolicy](), reflect.TypeFor[source.ExternalLink](), reflect.TypeFor[lyrics.ProviderInfo](),
 	reflect.TypeFor[store.Clip](), reflect.TypeFor[app.Preferences](), reflect.TypeFor[store.Download](), reflect.TypeFor[store.DownloadEntry](), reflect.TypeFor[download.Progress](), reflect.TypeFor[app.DownloadResult](), reflect.TypeFor[store.LyricBinding](), reflect.TypeFor[store.SongAnnotation](), reflect.TypeFor[app.LyricsResult](), reflect.TypeFor[app.LyricCandidate](), reflect.TypeFor[app.LyricPreview](), reflect.TypeFor[app.SearchResult](), reflect.TypeFor[app.TypedSearchResult](), reflect.TypeFor[app.LibraryScan](),
 	reflect.TypeFor[source.Ref](), reflect.TypeFor[source.Track](), reflect.TypeFor[source.Candidate](), reflect.TypeFor[source.CommentQuote](), reflect.TypeFor[source.Comment](), reflect.TypeFor[source.CommentPage](), reflect.TypeFor[source.SearchPage](), reflect.TypeFor[source.TypedSearchResult](), reflect.TypeFor[source.Playlist](), reflect.TypeFor[source.User](), reflect.TypeFor[source.Stream](), reflect.TypeFor[source.BrowseRef](), reflect.TypeFor[source.BrowseEntry](), reflect.TypeFor[source.BrowsePage](), reflect.TypeFor[store.Song](), reflect.TypeFor[store.Playlist](), reflect.TypeFor[store.QueueState](), reflect.TypeFor[player.State](), reflect.TypeFor[media.Stream](), reflect.TypeFor[lyrics.Word](), reflect.TypeFor[lyrics.Line](), reflect.TypeFor[coresync.Config](), reflect.TypeFor[coresync.Status](),
 }

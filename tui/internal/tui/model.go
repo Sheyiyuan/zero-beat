@@ -61,6 +61,7 @@ type Model struct {
 	daemonQueueRev          string
 	daemonAutoGainSupported *bool
 	sourceInfos             []daemonSourceInfo
+	lyricProviders          []lyrics.ProviderInfo
 	browseRoots             []source.BrowseEntry
 	lastAddPlaylistID       string
 	daemonThemeMode         string
@@ -235,7 +236,8 @@ type Model struct {
 	mix *mixState
 
 	// lyricBind 是歌词来源浮层；打开期间独占按键。
-	lyricBind *lyricBindState
+	lyricBind        *lyricBindState
+	lyricBindRequest int
 
 	clip       *clipState
 	clipCache  store.Clip
@@ -546,14 +548,18 @@ func (m *Model) sourceName(id source.ID) string {
 
 // sourceMark 返回列表行短标记；未知音源用 ? 兜底。
 func (m *Model) sourceMark(id source.ID) string {
-	if m.isDaemonClient() {
-		if info, ok := m.sourceInfo(id); ok && info.Mark != "" {
+	if !m.isDaemonClient() {
+		if src := m.sources.Get(id); src != nil && src.Mark() != "" {
+			return src.Mark()
+		}
+	}
+	if info, ok := m.sourceInfo(id); ok {
+		if info.Mark != "" {
 			return info.Mark
 		}
-		return "?"
-	}
-	if m.sources != nil {
-		return m.sources.Mark(id)
+		if info.Brand.BadgeText != "" {
+			return info.Brand.BadgeText
+		}
 	}
 	return "?"
 }

@@ -454,9 +454,9 @@
       "name": "source-summary",
       "type": "SourceInfo",
       "value": {
-        "id": "netease",
-        "name": "网易云",
-        "mark": "网",
+        "id": "demo",
+        "name": "示例",
+        "mark": "示",
         "capabilities": {
           "names": [
             "account",
@@ -469,7 +469,114 @@
           "name": "听众",
           "avatar": "",
           "logged_in": true
-        }
+        },
+        "login_app_name": "示例 App",
+        "aliases": [
+          "sample"
+        ],
+        "lyric_name": "示例歌词",
+        "brand": {
+          "accent_hex": "#204080",
+          "badge_text": "示",
+          "icon_key": "demo",
+          "icon_svg": ""
+        },
+        "web_login": {
+          "mobile_url": "https://example.invalid/login",
+          "wide_url": "https://example.invalid/",
+          "mobile_user_agent": "",
+          "wide_user_agent": "",
+          "wide_viewport_on_mobile": false,
+          "cookie_urls": [
+            "https://example.invalid"
+          ],
+          "allowed_domains": [
+            "example.invalid"
+          ],
+          "allowed_cookies": [
+            "session"
+          ],
+          "required_cookie": "session"
+        },
+        "supports_typed_search": true,
+        "supports_fm": true,
+        "supports_like": true,
+        "supports_fm_trash": true,
+        "supports_playlist_manage": false,
+        "supports_multi_part": false,
+        "supports_official_lyrics": false,
+        "cover_headers": {
+          "Referer": "https://example.invalid"
+        },
+        "non_writable_remote_prefixes": [
+          "feed:"
+        ],
+        "url_hints": [
+          "example.invalid"
+        ]
+      }
+    },
+    {
+      "name": "source-brand",
+      "type": "BrandMeta",
+      "value": {
+        "accent_hex": "#204080",
+        "badge_text": "示",
+        "icon_key": "demo",
+        "icon_svg": ""
+      }
+    },
+    {
+      "name": "web-login",
+      "type": "WebLoginPolicy",
+      "value": {
+        "mobile_url": "https://example.invalid/login",
+        "wide_url": "https://example.invalid/",
+        "mobile_user_agent": "",
+        "wide_user_agent": "",
+        "wide_viewport_on_mobile": false,
+        "cookie_urls": [
+          "https://example.invalid"
+        ],
+        "allowed_domains": [
+          "example.invalid"
+        ],
+        "allowed_cookies": [
+          "session"
+        ],
+        "required_cookie": "session"
+      }
+    },
+    {
+      "name": "external-link",
+      "type": "ExternalLink",
+      "value": {
+        "web_url": "https://example.invalid/track",
+        "app_url": "",
+        "android_packages": [],
+        "label": "示例"
+      }
+    },
+    {
+      "name": "lyric-provider",
+      "type": "LyricProviderInfo",
+      "value": {
+        "id": "demo",
+        "name": "示例",
+        "mark": "",
+        "kind": "plugin",
+        "supports_search": true,
+        "supports_word_sync": true
+      }
+    },
+    {
+      "name": "track-policy",
+      "type": "TrackPolicy",
+      "value": {
+        "can_write": false,
+        "supports_feedback": false,
+        "supports_related": false,
+        "can_open_link": true
       }
     },
     {

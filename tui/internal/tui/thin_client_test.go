@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -319,7 +321,27 @@ func execThinCmd(t *testing.T, m *Model, cmd tea.Cmd) {
 	}
 }
 
+// Keep the real all-provider search and daemon RPC, without depending on a
+// public HTTP service completing inside execThinCmd's 300 ms window.
+type lyricSearchTransport struct{ http.RoundTripper }
+
+func (tr lyricSearchTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Hostname() != "lrclib.net" || req.URL.Path != "/api/search" {
+		return tr.RoundTripper.RoundTrip(req)
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": {"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`[{"id":42,"trackName":"薄客户端测试曲","syncedLyrics":"[00:01.00]测试"}]`)),
+		Request:    req,
+	}, nil
+}
+
 func TestThinClientNilStoreFullFlows(t *testing.T) {
+	transport := http.DefaultTransport
+	http.DefaultTransport = lyricSearchTransport{transport}
+	t.Cleanup(func() { http.DefaultTransport = transport })
+
 	prevPalette := curPalette
 	t.Cleanup(func() { applyTheme(prevPalette) })
 
@@ -566,7 +588,8 @@ func TestThinClientNilStoreFullFlows(t *testing.T) {
 
 	// Lyric binding candidates/preview/bind/unbind via RPC.
 	execThinCmd(t, m, m.openLyricBind())
-	if m.lyricBind == nil || len(m.lyricBind.cands) == 0 {
+	if m.lyricBind == nil || len(m.lyricBind.cands) != 2 ||
+		m.lyricBind.cands[0].Source != source.NetEase || m.lyricBind.cands[1].LRCLIBID != 42 {
 		t.Fatalf("expected lyric candidates via RPC, got %+v", m.lyricBind)
 	}
 	cand := app.LyricCandidate{Kind: store.BindingKindNone}

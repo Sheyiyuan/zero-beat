@@ -17,6 +17,7 @@ import '../shared/refreshable.dart';
 import 'navigation.dart';
 import 'session.dart';
 import 'web_login_page.dart';
+import 'web_login_policy.dart';
 
 class AccountsBody extends ConsumerStatefulWidget {
   const AccountsBody({super.key});
@@ -121,7 +122,12 @@ class _AccountsBodyState extends ConsumerState<AccountsBody> {
                       await openFeature<bool>(
                         context,
                         '登录 $title',
-                        LoginOptions(source: s.id.value, title: title),
+                        LoginOptions(
+                          source: s.id.value,
+                          title: title,
+                          policy: s.webLogin,
+                          loginAppName: s.loginAppName,
+                        ),
                       );
                     }
                     if (context.mounted) reload();
@@ -160,6 +166,8 @@ class LoginOptions extends StatelessWidget {
   const LoginOptions({
     required this.source,
     required this.title,
+    this.policy,
+    this.loginAppName = '',
     this.sameDeviceFirst = true,
     this.cookies,
     this.viewport,
@@ -168,40 +176,49 @@ class LoginOptions extends StatelessWidget {
 
   final String source;
   final String title;
+  final WebLoginPolicy? policy;
+  final String loginAppName;
   final bool sameDeviceFirst;
   final WebCookieReader? cookies;
   final Widget? viewport;
 
   @override
   Widget build(BuildContext context) {
-    final onDevice = sameDeviceFirst;
-    final device = _LoginChoice(
-      key: const Key('login-on-device'),
-      icon: AppIcons.deviceLogin,
-      title: '在本机登录',
-      detail: '在$title官方页面登录，无需另一台设备。',
-      filled: onDevice,
-      onPressed: () async {
-        final loggedIn = await Navigator.of(context).push<bool>(
-          MaterialPageRoute<bool>(
-            builder: (context) => WebLoginPage(
-              source: source,
-              title: title,
-              cookies: cookies,
-              viewport: viewport,
-            ),
-          ),
-        );
-        if (loggedIn == true && context.mounted) {
-          Navigator.of(context).pop(true);
-        }
-      },
-    );
+    final web = policy;
+    final available =
+        web != null && canWebLogin(web, phone: useMobileLogin(context));
+    final onDevice = available && sameDeviceFirst;
+    final appName = loginAppName.isEmpty ? '$title App' : loginAppName;
+    final device = !available
+        ? null
+        : _LoginChoice(
+            key: const Key('login-on-device'),
+            icon: AppIcons.deviceLogin,
+            title: '在本机登录',
+            detail: '在$title官方页面登录，无需另一台设备。',
+            filled: onDevice,
+            onPressed: () async {
+              final loggedIn = await Navigator.of(context).push<bool>(
+                MaterialPageRoute<bool>(
+                  builder: (context) => WebLoginPage(
+                    source: source,
+                    title: title,
+                    policy: web,
+                    cookies: cookies,
+                    viewport: viewport,
+                  ),
+                ),
+              );
+              if (loggedIn == true && context.mounted) {
+                Navigator.of(context).pop(true);
+              }
+            },
+          );
     final qr = _LoginChoice(
       key: const Key('login-qr'),
       icon: AppIcons.qr,
       title: '扫码登录',
-      detail: '使用另一台设备上的$title App 扫描二维码。',
+      detail: '使用另一台设备上的$appName 扫描二维码。',
       filled: !onDevice,
       onPressed: () async {
         final loggedIn = await Navigator.of(context).push<bool>(
@@ -231,7 +248,11 @@ class LoginOptions extends StatelessWidget {
         }
       },
     );
-    final choices = onDevice ? [device, qr] : [qr, device];
+    final choices = [
+      if (onDevice && device != null) device,
+      qr,
+      if (!onDevice && device != null) device,
+    ];
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
       children: [

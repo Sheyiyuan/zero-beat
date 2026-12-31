@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"maps"
 	"net/url"
 	"strconv"
 	"strings"
@@ -168,8 +169,57 @@ func FromComments(v source.CommentPage) CommentPage {
 }
 func FromUser(v source.User) User { return User{v.ID, v.Name, v.Avatar, v.LoggedIn} }
 func FromSource(v source.Source) SourceInfo {
-	return SourceInfo{SourceID(v.ID()), v.Name(), v.Mark(), FromCapabilities(v.Caps()), FromUser(v.User())}
+	return FromSourceInfo(v, source.NewRegistry(v).Manifest(v.ID()))
 }
+
+func FromSourceInfo(src source.Source, m source.SourceManifest) SourceInfo {
+	if m.ID == "" {
+		m = source.DefaultManifest(src)
+	}
+	return sourceInfo(m, src.User())
+}
+
+func sourceInfo(m source.SourceManifest, user source.User) SourceInfo {
+	headers := make(map[string]string, len(m.CoverHeaders))
+	maps.Copy(headers, m.CoverHeaders)
+	return SourceInfo{
+		ID: SourceID(m.ID), Name: m.Name, Mark: m.Mark, Capabilities: FromCapabilities(m.Caps), User: FromUser(user),
+		LoginAppName: m.LoginAppName, LyricName: m.LyricName, Aliases: append([]string{}, m.Aliases...),
+		Brand:    BrandMeta{AccentHex: m.Brand.AccentHex, BadgeText: m.Brand.BadgeText, IconKey: m.Brand.IconKey, IconSVG: m.Brand.IconSVG},
+		WebLogin: fromWebLogin(m.WebLogin), URLHints: append([]string{}, m.URLHints...),
+		SupportsTypedSearch: m.SupportsTypedSearch, SupportsFM: m.SupportsFM, SupportsLike: m.SupportsLike,
+		SupportsFMTrash: m.SupportsFMTrash, SupportsPlaylistManage: m.SupportsPlaylistManage,
+		SupportsMultiPart: m.SupportsMultiPart, SupportsOfficialLyrics: m.SupportsOfficialLyrics,
+		CoverHeaders: headers, NonWritableRemotePrefixes: append([]string{}, m.NonWritableRemotePrefixes...),
+	}
+}
+
+func fromWebLogin(p *source.WebLoginPolicy) *WebLoginPolicy {
+	if p == nil {
+		return nil
+	}
+	return &WebLoginPolicy{
+		MobileURL: p.MobileURL, WideURL: p.WideURL, MobileUserAgent: p.MobileUserAgent, WideUserAgent: p.WideUserAgent,
+		WideViewportOnMobile: p.WideViewportOnMobile, CookieURLs: append([]string{}, p.CookieURLs...),
+		AllowedDomains: append([]string{}, p.AllowedDomains...), AllowedCookies: append([]string{}, p.AllowedCookies...),
+		RequiredCookie: p.RequiredCookie,
+	}
+}
+
+func FromExternalLink(v source.ExternalLink) ExternalLink {
+	return ExternalLink{
+		WebURL: v.WebURL, AppURL: v.AppURL,
+		AndroidPackages: append([]string{}, v.AndroidPackages...), Label: v.Label,
+	}
+}
+
+func FromLyricProvider(v lyrics.ProviderInfo) LyricProviderInfo {
+	return LyricProviderInfo{
+		ID: v.ID, Name: v.Name, Mark: v.Mark, Kind: v.Kind,
+		SupportsSearch: v.SupportsSearch, SupportsWordSync: v.SupportsWordSync,
+	}
+}
+
 func FromCapabilities(v source.Capability) SourceCapabilities {
 	names := []string{}
 	var known source.Capability

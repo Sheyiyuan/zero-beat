@@ -10,9 +10,12 @@ import (
 	"github.com/sheyiyuan/zero-beat/core/store"
 )
 
+var musicPolicy = &source.WebLoginPolicy{RequiredCookie: "MUSIC_U", AllowedCookies: []string{"MUSIC_U", "__csrf"}}
+var videoPolicy = &source.WebLoginPolicy{RequiredCookie: "SESSDATA", AllowedCookies: []string{"SESSDATA"}}
+
 func TestSanitizeWebCookiesKeepsOfficialSessionOnly(t *testing.T) {
 	secret := "music-u-secret"
-	got, err := sanitizeWebCookies(string(source.NetEase), map[string]string{
+	got, err := sanitizeWebCookies(musicPolicy, map[string]string{
 		" MUSIC_U ": secret,
 		"__csrf":    "csrf-token",
 	})
@@ -22,16 +25,16 @@ func TestSanitizeWebCookiesKeepsOfficialSessionOnly(t *testing.T) {
 	if got["MUSIC_U"] != secret || got["__csrf"] != "csrf-token" {
 		t.Fatalf("cookies = %#v", got)
 	}
-	if _, err := sanitizeWebCookies(string(source.NetEase), map[string]string{"MUSIC_U": secret, "password": "nope"}); err == nil || strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "nope") {
+	if _, err := sanitizeWebCookies(musicPolicy, map[string]string{"MUSIC_U": secret, "password": "nope"}); err == nil || strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "nope") {
 		t.Fatalf("unexpected error %v", err)
 	}
-	if _, err := sanitizeWebCookies(string(source.Bilibili), map[string]string{"MUSIC_U": secret}); err == nil {
+	if _, err := sanitizeWebCookies(videoPolicy, map[string]string{"MUSIC_U": secret}); err == nil {
 		t.Fatal("bilibili accepted a netease cookie")
 	}
-	if _, err := sanitizeWebCookies("local", map[string]string{"SESSDATA": "x"}); err == nil {
+	if _, err := sanitizeWebCookies(nil, map[string]string{"SESSDATA": "x"}); err == nil {
 		t.Fatal("local source accepted web login")
 	}
-	if _, err := sanitizeWebCookies(string(source.Bilibili), map[string]string{"SESSDATA": "a\nb"}); err == nil {
+	if _, err := sanitizeWebCookies(videoPolicy, map[string]string{"SESSDATA": "a\nb"}); err == nil {
 		t.Fatal("accepted a broken cookie")
 	}
 }
@@ -40,7 +43,7 @@ func TestCommitWebAccountValidatesThenPersists(t *testing.T) {
 	dir := t.TempDir()
 	src := &fakeWebAccount{id: source.NetEase, caps: source.CapAccount, name: "园"}
 	secret := "music-u-secret"
-	user, err := commitWebAccount(context.Background(), src, dir, map[string]string{"MUSIC_U": secret})
+	user, err := commitWebAccount(context.Background(), src, musicPolicy, dir, map[string]string{"MUSIC_U": secret})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +75,7 @@ func TestCommitWebAccountRollsBackWhenPlatformRejects(t *testing.T) {
 		session:    map[string]string{"SESSDATA": "old"},
 		accountErr: errRejected,
 	}
-	_, err := commitWebAccount(context.Background(), src, dir, map[string]string{"SESSDATA": "new-secret"})
+	_, err := commitWebAccount(context.Background(), src, videoPolicy, dir, map[string]string{"SESSDATA": "new-secret"})
 	if err == nil || strings.Contains(err.Error(), "new-secret") {
 		t.Fatal(err)
 	}

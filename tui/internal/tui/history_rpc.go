@@ -45,10 +45,6 @@ func (s daemonHistorySong) toSong() store.Song {
 	if page <= 0 {
 		page = s.TrackRef.Page
 	}
-	bvid := ""
-	if s.Source == string(source.Bilibili) {
-		bvid = extID
-	}
 	dur := s.Duration
 	if dur <= 0 && s.DurationMS > 0 {
 		dur = int(s.DurationMS / 1000)
@@ -57,7 +53,7 @@ func (s daemonHistorySong) toSong() store.Song {
 		ID:          s.ID,
 		Source:      s.Source,
 		RemoteID:    extID,
-		BVID:        bvid,
+		BVID:        source.LegacyBVID(source.ID(s.Source), extID),
 		Page:        page,
 		CID:         int64(s.TrackRef.CID),
 		PartCount:   s.PartCount,

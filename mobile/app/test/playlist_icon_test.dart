@@ -42,7 +42,7 @@ void main() {
     expect(marks.map((mark) => mark.color), everyElement(accent));
     expect(
       marks.map((mark) => mark.color),
-      isNot(contains(BrandMark.colors['bilibili'])),
+      isNot(contains(const Color(0xfffb7299))),
     );
     final icons = tester.widgetList<Icon>(find.byType(Icon));
     expect(icons.map((icon) => icon.color), everyElement(accent));

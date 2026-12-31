@@ -4,35 +4,35 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:zero_beat_core/zero_beat_core.dart' show SourceID;
 
 import '../app/icons.dart';
 import '../app/theme.dart';
+import 'sources.dart';
 
-/// music.163.com's image CDN rejects any User-Agent containing "Dart"
-/// (`ua_acl.access` → 403 HTML). Both [Image.network] and `audio_service`'s
-/// `DefaultCacheManager` send that default agent unless overridden, so covers
-/// are fetched with a browser User-Agent (and Referer for Bilibili CDN).
+/// Some CDNs reject the default Dart HTTP agent.
 const coverHttpUserAgent =
     'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 
-final HttpClient _coverHttpClient = HttpClient()..userAgent = coverHttpUserAgent;
+final HttpClient _coverHttpClient = HttpClient()
+  ..userAgent = coverHttpUserAgent;
 
-Map<String, String> coverImageHeaders(String url) {
-  final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
-  final needsBiliReferer =
-      host.endsWith('hdslb.com') || host.endsWith('bilibili.com');
-  return <String, String>{
-    HttpHeaders.userAgentHeader: coverHttpUserAgent,
-    if (needsBiliReferer) HttpHeaders.refererHeader: 'https://www.bilibili.com/',
-  };
-}
+Map<String, String> coverImageHeaders(Map<String, String> headers) => {
+  HttpHeaders.userAgentHeader: coverHttpUserAgent,
+  for (final entry in headers.entries) entry.key.toLowerCase(): entry.value,
+};
 
 @immutable
 class CoverImageProvider extends ImageProvider<CoverImageProvider> {
-  const CoverImageProvider(this.url, {this.scale = 1.0});
+  const CoverImageProvider(
+    this.url, {
+    this.scale = 1.0,
+    this.headers = const {},
+  });
 
   final String url;
   final double scale;
+  final Map<String, String> headers;
 
   @override
   Future<CoverImageProvider> obtainKey(ImageConfiguration configuration) {
@@ -65,11 +65,7 @@ class CoverImageProvider extends ImageProvider<CoverImageProvider> {
     try {
       final resolved = Uri.base.resolve(key.url);
       final request = await _coverHttpClient.getUrl(resolved);
-      final headers = coverImageHeaders(resolved.toString());
-      final referer = headers[HttpHeaders.refererHeader];
-      if (referer != null) {
-        request.headers.set(HttpHeaders.refererHeader, referer);
-      }
+      coverImageHeaders(key.headers).forEach(request.headers.set);
       final response = await request.close();
       if (response.statusCode != HttpStatus.ok) {
         await response.drain<List<int>>(<int>[]);
@@ -92,7 +88,7 @@ class CoverImageProvider extends ImageProvider<CoverImageProvider> {
       if (bytes.isEmpty) {
         throw StateError('封面响应是空的: $resolved');
       }
-      return decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+      return await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
     } catch (error) {
       scheduleMicrotask(() {
         PaintingBinding.instance.imageCache.evict(key);
@@ -107,27 +103,33 @@ class CoverImageProvider extends ImageProvider<CoverImageProvider> {
   bool operator ==(Object other) {
     return other is CoverImageProvider &&
         other.url == url &&
-        other.scale == scale;
+        other.scale == scale &&
+        mapEquals(other.headers, headers);
   }
 
   @override
-  int get hashCode => Object.hash(url, scale);
+  int get hashCode => Object.hash(
+    url,
+    scale,
+    Object.hashAllUnordered(
+      headers.entries.map((e) => Object.hash(e.key, e.value)),
+    ),
+  );
 }
 
-/// NetEase originals are often multi-megabyte progressive JPEGs, and Android
+/// CDN originals are often multi-megabyte progressive JPEGs, and Android
 /// blocks cleartext HTTP. Ask the CDN for a small HTTPS rendition so list
 /// thumbnails and the now-playing cover can actually decode.
 String coverImageUrl(String raw, {int edge = 640}) {
   var url = raw.trim();
   if (url.startsWith('//')) url = 'https:$url';
-  if (url.startsWith('http://') &&
-      (url.contains('music.126.net') ||
-          url.contains('hdslb.com') ||
-          url.contains('bilibili.com'))) {
+  final host = Uri.tryParse(url)?.host ?? '';
+  bool matches(String domain) => host == domain || host.endsWith('.$domain');
+  final resize = matches('music.126.net');
+  if (url.startsWith('http://') && (resize || matches('hdslb.com'))) {
     url = 'https://${url.substring('http://'.length)}';
   }
-  final host = Uri.tryParse(url)?.host ?? '';
-  if (!host.endsWith('music.126.net') || url.contains('param=')) return url;
+  if (!resize || url.contains('param=')) return url;
   final param = '${edge}y$edge';
   return url.contains('?') ? '$url&param=$param' : '$url?param=$param';
 }
@@ -135,12 +137,14 @@ String coverImageUrl(String raw, {int edge = 640}) {
 class CoverArt extends StatelessWidget {
   const CoverArt({
     required this.cover,
+    this.source,
     required this.size,
     this.radius,
     super.key,
   });
 
   final String cover;
+  final SourceID? source;
   final double size;
   final double? radius;
 
@@ -165,7 +169,12 @@ class CoverArt extends StatelessWidget {
                 image: ResizeImage.resizeIfNeeded(
                   decodeWidth,
                   null,
-                  CoverImageProvider(requested),
+                  CoverImageProvider(
+                    requested,
+                    headers:
+                        SourceScope.lookup(context, source)?.coverHeaders ??
+                        const {},
+                  ),
                 ),
                 fit: BoxFit.cover,
                 gaplessPlayback: true,

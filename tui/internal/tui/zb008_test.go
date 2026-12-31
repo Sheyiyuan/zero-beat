@@ -206,6 +206,12 @@ func TestAliasEditInDaemonClientModeCallsRPC(t *testing.T) {
 	}
 }
 
+type multipartDiscoverSource struct{ *discoverSourceFake }
+
+func (s *multipartDiscoverSource) Caps() source.Capability {
+	return s.discoverSourceFake.Caps() | source.CapMultiPart
+}
+
 func TestBilibiliMultiPartBadgesProfilesSeasonAndRoots(t *testing.T) {
 	m, _ := browseFixture()
 	biliSrc := &discoverSourceFake{
@@ -221,6 +227,8 @@ func TestBilibiliMultiPartBadgesProfilesSeasonAndRoots(t *testing.T) {
 		},
 		roots: []source.BrowseEntry{
 			{Title: "B 站音乐排行榜", Subtitle: "音乐区全站热榜", Ref: source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseRanking, ID: "3"}},
+			{Title: "订阅的收藏夹与合集", Ref: source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseCollected}},
+			{Title: "稍后再看", Ref: source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseWatchLater}},
 		},
 	}
 	biliSrc.profilesFn = func(_ context.Context, r source.Ref) ([]source.BrowseEntry, error) {
@@ -251,7 +259,7 @@ func TestBilibiliMultiPartBadgesProfilesSeasonAndRoots(t *testing.T) {
 			return source.BrowsePage{Title: "页面:" + r.String(), Page: p}, nil
 		}
 	}
-	m.sources = source.NewRegistry(biliSrc)
+	m.sources = source.NewRegistry(&multipartDiscoverSource{biliSrc})
 	m.width, m.height = 100, 28
 
 	// 1. 搜索结果显示 [3P] 徽标，且歌曲右键菜单提供「查看全部 3 个分 P」直达分 P 浏览。

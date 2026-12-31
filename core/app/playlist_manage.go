@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sheyiyuan/zero-beat/core/bili"
+	"github.com/sheyiyuan/zero-beat/core/netguard"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
 )
@@ -306,14 +306,10 @@ func songFromVideoPart(vp store.VideoPart, groupTitle string, totalParts int, fa
 	if coverURL == "" {
 		coverURL = fallback.Cover
 	}
-	bvid := ""
-	if vp.Source == string(source.Bilibili) {
-		bvid = vp.ExternalID
-	}
 	return store.NormalizeSong(store.Song{
 		Source:    vp.Source,
 		RemoteID:  vp.ExternalID,
-		BVID:      bvid,
+		BVID:      source.LegacyBVID(source.ID(vp.Source), vp.ExternalID),
 		Page:      vp.Page,
 		PartCount: totalParts,
 		CID:       vp.CID,
@@ -525,7 +521,7 @@ func (s *Service) SetVideoPartsMode(ctx context.Context, playlistID, src, extern
 
 // EnsureVideoParts 读取视频的全部分 P（命中 7 天 TTL 缓存时直接返回）；
 // 未命中或 forceRefresh=true 时通过音源 Browser.Browse(BrowseVideoParts) 拉取并落盘，
-// 并发同键请求经 singleflight 去重，后台调用自动带 bili.WithBackground(ctx)。
+// 并发同键请求经 singleflight 去重，后台调用自动带 netguard.WithBackground(ctx)。
 func (s *Service) EnsureVideoParts(ctx context.Context, srcID source.ID, externalID string, forceRefresh bool, foreground bool) ([]store.VideoPart, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -552,18 +548,14 @@ func (s *Service) EnsureVideoParts(ctx context.Context, srcID source.ID, externa
 		return nil, fmt.Errorf("%s 不支持分 P 浏览", src.Name())
 	}
 
-	sfKey := string(srcID) + ":" + externalID
-	if forceRefresh {
-		sfKey += ":refresh"
+	ref := source.BrowseRef{Source: srcID, Kind: source.BrowseVideoParts, ID: externalID}
+	if err := s.sources.ValidateBrowseRef(ref); err != nil {
+		return nil, err
 	}
+	sfKey := fmt.Sprintf("%t:%s:%s", forceRefresh, srcID, externalID)
 	raw, err := s.partsSF.Do(ctx, sfKey, func(callCtx context.Context) (any, error) {
-		if !foreground && srcID == source.Bilibili {
-			callCtx = bili.WithBackground(callCtx)
-		}
-		ref := source.BrowseRef{
-			Source: srcID,
-			Kind:   source.BrowseVideoParts,
-			ID:     externalID,
+		if !foreground {
+			callCtx = netguard.WithBackground(callCtx)
 		}
 		page, err := browser.Browse(callCtx, ref, 1)
 		if err != nil {

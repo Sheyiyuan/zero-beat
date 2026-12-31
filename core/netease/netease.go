@@ -78,6 +78,7 @@ var _ source.CommentReplyReader = (*Client)(nil)
 var _ source.RelatedRecommender = (*Client)(nil)
 
 type Client struct {
+	source.NetEaseBrowseRules
 	// opMu 串行化协议层调用：go-musicfox/netease-music 使用全局 cookie jar，
 	// 并发请求与 SetSession/Logout 同时发生会读写同一份全局状态。
 	opMu        sync.Mutex

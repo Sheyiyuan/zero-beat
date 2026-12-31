@@ -314,8 +314,13 @@ func TestSessionPodcastAndLongAudioProgressResumeAndNotice(t *testing.T) {
 	if _, err := s.Play(context.Background(), PlayInput{Song: &longVideo, QueueIndex: -1}); err != nil {
 		t.Fatal(err)
 	}
-	waitResolvesDone(t, s, 5)
+	// 自然播完可能触发自动切歌，累计解析次数包含该请求。等待本次点播实际加载。
+	waitFor(t, 2*time.Second, func() bool { return s.Snapshot().PlaybackID != "" })
 	id5 := s.Snapshot().PlaybackID
+	loads = eng.snapshotLoads()
+	if got := loads[len(loads)-1].at; got != 400*time.Second {
+		t.Fatalf("长音频重新点播应自动续播 400s，实际 %v", got)
+	}
 	eng.emit(EngineEvent{PlaybackID: id5, Seq: 1, Type: media.EventStateChanged, State: media.StatePlaying, Position: 400 * time.Second})
 	waitEventsSeen(t, s, 6)
 	if err := s.Restart(context.Background()); err != nil {
@@ -338,7 +343,10 @@ func TestSessionPodcastAndLongAudioProgressResumeAndNotice(t *testing.T) {
 	if _, err := s.Play(context.Background(), PlayInput{Song: &longVideo, QueueIndex: -1}); err != nil {
 		t.Fatal(err)
 	}
-	waitResolvesDone(t, s, 6)
+	waitFor(t, 2*time.Second, func() bool {
+		id := s.Snapshot().PlaybackID
+		return id != "" && id != id5
+	})
 	loads = eng.snapshotLoads()
 	if got := loads[len(loads)-1].at; got != 0 {
 		t.Fatalf("启用片段裁剪时不应从保存的 200s 续播，实际 at=%v", got)

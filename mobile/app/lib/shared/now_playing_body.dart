@@ -124,7 +124,7 @@ class _NowPlayingBodyState extends ConsumerState<NowPlayingBody> {
         return null;
       }),
     );
-    return library ?? sourceLabel(song.source);
+    return library ?? sourceLabel(context, song.source);
   }
 
   Widget _buildGrabber(BuildContext context) {
@@ -237,7 +237,11 @@ class _NowPlayingBodyState extends ConsumerState<NowPlayingBody> {
                   ),
                   child: Row(
                     children: [
-                      CoverArt(cover: song?.cover ?? '', size: 36),
+                      CoverArt(
+                        source: song?.source,
+                        cover: song?.cover ?? '',
+                        size: 36,
+                      ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Column(
@@ -374,6 +378,9 @@ class _NowPlayingBodyState extends ConsumerState<NowPlayingBody> {
   }
 
   Widget _buildBottomAnchors(BuildContext context, Song? song, bool muted) {
+    final source = SourceScope.lookup(context, song?.source);
+    final hasContent =
+        source?.has('comments') == true || source?.has('related') == true;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
       child: SizedBox(
@@ -392,7 +399,7 @@ class _NowPlayingBodyState extends ConsumerState<NowPlayingBody> {
               icon: AppIcons.comments,
               label: '评论·相关',
               active: false,
-              onTap: song == null
+              onTap: song == null || !hasContent
                   ? null
                   : () {
                       _closeVolume();

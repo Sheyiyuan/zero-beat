@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zero_beat_gui/app/providers.dart';
+import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_gui/app/theme.dart';
 import 'package:zero_beat_gui/features/accounts_page.dart';
 import 'package:zero_beat_gui/features/web_login_page.dart';
@@ -10,39 +11,49 @@ import 'package:zero_beat_gui/features/web_login_policy.dart';
 
 import 'full_feature_test.dart';
 
+final policy = WebLoginPolicy(
+  mobileUrl: 'https://id.example.org/mobile',
+  wideUrl: 'https://example.org/',
+  mobileUserAgent: 'phone',
+  wideUserAgent: 'desktop',
+  wideViewportOnMobile: true,
+  cookieUrls: [
+    'https://id.example.org',
+    'https://elsewhere.invalid',
+    'about:blank',
+  ],
+  allowedDomains: ['example.org'],
+  allowedCookies: ['SESSION', 'token'],
+  requiredCookie: 'SESSION',
+);
+
 void main() {
   test('same-device login only keeps the official session cookies', () {
+    expect(allowedLoginNavigation(policy, policy.mobileUrl), isTrue);
+    expect(allowedLoginNavigation(policy, policy.wideUrl), isTrue);
+    for (final url in [
+      'http://example.org/',
+      'https://fakeexample.org',
+      'https://example.org.evil.net',
+      'https://example.org@evil.net',
+    ]) {
+      expect(allowedLoginNavigation(policy, url), isFalse);
+    }
+    expect(loginCookieUrls(policy), ['https://id.example.org']);
     expect(
-      allowedLoginNavigation('netease', 'https://music.163.com/m/login'),
-      isTrue,
+      sessionCookies(policy, {
+        'SESSION': 'ok',
+        'token': 'yes',
+        'password': 'no',
+      }),
+      {'SESSION': 'ok', 'token': 'yes'},
     );
-    expect(
-      allowedLoginNavigation('netease', 'http://music.163.com/m/login'),
-      isFalse,
-    );
-    expect(
-      allowedLoginNavigation('netease', 'https://evil.example/music.163.com'),
-      isFalse,
-    );
-    expect(
-      allowedLoginNavigation('bilibili', 'https://passport.bilibili.com/login'),
-      isTrue,
-    );
-    expect(
-      allowedLoginNavigation('bilibili', 'https://music.163.com/m/login'),
-      isFalse,
-    );
-    const secret = 'music-u-secret';
-    final kept = sessionCookies('netease', {
-      'MUSIC_U': secret,
-      'password': 'should-not-pass',
-      '__csrf': 'csrf',
-    });
-    expect(kept.keys, containsAll(['MUSIC_U', '__csrf']));
-    expect(kept.containsKey('password'), isFalse);
-    expect(sessionCookies('bilibili', {'MUSIC_U': secret}), isEmpty);
-    expect(loginPageUrl('netease', phone: true), neteaseMobileLoginUrl);
-    expect(loginPageUrl('bilibili', phone: true), bilibiliLoginUrl);
+    expect(sessionCookies(policy, {'token': 'missing'}), isEmpty);
+    expect(sessionCookies(policy, {'SESSION': 'bad;value'}), isEmpty);
+    expect(loginPageUrl(policy, phone: true), policy.mobileUrl);
+    expect(loginPageUrl(policy, phone: false), policy.wideUrl);
+    expect(loginUserAgent(policy, phone: true), 'phone');
+    expect(loginUserAgent(policy, phone: false), 'desktop');
   });
 
   testWidgets('android login offers the official page before a qr code', (
@@ -72,7 +83,7 @@ void main() {
         await _pumpOptions(
           tester,
           api: api,
-          cookies: (_) async => {'MUSIC_U': secret, 'password': 'hidden'},
+          cookies: (_) async => {'SESSION': secret, 'password': 'hidden'},
           viewport: const Text('official-login'),
         );
         await tester.tap(find.text('在本机登录'));
@@ -89,7 +100,7 @@ void main() {
         final sent = Map<String, Object?>.from(
           commit.first.$2['cookies'] as Map,
         );
-        expect(sent['MUSIC_U'], secret);
+        expect(sent['SESSION'], secret);
         expect(sent.containsKey('password'), isFalse);
       } finally {
         debugDefaultTargetPlatformOverride = null;
@@ -111,7 +122,8 @@ Future<void> _pumpOptions(
         theme: buildZeroTheme(),
         home: Scaffold(
           body: LoginOptions(
-            source: 'netease',
+            source: 'custom',
+            policy: policy,
             title: '网易云',
             cookies: cookies,
             viewport: viewport,

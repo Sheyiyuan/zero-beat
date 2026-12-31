@@ -10,13 +10,14 @@ import 'samples.dart';
 /// account, download, and sync screens.
 class FeatureApi extends FakeCoreApi implements CoreFeatureTransport {
   FeatureApi({
+    super.view,
     List<SourceInfo>? sources,
     SyncStatus? sync,
     List<DownloadTask>? downloadTaskList,
     List<DownloadEntry>? downloadEntryList,
     List<Work>? workList,
     List<Archive>? archiveList,
-  }) : sources = sources ?? [],
+  }) : sources = sources ?? sampleSources(),
        sync = sync ?? sampleSyncStatus(),
        downloadTaskList = downloadTaskList ?? [],
        downloadEntryList = downloadEntryList ?? [],
@@ -64,6 +65,8 @@ class FeatureApi extends FakeCoreApi implements CoreFeatureTransport {
   ) async {
     featureMethods.add(method);
     switch (method) {
+      case 'source.track_policies':
+        return samplePolicies(params);
       case 'auth.accounts':
         accountsCalls++;
         if (params['refresh'] == true) accountsRefreshCalls++;
@@ -134,6 +137,62 @@ SyncStatus sampleSyncStatus({
   );
 }
 
+List<SourceInfo> sampleSources() => [
+  sampleSource(
+    id: 'netease',
+    name: '网易云',
+    mark: '云',
+    typed: true,
+    feedback: true,
+    manage: true,
+    capabilities: const [
+      'search',
+      'account',
+      'playlist_write',
+      'remote_playlists',
+      'browse',
+      'related',
+      'comments',
+    ],
+    hints: const ['music.163.com'],
+  ),
+  sampleSource(
+    id: 'bilibili',
+    name: '哔哩哔哩',
+    mark: 'B',
+    manage: true,
+    multiPart: true,
+    capabilities: const [
+      'search',
+      'account',
+      'playlist_write',
+      'remote_playlists',
+      'browse',
+      'related',
+      'comments',
+    ],
+    hints: const ['bilibili.com', 'b23.tv'],
+    prefixes: const ['season:', 'series:', 'watchlater'],
+  ),
+];
+
+TrackPolicy samplePolicy({bool episode = false, bool canOpen = true}) =>
+    TrackPolicy(
+      canWrite: !episode,
+      supportsFeedback: !episode,
+      supportsRelated: !episode,
+      canOpenLink: canOpen,
+    );
+
+Map<String, Object?> samplePolicies(Map<String, Object?> params) => {
+  'policies': [
+    for (final item in params['track_refs'] as List)
+      samplePolicy(
+        episode: (item['external_id'] as String).startsWith('program:'),
+      ).toJson(),
+  ],
+};
+
 SourceInfo sampleSource({
   required String id,
   String name = '',
@@ -141,9 +200,35 @@ SourceInfo sampleSource({
   bool loggedIn = false,
   String userName = '',
   List<String> capabilities = const ['account'],
+  bool typed = false,
+  bool feedback = false,
+  bool manage = false,
+  bool multiPart = false,
+  List<String> hints = const [],
+  List<String> prefixes = const [],
+  BrandMeta? brand,
+  WebLoginPolicy? policy,
+  Map<String, String> headers = const {},
 }) {
   return SourceInfo(
     id: SourceID(id),
+    loginAppName: name,
+    lyricName: name,
+    brand:
+        brand ??
+        BrandMeta(accentHex: '', badgeText: mark, iconKey: id, iconSvg: ''),
+    webLogin: policy,
+    aliases: const [],
+    urlHints: hints,
+    supportsTypedSearch: typed,
+    supportsFm: feedback,
+    supportsLike: feedback,
+    supportsFmTrash: feedback,
+    supportsPlaylistManage: manage,
+    supportsMultiPart: multiPart,
+    supportsOfficialLyrics: false,
+    coverHeaders: headers,
+    nonWritableRemotePrefixes: prefixes,
     name: name,
     mark: mark,
     capabilities: SourceCapabilities(

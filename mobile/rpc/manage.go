@@ -32,6 +32,46 @@ func (p manageParams) playlistID() string {
 	return strings.TrimSpace(p.ID)
 }
 
+// Older clients sometimes provide just an external ID. Never guess when
+// multiple multipart sources could own the same ID.
+func (p manageParams) videoRef(reg *source.Registry) (string, string) {
+	id, ext := strings.TrimSpace(p.Source), strings.TrimSpace(p.ExternalID)
+	if id != "" || ext == "" {
+		return id, ext
+	}
+	var parsed source.Ref
+	var fallback []source.ID
+	for _, src := range reg.All() {
+		if !reg.SupportsMultiPart(src.ID()) {
+			continue
+		}
+		if parser, ok := src.(source.TargetParser); ok {
+			ref, matched, err := parser.ParseTarget(ext, 0)
+			if matched {
+				if err != nil || ref.Source != src.ID() || ref.ExternalID == "" ||
+					reg.ValidateBrowseRef(source.BrowseRef{Source: src.ID(), Kind: source.BrowseVideoParts, ID: ref.ExternalID}) != nil {
+					continue
+				}
+				if parsed.Source != "" {
+					return "", ext
+				}
+				parsed = ref
+				continue
+			}
+		}
+		if reg.ValidateBrowseRef(source.BrowseRef{Source: src.ID(), Kind: source.BrowseVideoParts, ID: ext}) == nil {
+			fallback = append(fallback, src.ID())
+		}
+	}
+	if parsed.Source != "" {
+		return string(parsed.Source), parsed.ExternalID
+	}
+	if len(fallback) == 1 {
+		return string(fallback[0]), ext
+	}
+	return "", ext
+}
+
 type wireManagedPartItem struct {
 	Song      wire.Song `json:"song"`
 	PartTitle string    `json:"part_title"`
@@ -74,7 +114,7 @@ type wireVideoPart struct {
 	FetchedAt  int64         `json:"fetched_at"`
 }
 
-func (c *clientConn) handleManageFeature(ctx context.Context, method string, raw json.RawMessage, f *session.Features) (any, error) {
+func (c *clientConn) handleManageFeature(ctx context.Context, method string, raw json.RawMessage, f *session.Features, reg *source.Registry) (any, error) {
 	var p manageParams
 	if err := decodeParams(raw, &p); err != nil {
 		return nil, errParams
@@ -112,11 +152,7 @@ func (c *clientConn) handleManageFeature(ctx context.Context, method string, raw
 			}, nil
 
 		case "library.video_parts":
-			src := strings.TrimSpace(p.Source)
-			extID := strings.TrimSpace(p.ExternalID)
-			if src == "" && strings.HasPrefix(extID, "BV") {
-				src = string(source.Bilibili)
-			}
+			src, extID := p.videoRef(reg)
 			if src == "" || extID == "" {
 				return nil, errParams
 			}
@@ -128,12 +164,8 @@ func (c *clientConn) handleManageFeature(ctx context.Context, method string, raw
 
 		case "library.playlist.parts_mode":
 			id := p.playlistID()
-			src := strings.TrimSpace(p.Source)
-			extID := strings.TrimSpace(p.ExternalID)
+			src, extID := p.videoRef(reg)
 			mode := strings.TrimSpace(p.Mode)
-			if src == "" && strings.HasPrefix(extID, "BV") {
-				src = string(source.Bilibili)
-			}
 			if id == "" || src == "" || extID == "" {
 				return nil, errParams
 			}
@@ -174,15 +206,10 @@ func resolveMobileManageSong(p manageParams) (store.Song, error) {
 		if page, err := strconv.Atoi(songID[last+1:]); err == nil && page > 0 {
 			src := songID[:first]
 			ext := songID[first+1 : last]
-			bvid := ""
-			if src == string(source.Bilibili) {
-				bvid = ext
-			}
 			return store.NormalizeSong(store.Song{
 				ID:       songID,
 				Source:   src,
 				RemoteID: ext,
-				BVID:     bvid,
 				Page:     page,
 			}), nil
 		}

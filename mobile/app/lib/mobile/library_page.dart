@@ -158,7 +158,7 @@ class MobileLibraryPage extends ConsumerWidget {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        '导入网易云或哔哩哔哩歌单，或扫描本机音频文件夹，马上开始听歌。',
+                        '导入平台歌单，或扫描本机音频文件夹，马上开始听歌。',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           color: context.zero.muted,

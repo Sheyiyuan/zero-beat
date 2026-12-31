@@ -69,6 +69,7 @@ func (p neProgram) track() source.Track {
 	}
 	return source.Track{
 		Source:     source.NetEase,
+		Kind:       source.TrackKindEpisode,
 		ExternalID: programPrefix + strconv.FormatInt(p.ID, 10),
 		Page:       1,
 		Title:      title,
@@ -303,10 +304,7 @@ func (c *Client) TrackProfiles(ctx context.Context, ref source.Ref) ([]source.Br
 func (c *Client) Browse(ctx context.Context, ref source.BrowseRef, page int) (source.BrowsePage, error) {
 	out := source.BrowsePage{Page: max(1, page)}
 	page = out.Page
-	if ref.Source != source.NetEase {
-		return out, fmt.Errorf("netease: 页面来源错误")
-	}
-	if err := source.ValidateBrowseRef(ref); err != nil {
+	if err := c.ValidateBrowseRef(ref); err != nil {
 		return out, err
 	}
 	if err := ctx.Err(); err != nil {

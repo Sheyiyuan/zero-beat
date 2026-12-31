@@ -184,7 +184,7 @@ class _MinePageState extends ConsumerState<MinePage> {
     }
     final text = fallback
         .map((entry) {
-          final label = accountDisplayName(entry.key, entry.value.name);
+          final label = sourceLabel(context, SourceID(entry.key));
           final status = entry.value.loggedIn ? '已登录' : '未登录';
           return '$label $status';
         })

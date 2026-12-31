@@ -15,6 +15,7 @@ import '../shared/brand_mark.dart';
 import '../shared/cover_art.dart';
 import '../shared/playback.dart';
 import '../shared/search_box.dart';
+import '../shared/sources.dart';
 
 class DiscoverPage extends ConsumerStatefulWidget {
   const DiscoverPage({super.key});
@@ -173,19 +174,16 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
       grouped.putIfAbsent(source, () => <BrowseEntry>[]).add(entry);
     }
 
-    final orderedSources = <String>[
-      if (grouped.containsKey('netease')) 'netease',
-      if (grouped.containsKey('bilibili')) 'bilibili',
-      for (final key in grouped.keys)
-        if (key != 'netease' && key != 'bilibili') key,
-    ];
+    final orderedSources = <String>{
+      for (final source in ref.watch(sourceListProvider))
+        if (grouped.containsKey(source.id.value)) source.id.value,
+      ...grouped.keys,
+    }.toList();
 
     BrowseEntry? radioTarget;
     for (final entry in _roots) {
       final target = entry.ref;
-      if (target != null &&
-          target.source == SourceID.valueNetease &&
-          target.kind == BrowseKind.valueRadios) {
+      if (target != null && target.kind == BrowseKind.valueRadios) {
         radioTarget = entry;
         break;
       }
@@ -239,7 +237,7 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.fromLTRB(20, topInset + 12, 20, 24 + bottomInset),
           children: [
-            const PageHeader(title: '发现', subtitle: '搜索哔哩哔哩、网易云与本机歌曲，探索推荐与播客。'),
+            const PageHeader(title: '发现', subtitle: '搜索在线与本机歌曲，探索推荐与播客。'),
             const SearchBox(semanticIdentifier: SemanticsIds.discoverSearch),
             const SizedBox(height: 12),
             const SearchBody(),
@@ -261,11 +259,9 @@ class _PlatformSectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final title = switch (source) {
-      'netease' => '网易云音乐',
-      'bilibili' => '哔哩哔哩',
-      _ => '更多发现',
-    };
+    final title = source.isEmpty
+        ? '更多发现'
+        : sourceLabel(context, SourceID(source));
     return Semantics(
       header: true,
       container: true,
@@ -273,7 +269,7 @@ class _PlatformSectionHeader extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
         child: Row(
           children: [
-            if (BrandMark.supports(source)) ...[
+            if (source.isNotEmpty) ...[
               BrandMark(source: source, size: 15, excludeFromSemantics: true),
               const SizedBox(width: 8),
             ],
@@ -307,7 +303,12 @@ class _DiscoverRootTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final target = entry.ref;
     final leading = entry.cover.isNotEmpty
-        ? CoverArt(cover: entry.cover, size: 36, radius: 8)
+        ? CoverArt(
+            source: entry.ref?.source,
+            cover: entry.cover,
+            size: 36,
+            radius: 8,
+          )
         : Icon(browseKindIcon(target?.kind), size: 22);
 
     final title = entry.title.trim().isNotEmpty

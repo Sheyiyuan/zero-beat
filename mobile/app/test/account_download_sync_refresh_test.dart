@@ -48,7 +48,7 @@ void main() {
     await tester.tap(find.text('账号与登录'));
     await tester.pumpAndSettle();
 
-    expect(find.text('哔哩哔哩'), findsOneWidget);
+    expect(find.text('B站'), findsOneWidget);
     expect(find.text('网易云'), findsOneWidget);
     expect(find.text('已登录 · 小明'), findsOneWidget);
     expect(find.text('登录已失效，请重新登录'), findsOneWidget);

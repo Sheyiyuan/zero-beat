@@ -3,11 +3,15 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -171,6 +175,26 @@ func TestLyricsLRCLIBBinding(t *testing.T) {
 	}
 }
 
+func TestPreviewLRCLIBRequiresTimeTags(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		synced := ""
+		if r.URL.Path == "/api/get/2" {
+			synced = "[00:00]时间轴"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"syncedLyrics": synced, "plainLyrics": "纯文本"})
+	}))
+	defer srv.Close()
+	svc := New(nil, nil, lrclib.NewWithBaseURL(srv.URL))
+	cand := LyricCandidate{Kind: store.BindingKindLRCLIB, LRCLIBID: 1}
+	if _, err := svc.PreviewLyricBinding(t.Context(), store.Song{}, cand); err == nil {
+		t.Fatal("纯文本不能通过绑定预览")
+	}
+	cand.LRCLIBID = 2
+	if got, err := svc.PreviewLyricBinding(t.Context(), store.Song{}, cand); err != nil || got.Count != 1 || got.Lines[0].Text != "时间轴" {
+		t.Fatalf("零时间戳应可绑定: %+v err=%v", got, err)
+	}
+}
+
 func TestSaveLyricOffsetRoutesByScope(t *testing.T) {
 	st, _, song := lyricFixture(t)
 	binding := store.LyricBinding{Kind: store.BindingKindSource, Source: "fake", ExternalID: "2", Page: 1}
@@ -270,7 +294,7 @@ func TestSearchLyricCandidatesMergesSources(t *testing.T) {
 	}))
 	defer srv.Close()
 	// 让 fake 也充当网易云来源，走同一个 Search。
-	netease := &lyricFake{baseFake: &baseFake{id: source.NetEase, caps: source.CapSearch, logged: true, search: fake.search}}
+	netease := &lyricFake{baseFake: &baseFake{id: source.NetEase, caps: source.CapSearch | source.CapOfficialLyrics, logged: true, search: fake.search}}
 	svc := New(source.NewRegistry(netease), st, lrclib.NewWithBaseURL(srv.URL))
 	cands, err := svc.SearchLyricCandidates(context.Background(), song, "晴天", "")
 	if err != nil {
@@ -304,6 +328,199 @@ func TestSearchLyricCandidatesMergesSources(t *testing.T) {
 		if c.Kind != store.BindingKindLRCLIB {
 			t.Fatalf("过滤后不应出现其它来源: %+v", only)
 		}
+	}
+}
+
+// standaloneFake 只实现歌词契约，不具备音源的账号、取流等能力。
+type standaloneFake struct {
+	info       lyrics.ProviderInfo
+	candidates []lyrics.Candidate
+	searchErr  error
+	fetched    lyrics.Candidate
+}
+
+func (p *standaloneFake) Info() lyrics.ProviderInfo { return p.info }
+
+func (p *standaloneFake) Search(context.Context, string) ([]lyrics.Candidate, error) {
+	return p.candidates, p.searchErr
+}
+
+func (p *standaloneFake) Fetch(_ context.Context, c lyrics.Candidate) (lyrics.FetchResult, error) {
+	p.fetched = c
+	return lyrics.FetchResult{
+		SourceLabel: p.info.Name,
+		Lines:       []lyrics.Line{{StartMS: 100, Text: "独立歌词"}},
+	}, nil
+}
+
+func TestLyricProvidersDiscoverySearchAndBinding(t *testing.T) {
+	st, fake, song := lyricFixture(t)
+	fake.caps |= source.CapSearch
+	fake.search = source.SearchPage{Candidates: []source.Candidate{
+		{Track: source.Track{ExternalID: "2", Page: 2, Title: song.Title, Artist: song.Artist, Duration: song.Duration}},
+	}}
+	sources := source.NewRegistry(
+		&baseFake{id: "search-only", caps: source.CapSearch},
+		fake,
+		&baseFake{id: "lyrics-only", caps: source.CapOfficialLyrics},
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/search" || r.URL.Query().Get("q") != song.Title {
+			t.Errorf("意外请求 %s", r.URL)
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"id": 3, "trackName": song.Title, "syncedLyrics": "[00:01]x"}})
+	}))
+	defer srv.Close()
+	client := lrclib.NewWithBaseURL(srv.URL)
+	svc := New(sources, st, client)
+	custom := &standaloneFake{
+		info: lyrics.ProviderInfo{ID: "custom", Name: "独立来源", Mark: "XY", Kind: "plugin", SupportsSearch: true},
+		candidates: []lyrics.Candidate{
+			{ExternalID: "cover", Title: "晴天（翻唱）", Known: true, Mark: "cover"},
+			{ExternalID: "best", Page: 4, Title: song.Title, Artist: song.Artist, Duration: song.Duration, Known: true, HasSynced: true},
+		},
+	}
+	if err := svc.RegisterLyricProvider(custom); err != nil {
+		t.Fatal(err)
+	}
+	want := []lyrics.ProviderInfo{
+		{ID: "fake", Name: "fake", Mark: "fake", Kind: store.BindingKindSource, SupportsSearch: true},
+		lrclib.NewProvider(client).Info(),
+		custom.info,
+	}
+	if got := svc.LyricProviders(); !slices.Equal(got, want) {
+		t.Fatalf("自动发现与独立来源不符: %+v", got)
+	}
+	if got := New(sources, st, client).LyricProviders(); !slices.Equal(got, want[:2]) {
+		t.Fatalf("注册不应影响其他 Service: %+v", got)
+	}
+	for _, id := range []string{"FAKE", "LRCLIB"} {
+		if err := svc.RegisterLyricProvider(&standaloneFake{info: lyrics.ProviderInfo{ID: id}}); err == nil {
+			t.Fatalf("不应覆盖内置来源 %q", id)
+		}
+	}
+	wantCandidates := []LyricCandidate{
+		{Kind: store.BindingKindSource, Source: "fake", Mark: "fake", ExternalID: "2", Page: 2,
+			Title: song.Title, Artist: song.Artist, Duration: song.Duration},
+		{Kind: store.BindingKindLRCLIB, Mark: "lrclib", LRCLIBID: 3, Title: song.Title, Known: true, HasSynced: true},
+		{Kind: store.BindingKindSource, Source: "custom", Mark: "XY", ExternalID: "best", Page: 4,
+			Title: song.Title, Artist: song.Artist, Duration: song.Duration, Known: true, HasSynced: true},
+		{Kind: store.BindingKindSource, Source: "custom", Mark: "cover", ExternalID: "cover", Title: "晴天（翻唱）", Known: true},
+	}
+	all, err := svc.SearchLyricCandidates(t.Context(), song, "", "")
+	if err != nil || !slices.Equal(all, wantCandidates) {
+		t.Fatalf("合并候选、排序或来源不符: %+v err=%v", all, err)
+	}
+	for _, filter := range []string{"custom", "CuStOm", "xy"} {
+		got, err := svc.SearchLyricCandidates(t.Context(), song, "query", filter)
+		if err != nil || !slices.Equal(got, all[2:]) {
+			t.Fatalf("按 %q 过滤不符: %+v err=%v", filter, got, err)
+		}
+	}
+	only, err := svc.SearchLyricCandidates(t.Context(), song, "query", "FAKE")
+	if err != nil || !slices.Equal(only, all[:1]) {
+		t.Fatalf("平台来源筛选不符: %+v err=%v", only, err)
+	}
+	if _, err := svc.PreviewLyricBinding(t.Context(), song, all[3]); err == nil {
+		t.Fatal("无时间轴的独立歌词不能绑定")
+	}
+	binding, cleared, err := svc.BindLyrics(t.Context(), song, all[2])
+	if err != nil || cleared || binding.Kind != store.BindingKindSource || binding.Source != custom.info.ID ||
+		binding.ExternalID != "best" || binding.Page != 4 || !binding.Portable() {
+		t.Fatalf("绑定不符: %+v cleared=%v err=%v", binding, cleared, err)
+	}
+	custom.fetched = lyrics.Candidate{}
+	result := svc.Lyrics(t.Context(), song)
+	if !result.Bound || result.Degraded || result.Source != "绑定 · 独立来源" || len(result.Lines) != 1 ||
+		result.Lines[0].Text != "独立歌词" || custom.fetched.ExternalID != "best" || custom.fetched.Page != 4 ||
+		custom.fetched.ProviderID != "custom" || custom.fetched.Kind != "plugin" {
+		t.Fatalf("未通过独立来源读取已保存绑定: %+v fetched=%+v", result, custom.fetched)
+	}
+}
+
+func TestConcurrentLyricProviderRegistration(t *testing.T) {
+	svc := New(nil, nil, lrclib.New())
+	const count = 8
+	var wg sync.WaitGroup
+	for i := range count {
+		wg.Go(func() {
+			id := "custom-" + strconv.Itoa(i)
+			p := &standaloneFake{
+				info:       lyrics.ProviderInfo{ID: id, Kind: "plugin", SupportsSearch: true},
+				candidates: []lyrics.Candidate{{ExternalID: "1"}},
+			}
+			if err := svc.RegisterLyricProvider(p); err != nil {
+				t.Error(err)
+				return
+			}
+			got, err := svc.SearchLyricCandidates(t.Context(), store.Song{}, "query", id)
+			if err != nil || len(got) != 1 || string(got[0].Source) != id {
+				t.Errorf("注册后未找到来源 %s: %+v err=%v", id, got, err)
+			}
+		})
+	}
+	wg.Wait()
+	if got := svc.LyricProviders(); len(got) != count+1 {
+		t.Fatalf("并发注册后来源不完整: %+v", got)
+	}
+}
+
+func TestLyricProviderSearchErrorsAndLimit(t *testing.T) {
+	fake := &baseFake{id: "music", caps: source.CapSearch | source.CapOfficialLyrics, searchErr: errors.New("平台失败")}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "failed", http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	svc := New(source.NewRegistry(fake), nil, lrclib.NewWithBaseURL(srv.URL))
+	p := &standaloneFake{
+		info:      lyrics.ProviderInfo{ID: "custom", Name: "独立", Kind: "plugin", SupportsSearch: true},
+		searchErr: errors.New("插件失败"),
+	}
+	if err := svc.RegisterLyricProvider(p); err != nil {
+		t.Fatal(err)
+	}
+	song := store.Song{Title: "晴天"}
+	got, err := svc.SearchLyricCandidates(t.Context(), song, "", "")
+	if len(got) != 0 || err == nil || err.Error() != "搜索歌词失败：music：平台失败；LRCLIB：lrclib: 接口返回 400 Bad Request；独立：插件失败" {
+		t.Fatalf("未按顺序汇总错误: %+v err=%v", got, err)
+	}
+	p.searchErr = nil
+	p.candidates = make([]lyrics.Candidate, 41)
+	p.candidates[40] = lyrics.Candidate{Title: song.Title, ExternalID: "best"}
+	got, err = svc.SearchLyricCandidates(t.Context(), song, "", "")
+	if err != nil || len(got) != 40 || got[0].ExternalID != "best" {
+		t.Fatalf("部分失败应保留成功候选，先排序再截断: %+v err=%v", got, err)
+	}
+}
+
+type videoLyricFake struct {
+	*browseFake
+	ref source.Ref
+}
+
+func (f *videoLyricFake) Lyrics(_ context.Context, ref source.Ref) ([]lyrics.Line, string, error) {
+	f.ref = ref
+	return []lyrics.Line{{StartMS: 1000, Text: "字幕"}}, "视频字幕", nil
+}
+
+func TestLyricProviderVideoPartReference(t *testing.T) {
+	ref := source.BrowseRef{Source: "video", ID: "clip", Kind: source.BrowseVideoParts}
+	src := &videoLyricFake{browseFake: &browseFake{
+		baseFake: &baseFake{id: ref.Source, caps: source.CapSearch | source.CapOfficialLyrics | source.CapMultiPart, logged: true},
+		pages: map[string]map[int]source.BrowsePage{
+			ref.String(): {1: {Entries: []source.BrowseEntry{
+				{Track: &source.Track{Page: 1, CID: 11}}, {Track: &source.Track{Page: 2, CID: 22}},
+			}}},
+		},
+	}}
+	svc := New(source.NewRegistry(src), nil, nil)
+	cand := LyricCandidate{Kind: store.BindingKindSource, Source: ref.Source, ExternalID: ref.ID, Page: 2}
+	if _, err := svc.PreviewLyricBinding(t.Context(), store.Song{}, cand); err != nil || src.ref.CID != 22 {
+		t.Fatalf("未按所选分 P 取字幕: %+v err=%v", src.ref, err)
+	}
+	cand.CID = 33
+	if _, err := svc.PreviewLyricBinding(t.Context(), store.Song{}, cand); err != nil || src.ref.CID != 33 || len(src.calls) != 1 {
+		t.Fatalf("已有 CID 应直接复用: %+v calls=%v err=%v", src.ref, src.calls, err)
 	}
 }
 
@@ -414,6 +631,53 @@ func TestRelocateLocalBindingKeepsOffset(t *testing.T) {
 	}
 	if portable, ok := st.PortableLyricBinding(song.ID); !ok || portable.OffsetMS != 0 {
 		t.Fatalf("换源的新绑定应从 0 开始: %+v", portable)
+	}
+}
+
+type namedLyricFake struct{ *lyricFake }
+
+func (f namedLyricFake) LyricName() string { return "测试歌词" }
+
+func TestOfficialLyricsCacheUpgrade(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		label      string
+		official   bool
+		words      bool
+		wantHeader string
+	}{
+		{"逐字", "测试歌词", true, true, cachedYRCVersionHeader},
+		{"普通 LRC 只升级一次", "测试歌词", true, false, cachedPlainLRCVersionHeader},
+		{"保留其他来源缓存", "LRCLIB", true, false, ""},
+		{"缺少平台歌词能力", "测试歌词", false, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, fake, song := lyricFixture(t)
+			if !tc.official {
+				fake.caps = 0
+			}
+			if tc.words {
+				fake.byRef["1"][0].Words = []lyrics.Word{{StartMS: 1000, DurationMS: 200, Text: "自动来源"}}
+			}
+			svc := New(source.NewRegistry(namedLyricFake{fake}), st, nil)
+			old := store.LyricCacheEntry{SongID: song.ID, Scope: string(store.BindingAuto), Source: tc.label, SyncedLRC: "[00:01]旧缓存"}
+			if err := st.SaveLyricCache(old); err != nil {
+				t.Fatal(err)
+			}
+			svc.Lyrics(t.Context(), song)
+			got := svc.Lyrics(t.Context(), song)
+			if tc.wantHeader == "" {
+				if fake.calls != 0 || len(got.Lines) != 1 || got.Lines[0].Text != "旧缓存" {
+					t.Fatalf("不应升级: calls=%d result=%+v", fake.calls, got)
+				}
+				return
+			}
+			entry, ok, err := st.GetLyricCache(song.ID)
+			if err != nil || !ok || !strings.HasPrefix(entry.SyncedLRC, tc.wantHeader) || fake.calls != 1 ||
+				len(got.Lines) != 1 || got.Lines[0].Text != "自动来源" || lyrics.HasWords(got.Lines) != tc.words {
+				t.Fatalf("升级后应命中新缓存: calls=%d entry=%+v result=%+v err=%v", fake.calls, entry, got, err)
+			}
+		})
 	}
 }
 

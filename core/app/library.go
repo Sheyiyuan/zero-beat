@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sheyiyuan/zero-beat/core/bili"
+	"github.com/sheyiyuan/zero-beat/core/netguard"
 	"github.com/sheyiyuan/zero-beat/core/resource"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
@@ -92,17 +92,17 @@ func IsReadOnlyRemoteID(remoteID string) bool {
 	return id == "daily" || strings.HasPrefix(id, BrowseRemotePrefix)
 }
 
-// IsNonWritableRemoteID 判断远端歌单 ID 是否不支持写入歌曲（含每日推荐、浏览动态歌单、合集、系列与稍后再看）。
+// IsNonWritableRemoteID 保留没有音源参数的旧客户端入口。
 func IsNonWritableRemoteID(remoteID string) bool {
-	id := strings.TrimSpace(remoteID)
-	return IsReadOnlyRemoteID(id) ||
-		strings.HasPrefix(id, "season:") ||
-		strings.HasPrefix(id, "series:") ||
-		id == "watchlater"
+	return IsReadOnlyRemoteID(remoteID) || source.LegacyNonWritableRemoteID(remoteID)
 }
 
 // ParseBrowseRemoteID 把 "browse:<kind>" 或 "browse:<kind>:<id>" 解析为合法的 BrowseRef。
 func ParseBrowseRemoteID(sourceID, remoteID string) (source.BrowseRef, bool) {
+	return parseBrowseRemoteID(nil, sourceID, remoteID)
+}
+
+func parseBrowseRemoteID(reg *source.Registry, sourceID, remoteID string) (source.BrowseRef, bool) {
 	if !strings.HasPrefix(remoteID, BrowseRemotePrefix) {
 		return source.BrowseRef{}, false
 	}
@@ -119,7 +119,7 @@ func ParseBrowseRemoteID(sourceID, remoteID string) (source.BrowseRef, bool) {
 		Kind:   source.BrowseKind(strings.TrimSpace(kind)),
 		ID:     strings.TrimSpace(id),
 	}
-	if source.ValidateBrowseRef(ref) != nil {
+	if reg.ValidateBrowseRef(ref) != nil {
 		return source.BrowseRef{}, false
 	}
 	return ref, true
@@ -260,15 +260,9 @@ func (s *Service) PreparePlaylist(ctx context.Context, p store.Playlist, force b
 			var rerr error
 			supported := true
 			if isDaily {
-				rec, ok := src.(source.DailyRecommender)
-				if !ok {
-					warn = fmt.Errorf("%s 不支持每日推荐", src.Name())
-					supported = false
-				} else {
-					tracks, rerr = rec.DailyRecommendations(ctx)
-				}
+				tracks, rerr = fetchDailyTracks(ctx, src)
 			} else {
-				ref, ok := ParseBrowseRemoteID(p.Source, p.RemoteID)
+				ref, ok := parseBrowseRemoteID(s.sources, p.Source, p.RemoteID)
 				if !ok {
 					warn = fmt.Errorf("歌单 %s 的浏览引用无效", p.Title)
 					supported = false
@@ -570,6 +564,16 @@ func (s *Service) PlaylistSongs(ctx context.Context, p store.Playlist, force boo
 	return items, warn, err
 }
 
+func fetchDailyTracks(ctx context.Context, src source.Source) ([]source.Track, error) {
+	if rec, ok := src.(source.DailyRecommender); ok {
+		return rec.DailyRecommendations(ctx)
+	}
+	if browser, ok := src.(source.Browser); ok {
+		return fetchBrowseTracks(ctx, browser, source.BrowseRef{Source: src.ID(), Kind: source.BrowseDaily})
+	}
+	return nil, fmt.Errorf("%s 不支持每日推荐", src.Name())
+}
+
 // fetchBrowseTracks 读取浏览页面的曲目；对合集/系列/收藏夹/分 P/稍后再看支持完整分页拉取，
 // 其余榜单/热门保持前 1–2 页轻量拉取，避免拉爆无限分页榜。
 func fetchBrowseTracks(ctx context.Context, browser source.Browser, ref source.BrowseRef) ([]source.Track, error) {
@@ -577,10 +581,7 @@ func fetchBrowseTracks(ctx context.Context, browser source.Browser, ref source.B
 		ctx = context.Background()
 	}
 	if isFullFetchBrowseKind(ref.Kind) {
-		fetchCtx := ctx
-		if ref.Source == source.Bilibili {
-			fetchCtx = bili.WithBackground(fetchCtx)
-		}
+		fetchCtx := netguard.WithBackground(ctx)
 		var tracks []source.Track
 		for page := 1; page <= maxBrowseSyncPages; page++ {
 			if err := fetchCtx.Err(); err != nil {
@@ -662,13 +663,9 @@ func (s *Service) refreshMixinRefs(ctx context.Context, p store.Playlist) error 
 		}
 		var tracks []source.Track
 		if IsDailyPlaylist(ref) {
-			rec, ok := src.(source.DailyRecommender)
-			if !ok {
-				continue
-			}
-			tracks, err = rec.DailyRecommendations(ctx)
+			tracks, err = fetchDailyTracks(ctx, src)
 		} else {
-			browseRef, ok := ParseBrowseRemoteID(ref.Source, ref.RemoteID)
+			browseRef, ok := parseBrowseRemoteID(s.sources, ref.Source, ref.RemoteID)
 			if !ok {
 				continue
 			}
@@ -698,7 +695,7 @@ func (s *Service) refreshMixinRefs(ctx context.Context, p store.Playlist) error 
 
 // AddToCloudPlaylist 把一首歌写入同源云端歌单。
 func (s *Service) AddToCloudPlaylist(ctx context.Context, song store.Song, remoteID string) error {
-	if IsNonWritableRemoteID(remoteID) {
+	if s.sources.IsNonWritableRemoteID(source.ID(song.Source), remoteID) {
 		return fmt.Errorf("只读歌单不支持写入歌曲")
 	}
 	song = store.NormalizeSong(song)
@@ -710,7 +707,11 @@ func (s *Service) AddToCloudPlaylist(ctx context.Context, song store.Song, remot
 	if !ok || !src.Caps().Has(source.CapPlaylistWrite) {
 		return fmt.Errorf("%s 不支持写入云端歌单", src.Name())
 	}
-	return writer.AddToPlaylist(ctx, remoteID, RefFromSong(song))
+	ref := RefFromSong(song)
+	if !s.sources.CanWriteTrack(ref) {
+		return fmt.Errorf("该曲目不能加入云端歌曲歌单")
+	}
+	return writer.AddToPlaylist(ctx, remoteID, ref)
 }
 
 // CloudPlaylists 返回某音源可用于写入的云端歌单；排除只读列表（如每日推荐、浏览动态歌单、订阅收藏夹、合集、稍后再看）。
@@ -725,7 +726,7 @@ func (s *Service) CloudPlaylists(ctx context.Context, id source.ID) ([]source.Pl
 	}
 	out := make([]source.Playlist, 0, len(lists))
 	for _, p := range lists {
-		if p.RemoteID == "" || p.ReadOnly || IsNonWritableRemoteID(p.RemoteID) {
+		if p.RemoteID == "" || p.ReadOnly || s.sources.IsNonWritableRemoteID(id, p.RemoteID) {
 			continue
 		}
 		out = append(out, p)

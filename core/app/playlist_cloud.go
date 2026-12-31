@@ -118,7 +118,7 @@ func (s *Service) RenameCloudPlaylist(ctx context.Context, playlistID, title str
 	if p.Kind != store.PlaylistKindRemote || strings.TrimSpace(p.RemoteID) == "" {
 		return store.Playlist{}, fmt.Errorf("只有远端歌单支持云端重命名")
 	}
-	if IsNonWritableRemoteID(p.RemoteID) {
+	if s.sources.IsNonWritableRemoteID(source.ID(p.Source), p.RemoteID) {
 		return store.Playlist{}, fmt.Errorf("该远端歌单为只读列表，不支持云端重命名")
 	}
 	src := s.sources.GetString(p.Source)
@@ -169,7 +169,7 @@ func (s *Service) DeleteCloudPlaylist(ctx context.Context, playlistID string, un
 	if p.Kind != store.PlaylistKindRemote || strings.TrimSpace(p.RemoteID) == "" {
 		return fmt.Errorf("只有远端歌单支持云端删除或取消收藏")
 	}
-	if IsNonWritableRemoteID(p.RemoteID) {
+	if s.sources.IsNonWritableRemoteID(source.ID(p.Source), p.RemoteID) {
 		return fmt.Errorf("该远端歌单为只读列表，不支持云端删除或取消收藏")
 	}
 	// 先校验本地引用约束，避免远端删除成功但本地镜像无法清理。
@@ -216,9 +216,6 @@ func (s *Service) RemoveFromCloudPlaylist(ctx context.Context, srcID source.ID, 
 	if remoteID == "" {
 		return fmt.Errorf("缺少云端歌单 ID")
 	}
-	if IsNonWritableRemoteID(remoteID) {
-		return fmt.Errorf("只读歌单不支持移除歌曲")
-	}
 	song = resolveCloudSong(s.store, song)
 	if song.Source == "" || song.ExternalID() == "" {
 		return fmt.Errorf("曲目信息不完整，无法从云端歌单移除")
@@ -230,8 +227,8 @@ func (s *Service) RemoveFromCloudPlaylist(ctx context.Context, srcID source.ID, 
 	if source.ID(song.Source) != srcID {
 		return fmt.Errorf("只能移除同来源曲目")
 	}
-	if strings.HasPrefix(song.ExternalID(), "program:") {
-		return fmt.Errorf("节目不支持从云端歌曲歌单移除")
+	if s.sources.IsNonWritableRemoteID(srcID, remoteID) {
+		return fmt.Errorf("只读歌单不支持移除歌曲")
 	}
 	src := s.sources.Get(srcID)
 	if src == nil {
@@ -243,6 +240,9 @@ func (s *Service) RemoveFromCloudPlaylist(ctx context.Context, srcID source.ID, 
 	}
 
 	ref := RefFromSong(song)
+	if !s.sources.CanWriteTrack(ref) {
+		return fmt.Errorf("该曲目不支持从云端歌曲歌单移除")
+	}
 	if err := s.retryOnSessionExpired(ctx, src, func() error {
 		return remover.RemoveFromPlaylist(ctx, remoteID, ref)
 	}); err != nil {
@@ -311,15 +311,11 @@ func resolveCloudSong(st *store.Store, song store.Song) store.Song {
 		if page, err := strconv.Atoi(id[last+1:]); err == nil && page > 0 {
 			src := id[:first]
 			ext := id[first+1 : last]
-			bvid := ""
-			if src == string(source.Bilibili) {
-				bvid = ext
-			}
 			return store.NormalizeSong(store.Song{
 				ID:       id,
 				Source:   src,
 				RemoteID: ext,
-				BVID:     bvid,
+				BVID:     source.LegacyBVID(source.ID(src), ext),
 				Page:     page,
 			})
 		}

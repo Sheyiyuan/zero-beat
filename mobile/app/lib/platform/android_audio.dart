@@ -155,12 +155,36 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
     _emitFloatingLyric(song, view, _livePositionMs());
   }
 
+  Map<SourceID, Map<String, String>> _coverHeaders = const {};
+
+  Future<void> _loadCoverHeaders(CoreApi owner) async {
+    try {
+      final sources = await owner.sources();
+      if (!identical(api, owner)) return;
+      _coverHeaders = {
+        for (final source in sources) source.id: source.coverHeaders,
+      };
+      final view = _view;
+      final song = view?.snapshot.current;
+      if (view != null &&
+          song != null &&
+          _coverHeaders[song.source]?.isNotEmpty == true) {
+        _publishedSongId = '';
+        _emitMediaItem(song, view, _livePositionMs());
+      }
+    } catch (_) {
+      // Keep the default user agent if metadata isn't available.
+    }
+  }
+
   void bindPlayback() {
     _states ??= api.states.listen(publish);
     _positions ??= api.positions.listen(_notePosition);
     final currentApi = api;
     if (_changes == null && currentApi is CoreFeatureTransport) {
+      unawaited(_loadCoverHeaders(currentApi));
       _changes = currentApi.changes.listen((kind) {
+        if (kind == 'all.changed') unawaited(_loadCoverHeaders(currentApi));
         if (kind == 'lyrics.changed' || kind == 'all.changed') {
           final song = _view?.snapshot.current;
           if (song != null && _needsLyrics) {
@@ -183,6 +207,7 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
     _lyricsSongId = '';
     _lyricsLines = const <LyricLine>[];
     _lyricsGen++;
+    _coverHeaders = const {};
     api = next;
     bindPlayback();
   }
@@ -360,7 +385,9 @@ class ZeroAudioHandler extends BaseAudioHandler with SeekHandler {
         album: song.album,
         duration: Duration(milliseconds: durationMs),
         artUri: hasCover ? cover : null,
-        artHeaders: hasCover ? coverImageHeaders(coverUrl) : null,
+        artHeaders: hasCover
+            ? coverImageHeaders(_coverHeaders[song.source] ?? const {})
+            : null,
       ),
     );
   }

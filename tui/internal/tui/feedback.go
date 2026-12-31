@@ -94,14 +94,23 @@ func (c *DaemonClient) TrashFMTrack(ctx context.Context, song *store.Song, skip 
 	return out, err
 }
 
-// isNetEaseMusicTrack 判断曲目是否为可进行红心/私人 FM 反馈的网易云非播客曲目。
-func isNetEaseMusicTrack(song store.Song) bool {
-	song = store.NormalizeSong(song)
-	if source.ID(song.Source) != source.NetEase {
-		return false
+// 红心和私人 FM 不喜欢是两个独立能力。薄客户端没有本地适配器时，
+// 逐曲限制最终由 daemon 在执行操作时校验。
+func (m *Model) feedbackCapabilities(song store.Song) (like, trash bool) {
+	ref := app.RefFromSong(store.NormalizeSong(song))
+	info, ok := m.sourceInfo(ref.Source)
+	if !ok || strings.TrimSpace(ref.ExternalID) == "" || !m.sources.SupportsFeedback(ref) {
+		return false, false
 	}
-	ext := strings.TrimSpace(song.ExternalID())
-	return ext != "" && !strings.HasPrefix(ext, "program:")
+	return info.SupportsLike, info.SupportsFMTrash
+}
+
+func (m *Model) unsupportedFeedback(song store.Song) {
+	if m.sources.IsEpisode(app.RefFromSong(song)) {
+		m.setFeedbackNotice("该播客节目不支持此操作", true)
+	} else {
+		m.setFeedbackNotice("当前曲目不支持此操作", true)
+	}
 }
 
 func (m *Model) isCurrentSong(song store.Song) bool {
@@ -146,18 +155,17 @@ func (m *Model) clearLikedCache() {
 
 // feedbackMenuItems 为歌曲或歌词右键菜单生成红心喜欢与私人漫游不喜欢操作项。
 func (m *Model) feedbackMenuItems(song store.Song, inBrowseFM bool) []menuItem {
-	if !isNetEaseMusicTrack(song) {
-		return nil
-	}
-	likeLabel := "红心喜欢"
-	if m.isSongLiked(song) {
-		likeLabel = "取消红心"
-	}
-	items := []menuItem{
-		{label: likeLabel, hint: m.firstKey(keymap.LikeTrack), act: actLikeTrack},
+	like, trash := m.feedbackCapabilities(song)
+	var items []menuItem
+	if like {
+		label := "红心喜欢"
+		if m.isSongLiked(song) {
+			label = "取消红心"
+		}
+		items = append(items, menuItem{label: label, hint: m.firstKey(keymap.LikeTrack), act: actLikeTrack})
 	}
 	isCurrent := m.isCurrentSong(song)
-	if (m.fmSource != "" && isCurrent) || inBrowseFM {
+	if trash && ((m.fmSource == song.Source && isCurrent) || inBrowseFM) {
 		trashLabel := "不喜欢（移出私人漫游）"
 		if isCurrent {
 			trashLabel = "不喜欢并跳过（私人漫游）"
@@ -201,10 +209,10 @@ func (m *Model) fmTrashTargetSong() (store.Song, bool, bool) {
 	return store.Song{}, false, false
 }
 
-// refreshLikeStatusCmd 异步刷新当前网易云单曲的红心状态；非网易云单曲不发请求。
+// refreshLikeStatusCmd 只为支持红心的曲目异步刷新状态。
 func (m *Model) refreshLikeStatusCmd(song store.Song) tea.Cmd {
 	song = store.NormalizeSong(song)
-	if !isNetEaseMusicTrack(song) || song.ID == "" {
+	if like, _ := m.feedbackCapabilities(song); !like || song.ID == "" {
 		return nil
 	}
 	if m.isDaemonClient() {
@@ -275,6 +283,10 @@ func (m *Model) handleFMTrashKey() tea.Cmd {
 
 func (m *Model) toggleLikeSong(song store.Song) tea.Cmd {
 	song = store.NormalizeSong(song)
+	if like, _ := m.feedbackCapabilities(song); !like {
+		m.unsupportedFeedback(song)
+		return nil
+	}
 	nextLike := !m.isSongLiked(song)
 	return m.likeTrackCmd(song, nextLike)
 }
@@ -316,6 +328,10 @@ func (m *Model) trashFMSong(song *store.Song, skip bool) tea.Cmd {
 		target = store.NormalizeSong(*m.current)
 	} else {
 		m.setNotice("当前没有可操作的曲目", true)
+		return nil
+	}
+	if _, trash := m.feedbackCapabilities(target); !trash {
+		m.unsupportedFeedback(target)
 		return nil
 	}
 	if m.isDaemonClient() {

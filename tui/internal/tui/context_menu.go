@@ -325,7 +325,7 @@ func (m *Model) openFolderMenu(zone hitZone, x, y int) (tea.Model, tea.Cmd) {
 		{label: "添加这个歌单", hint: m.firstKey(keymap.PlaySelected), act: actFolderAdd},
 	}
 	title := "导入 · " + p.Title
-	if p.ReadOnly || app.IsNonWritableRemoteID(p.RemoteID) {
+	if p.ReadOnly || m.nonWritableRemoteID(p.Source, p.RemoteID) {
 		title += " [只读]"
 	}
 	menu := newMenu(menuPlaylist, title, items, x, y, m.width)
@@ -384,7 +384,7 @@ func (m *Model) contentMenuItems(song store.Song) []menuItem {
 	if m.supportsContent(song, contentRelated) {
 		items = append(items, menuItem{label: "相关推荐", hint: m.firstKey(keymap.Related), act: actRelated})
 	}
-	if m.browseSource(source.ID(song.Source)) != nil {
+	if m.sourceSupportsBrowse(source.ID(song.Source)) {
 		items = append(items, menuItem{label: "此曲的歌手 / 用户主页", act: actProfiles})
 	}
 	if m.canOpenInSource(song) {

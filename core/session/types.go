@@ -174,6 +174,7 @@ type AuthReloadResult struct {
 
 // SourceStatus 是「我的」页展示的音源摘要，不含 cookie 或 token。
 type SourceStatus struct {
+	Manifest     source.SourceManifest
 	ID           string
 	Name         string
 	LoggedIn     bool

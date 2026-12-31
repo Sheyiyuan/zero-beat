@@ -8,7 +8,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/sheyiyuan/zero-beat/core/app"
 	"github.com/sheyiyuan/zero-beat/core/lyrics"
 	"github.com/sheyiyuan/zero-beat/core/player"
 	"github.com/sheyiyuan/zero-beat/core/source"
@@ -376,6 +375,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.picker.remoteErr = msg.err.Error()
 			return m, nil
 		}
+		if msg.source == "" || m.writablePickerSource() != msg.source {
+			return m, nil
+		}
 		seen := map[string]bool{}
 		for _, item := range m.picker.items {
 			seen[item.ID] = true
@@ -383,11 +385,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				seen["remote:"+item.RemoteID] = true
 			}
 		}
-		if hasNetEaseProgram(m.picker.songsForAdd()) {
-			return m, nil
-		}
 		for _, p := range msg.items {
-			if p.ReadOnly || app.IsNonWritableRemoteID(p.RemoteID) || seen[p.ID] || seen["remote:"+p.RemoteID] {
+			if p.Source != msg.source || p.RemoteID == "" || p.ReadOnly ||
+				m.nonWritableRemoteID(msg.source, p.RemoteID) || seen[p.ID] || seen["remote:"+p.RemoteID] {
 				continue
 			}
 			m.picker.items = append(m.picker.items, playlistTarget{

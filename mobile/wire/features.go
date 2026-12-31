@@ -118,7 +118,7 @@ func FromArchive(v session.Archive) Archive { return Archive{v.Name, v.Title} }
 
 func batchError(message string) string {
 	switch message {
-	case "只能添加同来源曲目", "节目不能加入云端歌曲歌单", "未完成":
+	case "只能添加同来源曲目", "节目不能加入云端歌曲歌单", "该曲目不能加入云端歌曲歌单", "未完成":
 		return message
 	}
 	return "操作失败，请检查来源、账号或歌单权限后重试"

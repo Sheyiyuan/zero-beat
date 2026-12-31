@@ -635,7 +635,7 @@ var navSpecs = []navSpec{
 	{name: "下载", view: viewDownloads, keyAction: keymap.Downloads, palLabel: "前往 · 下载", palDesc: "管理已下载音频文件与缺失记录"},
 	{name: "导入歌单", view: viewFolders, keyAction: keymap.Folders, palLabel: "前往 · 导入歌单", palDesc: "浏览并导入远端歌单与收藏夹"},
 	{name: "同步", view: viewSync, keyAction: keymap.Sync, palAction: palSync, palLabel: "前往 · 同步", palDesc: "git 仓库、加密登录态与冲突处理"},
-	{name: "登录", view: viewLogin, keyAction: keymap.Login, palLabel: "前往 · 登录", palDesc: "管理 B 站与网易云账号登录状态"},
+	{name: "登录", view: viewLogin, keyAction: keymap.Login, palLabel: "前往 · 登录", palDesc: "管理各音源的账号登录状态"},
 	{name: "帮助", view: viewHelp, keyAction: keymap.HelpPage, palLabel: "前往 · 帮助", palDesc: "查看完整快捷键与交互说明"},
 }
 

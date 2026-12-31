@@ -48,7 +48,6 @@ const (
 	palRelated              paletteAction = "related"
 	palEditAlias            paletteAction = "edit-alias"
 	palOpenSource           paletteAction = "open-source"
-	palOpenBilibili         paletteAction = palOpenSource
 	palVideoParts           paletteAction = "video-parts"
 	palManagePlaylist       paletteAction = "manage-playlist"
 	palDiscover             paletteAction = "discover"
@@ -109,7 +108,7 @@ func (m *Model) paletteItems() []paletteItem {
 		{action: palTagsFilter, label: "标签筛选", desc: "按标签、能量等级与纯音乐筛选曲库（ctrl+t / #）"},
 		{action: palTrackTags, label: "查看当前曲目标签与摘要", desc: "查看选中或正在播放曲目的标签、摘要与属性"},
 		{action: palHistory, label: "打开播放记录与听歌统计", desc: "切到曲库「最近播放」，查看播放流水、操作时间线与听歌统计"},
-		{action: palBrowseLink, label: "打开主页 / 电台 / 合集链接", desc: "粘贴网易云歌手、电台或 B 站空间、合集、收藏夹、稍后再看、视频链接"},
+		{action: palBrowseLink, label: "打开主页 / 电台 / 合集链接", desc: "粘贴已注册音源的曲目、歌手主页、电台或合集链接"},
 	}
 	if m.current != nil {
 		items = append(items, paletteItem{action: palRestart, label: "从头播放当前曲目", desc: "回到曲目或片段起点，保持播放或暂停状态"})
@@ -124,7 +123,7 @@ func (m *Model) paletteItems() []paletteItem {
 	}
 	if song, ok := m.actionSong(); ok {
 		if m.canOpenVideoParts(song) {
-			items = append(items, paletteItem{action: palVideoParts, label: m.videoPartsLabel(song), desc: "浏览并播放该 B 站视频的全部多 P 分集"})
+			items = append(items, paletteItem{action: palVideoParts, label: m.videoPartsLabel(song), desc: "浏览并播放该曲目的全部分集"})
 		}
 		if m.canOpenInSource(song) {
 			items = append(items, paletteItem{action: palOpenSource, label: "在来源打开", desc: "在浏览器打开来源页面，或在文件管理器定位本地文件"})
@@ -175,10 +174,19 @@ func (m *Model) paletteItems() []paletteItem {
 		paletteItem{action: palNotifySound, label: notifyToggleLabel("通知提示音", m.notifySound), desc: "系统桌面通知是否播放提示音（默认静音）"},
 		paletteItem{action: palNotifyPetBubble, label: notifyToggleLabel("桌宠切歌气泡", m.notifyPetBubble), desc: "切歌时在桌宠气泡展示当前曲目"},
 		paletteItem{action: palNotifyMusicCard, label: notifyToggleLabel("桌宠音乐卡片", m.notifyMusicCard), desc: "切歌时展示桌宠音乐卡片与封面"},
-		paletteItem{action: palStartFM, label: "开启私人漫游 FM", desc: "按口味持续推荐并自动续播"},
-		paletteItem{action: palLikeTrack, label: "红心喜欢 / 取消红心当前曲目", desc: "切换当前曲目的红心喜欢状态（" + m.firstKey(keymap.LikeTrack) + "）"},
-		paletteItem{action: palFMTrash, label: "私人漫游：不喜欢并跳过", desc: "将当前曲目标记为不喜欢并切到下一首（" + m.firstKey(keymap.FMTrash) + "）"},
 	)
+	if m.firstFMSource() != "" {
+		items = append(items, paletteItem{action: palStartFM, label: "开启私人漫游 FM", desc: "按口味持续推荐并自动续播"})
+	}
+	if m.current != nil {
+		like, trash := m.feedbackCapabilities(*m.current)
+		if like {
+			items = append(items, paletteItem{action: palLikeTrack, label: "红心喜欢 / 取消红心当前曲目", desc: "切换当前曲目的红心喜欢状态（" + m.firstKey(keymap.LikeTrack) + "）"})
+		}
+		if trash {
+			items = append(items, paletteItem{action: palFMTrash, label: "私人漫游：不喜欢并跳过", desc: "将当前曲目标记为不喜欢并切到下一首（" + m.firstKey(keymap.FMTrash) + "）"})
+		}
+	}
 
 	if m.view == viewLibrary {
 		if p, ok := m.currentPlaylist(); ok {
@@ -367,7 +375,7 @@ func (m *Model) runPaletteAction(action paletteAction) tea.Cmd {
 		if song, ok := m.actionSong(); ok {
 			return m.openVideoParts(song)
 		}
-		m.setNotice("当前页面没有选中的 B 站视频", true)
+		m.setNotice("当前页面没有选中的曲目", true)
 		return nil
 	case palManagePlaylist:
 		return m.togglePlaylistManage()
@@ -481,7 +489,7 @@ func (m *Model) commitPaletteName() tea.Cmd {
 		if m.isDaemonClient() {
 			return m.daemonOpenLinkCmd(title, true)
 		}
-		ref, err := source.ParseBrowseTarget(title)
+		ref, err := m.sources.ParseBrowseTarget(title)
 		if err != nil {
 			m.setError(err)
 			return nil

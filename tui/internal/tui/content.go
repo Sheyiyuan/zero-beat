@@ -52,36 +52,14 @@ type relatedMsg struct {
 }
 
 func (m *Model) supportsContent(song store.Song, kind contentKind) bool {
-	if m.isDaemonClient() {
-		caps := m.sourceCaps(source.ID(song.Source))
-		if kind == contentComments {
-			return caps.Has(source.CapComments)
-		}
-		if isNetEaseProgram(song) {
-			return false
-		}
-		return caps.Has(source.CapRelated)
-	}
-	if m.sources == nil {
-		return false
-	}
-	src := m.sources.GetString(song.Source)
-	if src == nil {
-		return false
-	}
+	caps := m.sourceCaps(source.ID(song.Source))
 	if kind == contentComments {
-		_, ok := src.(source.CommentReader)
-		return ok && src.Caps().Has(source.CapComments)
+		_, ok := m.sources.GetString(song.Source).(source.CommentReader)
+		return caps.Has(source.CapComments) && (m.isDaemonClient() || ok)
 	}
-	if isNetEaseProgram(song) {
-		return false
-	}
-	_, ok := src.(source.RelatedRecommender)
-	return ok && src.Caps().Has(source.CapRelated)
-}
-
-func isNetEaseProgram(song store.Song) bool {
-	return song.Source == string(source.NetEase) && strings.HasPrefix(song.ExternalID(), "program:")
+	_, ok := m.sources.GetString(song.Source).(source.RelatedRecommender)
+	return caps.Has(source.CapRelated) && (m.isDaemonClient() || ok) &&
+		m.sources.SupportsRelated(app.RefFromSong(song))
 }
 
 func (m *Model) closeContent() {
@@ -126,7 +104,7 @@ func (m *Model) requestContent(page int) tea.Cmd {
 	if !m.supportsContent(c.song, c.kind) {
 		c.busy = false
 		c.err = "当前音源不支持" + c.title()
-		if c.kind == contentRelated && isNetEaseProgram(c.song) {
+		if c.kind == contentRelated && m.sources.IsEpisode(app.RefFromSong(c.song)) {
 			c.err = "播客暂无相似歌曲，可浏览所属电台"
 		}
 		return nil

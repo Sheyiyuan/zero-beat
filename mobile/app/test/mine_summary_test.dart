@@ -54,7 +54,7 @@ void main() {
     await tester.tap(find.text('我的').last);
     await tester.pumpAndSettle();
 
-    expect(find.text('哔哩哔哩 已登录 · 网易云 登录已失效'), findsOneWidget);
+    expect(find.text('B站 已登录 · 网易云 登录已失效'), findsOneWidget);
     expect(find.text('自动同步已开启 · 最近同步失败'), findsOneWidget);
     expect(find.text('已下载 2 首 · 1 首下载失败'), findsOneWidget);
     expect(find.text('版本信息'), findsOneWidget);
@@ -147,7 +147,14 @@ void main() {
     'mine page pull-to-refresh reloads all summaries and keeps rows',
     (tester) async {
       final api = FeatureApi(
-        sources: [sampleSource(id: 'bilibili', loggedIn: true, userName: '小明')],
+        sources: [
+          sampleSource(
+            id: 'bilibili',
+            name: 'B站',
+            loggedIn: true,
+            userName: '小明',
+          ),
+        ],
         sync: sampleSyncStatus(auto: true),
         downloadTaskList: const [],
         downloadEntryList: [sampleDownloadEntry()],
@@ -161,7 +168,7 @@ void main() {
       await tester.tap(find.text('我的').last);
       await tester.pumpAndSettle();
 
-      expect(api.accountsCalls, 1);
+      expect(api.accountsCalls, 2);
       expect(api.syncStatusCalls, 1);
       expect(api.downloadTasksCalls, 1);
       await tester.drag(
@@ -174,7 +181,7 @@ void main() {
       expect(api.accountsRefreshCalls, greaterThanOrEqualTo(2));
       expect(api.syncStatusCalls, greaterThanOrEqualTo(2));
       expect(api.downloadTasksCalls, greaterThanOrEqualTo(2));
-      expect(find.text('哔哩哔哩 已登录'), findsOneWidget);
+      expect(find.text('B站 已登录'), findsOneWidget);
     },
   );
 
@@ -182,7 +189,14 @@ void main() {
     tester,
   ) async {
     final api = FeatureApi(
-      sources: [sampleSource(id: 'bilibili', loggedIn: true, userName: '小明')],
+      sources: [
+        sampleSource(
+          id: 'bilibili',
+          name: 'B站',
+          loggedIn: true,
+          userName: '小明',
+        ),
+      ],
       sync: sampleSyncStatus(auto: true),
       downloadTaskList: const [],
       downloadEntryList: const [],

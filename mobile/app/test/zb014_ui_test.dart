@@ -9,6 +9,7 @@ import 'package:zero_beat_gui/shared/playback.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
 import 'support/fake_core.dart';
+import 'support/feature_api.dart';
 import 'support/pump_app.dart';
 import 'support/samples.dart';
 
@@ -46,6 +47,12 @@ class _Zb014FeatureApi extends FakeCoreApi implements CoreFeatureTransport {
   ) async {
     calls.add((method, Map<String, Object?>.of(params)));
     switch (method) {
+      case 'auth.accounts':
+        return {
+          'sources': [for (final s in sampleSources()) s.toJson()],
+        };
+      case 'source.track_policies':
+        return samplePolicies(params);
       case RpcMethod.playerSpeed:
         if (failNextSpeed) {
           failNextSpeed = false;
@@ -144,39 +151,83 @@ void main() {
     expect(formatPlaybackSpeed(2.0), '2.0x');
   });
 
-  test('isWritableRemotePlaylist and canRemoveSongFromCloudPlaylist guards', () {
-    final writable = _remotePlaylist(
-      id: 'ne-1',
-      title: '网易云自建',
-      source: SourceID.valueNetease,
-      remoteId: '778899',
-    );
-    final season = _remotePlaylist(
-      id: 'bili-season',
-      title: '合集',
-      source: SourceID.valueBilibili,
-      remoteId: 'season:42',
-    );
-    final watchLater = _remotePlaylist(
-      id: 'bili-wl',
-      title: '稍后再看',
-      source: SourceID.valueBilibili,
-      remoteId: 'watchlater',
-    );
-    final local = samplePlaylist(id: 'local-1', title: '本地');
+  test(
+    'isWritableRemotePlaylist and canRemoveSongFromCloudPlaylist guards',
+    () {
+      final writable = _remotePlaylist(
+        id: 'ne-1',
+        title: '网易云自建',
+        source: SourceID.valueNetease,
+        remoteId: '778899',
+      );
+      final season = _remotePlaylist(
+        id: 'bili-season',
+        title: '合集',
+        source: SourceID.valueBilibili,
+        remoteId: 'season:42',
+      );
+      final watchLater = _remotePlaylist(
+        id: 'bili-wl',
+        title: '稍后再看',
+        source: SourceID.valueBilibili,
+        remoteId: 'watchlater',
+      );
+      final local = samplePlaylist(id: 'local-1', title: '本地');
 
-    expect(isWritableRemotePlaylist(writable), isTrue);
-    expect(isWritableRemotePlaylist(season), isFalse);
-    expect(isWritableRemotePlaylist(watchLater), isFalse);
-    expect(isWritableRemotePlaylist(local), isFalse);
+      expect(isWritableRemotePlaylist(writable, sampleSources().first), isTrue);
+      expect(isWritableRemotePlaylist(season, sampleSources().last), isFalse);
+      expect(
+        isWritableRemotePlaylist(watchLater, sampleSources().last),
+        isFalse,
+      );
+      expect(isWritableRemotePlaylist(local, sampleSources().first), isFalse);
 
-    final neteaseSong = sampleSong(id: 'ne-song', source: SourceID.valueNetease);
-    final biliSong = sampleSong(id: 'bili-song', source: SourceID.valueBilibili);
-    expect(canRemoveSongFromCloudPlaylist(writable, neteaseSong), isTrue);
-    expect(canRemoveSongFromCloudPlaylist(writable, biliSong), isFalse);
-    expect(canRemoveSongFromCloudPlaylist(season, biliSong), isFalse);
-    expect(canRemoveSongFromCloudPlaylist(local, neteaseSong), isFalse);
-  });
+      final neteaseSong = sampleSong(
+        id: 'ne-song',
+        source: SourceID.valueNetease,
+      );
+      final biliSong = sampleSong(
+        id: 'bili-song',
+        source: SourceID.valueBilibili,
+      );
+      expect(
+        canRemoveSongFromCloudPlaylist(
+          writable,
+          neteaseSong,
+          sampleSources().first,
+          samplePolicy(),
+        ),
+        isTrue,
+      );
+      expect(
+        canRemoveSongFromCloudPlaylist(
+          writable,
+          biliSong,
+          sampleSources().first,
+          samplePolicy(),
+        ),
+        isFalse,
+      );
+      expect(
+        canRemoveSongFromCloudPlaylist(
+          season,
+          biliSong,
+          sampleSources().last,
+          samplePolicy(),
+        ),
+        isFalse,
+      );
+      expect(
+        canRemoveSongFromCloudPlaylist(
+          local,
+          neteaseSong,
+          sampleSources().first,
+          samplePolicy(),
+        ),
+        isFalse,
+      );
+    },
+  );
 
   testWidgets(
     'NowPlayingBody speed pill renders 1.0x / 1.25x and PlaybackSpeedSheet sends player.speed',
@@ -213,7 +264,7 @@ void main() {
         findsOneWidget,
       );
       final rootSemantics =
-          tester.binding.pipelineOwner.semanticsOwner!.rootSemanticsNode!;
+          tester.binding.renderViews.single.owner!.semanticsOwner!.rootSemanticsNode!;
       var matchedSpeedIds = 0;
       void visitSemantics(SemanticsNode node) {
         if (node.isMergedIntoParent) return;

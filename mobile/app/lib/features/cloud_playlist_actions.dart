@@ -7,25 +7,33 @@ import '../app/icons.dart';
 import '../app/providers.dart';
 import '../app/theme.dart';
 import '../shared/playback.dart';
+import '../shared/sources.dart';
 import '../shared/zero_toast.dart';
 import 'library_actions.dart';
 import 'navigation.dart';
 import 'session.dart';
-import 'song_actions.dart';
 
 /// Whether [playlist] is a remote platform playlist whose title, contents, or
 /// lifecycle can be mutated on the remote platform.
-bool isWritableRemotePlaylist(Playlist playlist) =>
+bool isWritableRemotePlaylist(Playlist playlist, SourceInfo? source) =>
+    source != null &&
+    source.id == playlist.source &&
+    source.supportsPlaylistManage &&
     playlist.kind == PlaylistKind.valueRemote &&
     playlist.remoteId.trim().isNotEmpty &&
-    !isReadOnlyRemotePlaylist(playlist);
+    !isReadOnlyRemotePlaylist(playlist, source);
 
 /// Whether [song] can be explicitly removed from the remote platform playlist
 /// backing [playlist].
-bool canRemoveSongFromCloudPlaylist(Playlist playlist, Song song) =>
-    isWritableRemotePlaylist(playlist) &&
+bool canRemoveSongFromCloudPlaylist(
+  Playlist playlist,
+  Song song,
+  SourceInfo? source,
+  TrackPolicy? policy,
+) =>
+    isWritableRemotePlaylist(playlist, source) &&
     song.source == playlist.source &&
-    !isNetEaseProgram(song);
+    policy?.canWrite == true;
 
 enum RemotePlaylistDeleteMode { localOnly, cloudDelete, cloudUnsubscribe }
 
@@ -46,11 +54,16 @@ class _CreatePlaylistSpec {
 }
 
 /// Opens the create-playlist dialog supporting both local playlists (default)
-/// and explicit cloud playlists on NetEase / Bilibili.
+/// and any registered cloud playlist manager.
 Future<void> showCreatePlaylistFlow(BuildContext context, WidgetRef ref) async {
+  final all = await ref
+      .read(sourcesProvider.future)
+      .catchError((Object _) => const <SourceInfo>[]);
+  if (!context.mounted) return;
+  final sources = all.where((s) => s.supportsPlaylistManage).toList();
   final spec = await showDialog<_CreatePlaylistSpec>(
     context: context,
-    builder: (_) => const _CreatePlaylistDialog(),
+    builder: (_) => _CreatePlaylistDialog(sources: sources),
   );
   if (spec == null || spec.title.isEmpty || !context.mounted) return;
   await perform(
@@ -148,7 +161,7 @@ Future<void> removeSongFromCloudPlaylistFlow(
         builder: (dialogContext) => AlertDialog(
           title: Text('从云端歌单移除「${songDisplayTitle(song)}」'),
           content: Text(
-            '将同步从${sourceLabel(song.source)}的原歌单中移除此曲目。本地音频文件不受影响。',
+            '将同步从${sourceLabel(context, song.source)}的原歌单中移除此曲目。本地音频文件不受影响。',
           ),
           actions: [
             TextButton(
@@ -177,7 +190,8 @@ Future<void> removeSongFromCloudPlaylistFlow(
 }
 
 class _CreatePlaylistDialog extends StatefulWidget {
-  const _CreatePlaylistDialog();
+  const _CreatePlaylistDialog({required this.sources});
+  final List<SourceInfo> sources;
 
   @override
   State<_CreatePlaylistDialog> createState() => _CreatePlaylistDialogState();
@@ -187,7 +201,7 @@ class _CreatePlaylistDialogState extends State<_CreatePlaylistDialog> {
   final _controller = TextEditingController();
   bool _cloud = false;
   bool _localOnly = false;
-  String _source = 'netease';
+  late String _source = widget.sources.firstOrNull?.id.value ?? '';
   bool _private = false;
 
   @override
@@ -220,31 +234,32 @@ class _CreatePlaylistDialogState extends State<_CreatePlaylistDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SegmentedButton<bool>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment<bool>(
-                  value: false,
-                  label: Text(
-                    '本地歌单',
-                    key: ValueKey('create-playlist-mode-local'),
+            if (widget.sources.isNotEmpty)
+              SegmentedButton<bool>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment<bool>(
+                    value: false,
+                    label: Text(
+                      '本地歌单',
+                      key: ValueKey('create-playlist-mode-local'),
+                    ),
                   ),
-                ),
-                ButtonSegment<bool>(
-                  value: true,
-                  label: Text(
-                    '云端歌单',
-                    key: ValueKey('create-playlist-mode-cloud'),
+                  ButtonSegment<bool>(
+                    value: true,
+                    label: Text(
+                      '云端歌单',
+                      key: ValueKey('create-playlist-mode-cloud'),
+                    ),
                   ),
-                ),
-              ],
-              selected: {_cloud},
-              onSelectionChanged: (selection) {
-                if (selection.isNotEmpty) {
-                  setState(() => _cloud = selection.first);
-                }
-              },
-            ),
+                ],
+                selected: {_cloud},
+                onSelectionChanged: (selection) {
+                  if (selection.isNotEmpty) {
+                    setState(() => _cloud = selection.first);
+                  }
+                },
+              ),
             const SizedBox(height: 12),
             TextField(
               key: const Key('create-playlist-title'),
@@ -275,30 +290,11 @@ class _CreatePlaylistDialogState extends State<_CreatePlaylistDialog> {
                 ),
               ),
               const SizedBox(height: 6),
-              SegmentedButton<String>(
-                showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment<String>(
-                    value: 'netease',
-                    label: Text(
-                      '网易云音乐',
-                      key: ValueKey('create-playlist-source-netease'),
-                    ),
-                  ),
-                  ButtonSegment<String>(
-                    value: 'bilibili',
-                    label: Text(
-                      'B 站收藏夹',
-                      key: ValueKey('create-playlist-source-bilibili'),
-                    ),
-                  ),
-                ],
-                selected: {_source},
-                onSelectionChanged: (selection) {
-                  if (selection.isNotEmpty) {
-                    setState(() => _source = selection.first);
-                  }
-                },
+              PlaylistSourceChoices(
+                sources: widget.sources,
+                selected: _source,
+                onSelected: (id) => setState(() => _source = id),
+                keyPrefix: 'create-playlist-source',
               ),
               const SizedBox(height: 8),
               SwitchListTile(
@@ -358,7 +354,7 @@ class _CloudRenamePlaylistDialogState
 
   @override
   Widget build(BuildContext context) {
-    final platform = sourceLabel(widget.playlist.source);
+    final platform = sourceLabel(context, widget.playlist.source);
     return AlertDialog(
       title: const Text('重命名云端歌单'),
       content: Column(
@@ -410,8 +406,9 @@ class _RemotePlaylistDeleteDialogState
 
   @override
   Widget build(BuildContext context) {
-    final writable = isWritableRemotePlaylist(widget.playlist);
-    final platform = sourceLabel(widget.playlist.source);
+    final source = SourceScope.lookup(context, widget.playlist.source);
+    final writable = isWritableRemotePlaylist(widget.playlist, source);
+    final platform = sourceLabel(context, widget.playlist.source);
     final destructive = _mode != RemotePlaylistDeleteMode.localOnly;
     final confirmLabel = switch (_mode) {
       RemotePlaylistDeleteMode.localOnly => '确定',
@@ -466,7 +463,7 @@ class _RemotePlaylistDeleteDialogState
                   () => _mode = RemotePlaylistDeleteMode.cloudUnsubscribe,
                 ),
               ),
-            ] else
+            ] else if (source?.supportsPlaylistManage == true)
               _DeleteOptionTile(
                 tileKey: const Key('delete-mode-cloud-unsubscribe'),
                 selected: _mode == RemotePlaylistDeleteMode.cloudUnsubscribe,
@@ -629,4 +626,32 @@ class _DeleteOptionTile extends StatelessWidget {
       ),
     );
   }
+}
+
+class PlaylistSourceChoices extends StatelessWidget {
+  const PlaylistSourceChoices({
+    required this.sources,
+    required this.selected,
+    required this.onSelected,
+    required this.keyPrefix,
+    super.key,
+  });
+  final List<SourceInfo> sources;
+  final String selected;
+  final ValueChanged<String> onSelected;
+  final String keyPrefix;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 8,
+    children: [
+      for (final source in sources)
+        ChoiceChip(
+          key: ValueKey('$keyPrefix-${source.id.value}'),
+          label: Text(source.displayName),
+          selected: selected == source.id.value,
+          onSelected: (_) => onSelected(source.id.value),
+        ),
+    ],
+  );
 }

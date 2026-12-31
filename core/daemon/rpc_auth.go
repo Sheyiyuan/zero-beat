@@ -22,19 +22,29 @@ type rpcAuthAccount struct {
 }
 
 type rpcAuthSourceInfo struct {
-	ID                  string   `json:"id"`
-	Name                string   `json:"name"`
-	Mark                string   `json:"mark"`
-	Caps                []string `json:"caps"`
-	CapsMask            uint32   `json:"caps_mask"`
-	SupportsLogin       bool     `json:"supports_login"`
-	SupportsTypedSearch bool     `json:"supports_typed_search,omitempty"`
-	LoggedIn            bool     `json:"logged_in"`
-	UserID              string   `json:"user_id,omitempty"`
-	Username            string   `json:"username,omitempty"`
-	LoginAppName        string   `json:"login_app_name,omitempty"`
-	LyricName           string   `json:"lyric_name,omitempty"`
-	Aliases             []string `json:"aliases,omitempty"`
+	ID                        string                 `json:"id"`
+	Name                      string                 `json:"name"`
+	Mark                      string                 `json:"mark"`
+	Caps                      []string               `json:"caps"`
+	CapsMask                  uint32                 `json:"caps_mask"`
+	SupportsLogin             bool                   `json:"supports_login"`
+	SupportsTypedSearch       bool                   `json:"supports_typed_search,omitempty"`
+	LoggedIn                  bool                   `json:"logged_in"`
+	UserID                    string                 `json:"user_id,omitempty"`
+	Username                  string                 `json:"username,omitempty"`
+	LoginAppName              string                 `json:"login_app_name,omitempty"`
+	LyricName                 string                 `json:"lyric_name,omitempty"`
+	Aliases                   []string               `json:"aliases,omitempty"`
+	Brand                     source.BrandMeta       `json:"brand"`
+	WebLogin                  *source.WebLoginPolicy `json:"web_login,omitempty"`
+	URLHints                  []string               `json:"url_hints,omitempty"`
+	SupportsFM                bool                   `json:"supports_fm"`
+	SupportsLike              bool                   `json:"supports_like"`
+	SupportsFMTrash           bool                   `json:"supports_fm_trash"`
+	SupportsPlaylistManage    bool                   `json:"supports_playlist_manage"`
+	SupportsMultiPart         bool                   `json:"supports_multi_part"`
+	SupportsOfficialLyrics    bool                   `json:"supports_official_lyrics"`
+	NonWritableRemotePrefixes []string               `json:"non_writable_remote_prefixes,omitempty"`
 }
 
 type rpcAuthReloadResult struct {
@@ -126,28 +136,37 @@ func (d *Daemon) handleAuthSources(ctx context.Context, req control.Invocation, 
 	items := make([]rpcAuthSourceInfo, 0, len(sources))
 	for _, src := range sources {
 		user := src.User()
-		caps := sourceCapabilityNames(src.Caps())
-		_, typedSearch := src.(source.TypedSearcher)
-		info := rpcAuthSourceInfo{
-			ID:                  string(src.ID()),
-			Name:                src.Name(),
-			Mark:                src.Mark(),
-			Caps:                caps,
-			CapsMask:            uint32(src.Caps()),
-			SupportsLogin:       src.Caps().Has(source.CapAccount),
-			SupportsTypedSearch: typedSearch,
-			LoggedIn:            src.LoggedIn() || user.LoggedIn,
-			UserID:              user.ID,
-			Username:            user.Name,
-		}
+		var m source.SourceManifest
 		if reg != nil {
-			info.LoginAppName = reg.LoginAppName(src.ID())
-			info.LyricName = reg.LyricName(src.ID())
+			m = reg.Manifest(src.ID())
+		} else {
+			m = source.DefaultManifest(src)
 		}
-		if aliased, ok := src.(source.Aliased); ok {
-			info.Aliases = aliased.Aliases()
-		}
-		items = append(items, info)
+		items = append(items, rpcAuthSourceInfo{
+			ID:                        string(m.ID),
+			Name:                      m.Name,
+			Mark:                      m.Mark,
+			Caps:                      m.CapNames,
+			CapsMask:                  uint32(m.Caps),
+			SupportsLogin:             m.Caps.Has(source.CapAccount),
+			SupportsTypedSearch:       m.SupportsTypedSearch,
+			LoggedIn:                  src.LoggedIn() || user.LoggedIn,
+			UserID:                    user.ID,
+			Username:                  user.Name,
+			LoginAppName:              m.LoginAppName,
+			LyricName:                 m.LyricName,
+			Aliases:                   m.Aliases,
+			Brand:                     m.Brand,
+			WebLogin:                  m.WebLogin,
+			URLHints:                  m.URLHints,
+			SupportsFM:                m.SupportsFM,
+			SupportsLike:              m.SupportsLike,
+			SupportsFMTrash:           m.SupportsFMTrash,
+			SupportsPlaylistManage:    m.SupportsPlaylistManage,
+			SupportsMultiPart:         m.SupportsMultiPart,
+			SupportsOfficialLyrics:    m.SupportsOfficialLyrics,
+			NonWritableRemotePrefixes: m.NonWritableRemotePrefixes,
+		})
 	}
 	req.Respond(map[string]any{"sources": items}, nil)
 }
@@ -339,31 +358,4 @@ func authRPCError(err error) *control.RPCError {
 		return control.InvalidParams("指定音源不支持登录操作")
 	}
 	return control.Failed(err)
-}
-
-func sourceCapabilityNames(caps source.Capability) []string {
-	known := []struct {
-		bit  source.Capability
-		name string
-	}{
-		{source.CapSearch, "search"},
-		{source.CapMultiPart, "multi_part"},
-		{source.CapRemotePlaylists, "remote_playlists"},
-		{source.CapOfficialLyrics, "official_lyrics"},
-		{source.CapQualitySelect, "quality_select"},
-		{source.CapLossless, "lossless"},
-		{source.CapDailyRecommendations, "daily_recommendations"},
-		{source.CapPlaylistWrite, "playlist_write"},
-		{source.CapAccount, "account"},
-		{source.CapComments, "comments"},
-		{source.CapRelated, "related"},
-		{source.CapBrowse, "browse"},
-	}
-	names := make([]string, 0, len(known))
-	for _, item := range known {
-		if caps.Has(item.bit) {
-			names = append(names, item.name)
-		}
-	}
-	return names
 }

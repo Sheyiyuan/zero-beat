@@ -166,7 +166,10 @@ class _CommentCard extends StatelessWidget {
           children: [
             GestureDetector(
               onTap: comment.authorRef != null ? openAuthor : null,
-              child: _CommentAvatar(avatar: comment.avatar),
+              child: _CommentAvatar(
+                source: comment.authorRef?.source,
+                avatar: comment.avatar,
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -356,14 +359,15 @@ class _CommentCard extends StatelessWidget {
 }
 
 class _CommentAvatar extends StatelessWidget {
-  const _CommentAvatar({required this.avatar});
+  const _CommentAvatar({required this.avatar, required this.source});
+  final SourceID? source;
 
   final String avatar;
 
   @override
   Widget build(BuildContext context) {
     if (avatar.trim().isNotEmpty) {
-      return CoverArt(cover: avatar, size: 32, radius: 16);
+      return CoverArt(source: source, cover: avatar, size: 32, radius: 16);
     }
     return Container(
       width: 32,

@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:zero_beat_core/zero_beat_core.dart';
 
 import '../app/theme.dart';
+import 'sources.dart';
 
-/// Official monochrome marks for Bilibili and NetEase Cloud Music.
-///
-/// The SVG files are the single-color brand paths. Color is applied here so
-/// the same asset works on light and dark surfaces.
 class BrandMark extends StatelessWidget {
   const BrandMark({
     required this.source,
@@ -21,35 +20,74 @@ class BrandMark extends StatelessWidget {
   final Color? color;
   final bool excludeFromSemantics;
 
-  static const assets = <String, String>{
-    'bilibili': 'assets/brands/bilibili.svg',
-    'netease': 'assets/brands/netease.svg',
-  };
+  static final _assets = AssetManifest.loadFromAssetBundle(
+    rootBundle,
+  ).then((manifest) => manifest.listAssets().toSet());
 
-  static const colors = <String, Color>{
-    'bilibili': Color(0xFFFB7299),
-    'netease': Color(0xFFD43C33),
-  };
-
-  static bool supports(String source) => assets.containsKey(source);
+  static Color? accent(BuildContext context, String source) {
+    final hex =
+        SourceScope.lookup(context, SourceID(source))?.brand.accentHex ?? '';
+    if (!RegExp(r'^#?[0-9a-fA-F]{6}$').hasMatch(hex)) return null;
+    return Color(0xff000000 | int.parse(hex.replaceFirst('#', ''), radix: 16));
+  }
 
   @override
   Widget build(BuildContext context) {
-    final asset = assets[source];
-    if (asset == null) return SizedBox.square(dimension: size);
-    final tint =
-        color ??
-        colors[source] ??
-        IconTheme.of(context).color ??
-        context.zero.text;
-    return SvgPicture.asset(
-      asset,
-      width: size,
-      height: size,
-      fit: BoxFit.contain,
-      colorFilter: ColorFilter.mode(tint, BlendMode.srcIn),
-      excludeFromSemantics: excludeFromSemantics,
-      semanticsLabel: source == 'bilibili' ? '哔哩哔哩' : '网易云音乐',
+    final info = SourceScope.lookup(context, SourceID(source));
+    final brand = info?.brand;
+    final tint = color ?? accent(context, source) ?? context.zero.accent;
+    final filter = ColorFilter.mode(tint, BlendMode.srcIn);
+    final badge = [
+      brand?.badgeText,
+      info?.mark,
+      source.characters.take(1).toString(),
+      '?',
+    ].whereType<String>().firstWhere((s) => s.trim().isNotEmpty);
+    Widget fallback() => DecoratedBox(
+      decoration: BoxDecoration(
+        color: tint.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(size * 0.22),
+      ),
+      child: Padding(
+        padding: EdgeInsets.all(size * 0.09),
+        child: FittedBox(
+          child: Text(
+            badge,
+            style: TextStyle(color: tint, fontWeight: FontWeight.w700),
+          ),
+        ),
+      ),
+    );
+
+    Widget inline() => brand == null || brand.iconSvg.trim().isEmpty
+        ? fallback()
+        : SvgPicture.string(
+            brand.iconSvg,
+            colorFilter: filter,
+            errorBuilder: (_, _, _) => fallback(),
+          );
+
+    final key = brand?.iconKey ?? '';
+    final path = 'assets/brands/$key.svg';
+    return Semantics(
+      excludeSemantics: true,
+      label: excludeFromSemantics ? null : info?.displayName ?? source,
+      child: SizedBox.square(
+        dimension: size,
+        child: !RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(key)
+            ? inline()
+            : FutureBuilder<Set<String>>(
+                future: _assets,
+                builder: (context, assets) =>
+                    assets.data?.contains(path) == true
+                    ? SvgPicture.asset(
+                        path,
+                        colorFilter: filter,
+                        errorBuilder: (_, _, _) => inline(),
+                      )
+                    : inline(),
+              ),
+      ),
     );
   }
 }

@@ -12,6 +12,7 @@ import (
 var Types = []reflect.Type{
 	reflect.TypeFor[Archive](), reflect.TypeFor[LoginQR](), reflect.TypeFor[LoginPoll](), reflect.TypeFor[BatchFailure](), reflect.TypeFor[BatchResult](), reflect.TypeFor[GUISettings](), reflect.TypeFor[DownloadTask](), reflect.TypeFor[Work](), reflect.TypeFor[SyncConflict](), reflect.TypeFor[SyncConflictList](),
 	reflect.TypeFor[Clip](), reflect.TypeFor[Preferences](), reflect.TypeFor[Download](), reflect.TypeFor[DownloadEntry](), reflect.TypeFor[DownloadProgress](), reflect.TypeFor[DownloadResult](), reflect.TypeFor[LyricBinding](), reflect.TypeFor[SongAnnotation](), reflect.TypeFor[LyricsResult](), reflect.TypeFor[LyricCandidate](), reflect.TypeFor[LyricPreview](), reflect.TypeFor[SearchResult](), reflect.TypeFor[LibraryScan](),
+	reflect.TypeFor[BrandMeta](), reflect.TypeFor[WebLoginPolicy](), reflect.TypeFor[ExternalLink](), reflect.TypeFor[LyricProviderInfo](), reflect.TypeFor[TrackPolicy](),
 	reflect.TypeFor[SourceCapabilities](), reflect.TypeFor[SourceInfo](), reflect.TypeFor[User](),
 	reflect.TypeFor[TrackRef](), reflect.TypeFor[Track](), reflect.TypeFor[Song](), reflect.TypeFor[Candidate](), reflect.TypeFor[SearchPage](), reflect.TypeFor[TypedSearchPage](), reflect.TypeFor[RelatedPage](),
 	reflect.TypeFor[Playlist](), reflect.TypeFor[RemotePlaylist](), reflect.TypeFor[QueueSnapshot](), reflect.TypeFor[PlaybackSnapshot](), reflect.TypeFor[StreamInfo](), reflect.TypeFor[EngineStream](), reflect.TypeFor[LyricWord](), reflect.TypeFor[LyricLine](),

@@ -166,10 +166,11 @@ void main() {
       scanStatus: '',
       hasScanError: false,
     );
-    expect(isReadOnlyRemotePlaylist(remote('season:10:20')), isTrue);
-    expect(isReadOnlyRemotePlaylist(remote('series:10:30')), isTrue);
-    expect(isReadOnlyRemotePlaylist(remote('watchlater')), isTrue);
-    expect(isReadOnlyRemotePlaylist(remote('99999')), isFalse);
+    final source = sampleSources().last;
+    expect(isReadOnlyRemotePlaylist(remote('season:10:20'), source), isTrue);
+    expect(isReadOnlyRemotePlaylist(remote('series:10:30'), source), isTrue);
+    expect(isReadOnlyRemotePlaylist(remote('watchlater'), source), isTrue);
+    expect(isReadOnlyRemotePlaylist(remote('99999'), source), isFalse);
   });
 
   testWidgets(

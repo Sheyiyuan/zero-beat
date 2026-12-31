@@ -2,23 +2,23 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
-import '../app/icons.dart';
-import '../app/semantics_ids.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
+import '../app/icons.dart';
 import '../app/providers.dart';
+import '../app/semantics_ids.dart';
 import '../app/theme.dart';
 import '../platform/storage.dart';
 import '../shared/song_tile.dart';
+import '../shared/sources.dart';
 import '../shared/zero_toast.dart';
 import 'accounts_page.dart';
 import 'cloud_playlist_actions.dart';
 import 'folder_scan.dart';
 import 'navigation.dart';
 import 'session.dart';
-import 'song_actions.dart';
 import 'tag_filter_page.dart';
 
 part 'library_playlist_widgets.dart';
@@ -26,13 +26,18 @@ part 'library_feature_bodies.dart';
 
 /// Whether [p] is a read-only imported browse/daily/collection/watch-later
 /// remote playlist that cannot accept newly added tracks.
-bool isReadOnlyRemotePlaylist(Playlist p) =>
-    p.kind == PlaylistKind.valueRemote &&
-    (p.remoteId == 'daily' ||
-        p.remoteId.startsWith('browse:') ||
-        p.remoteId.startsWith('season:') ||
-        p.remoteId.startsWith('series:') ||
-        p.remoteId == 'watchlater');
+bool isReadOnlyRemotePlaylist(Playlist p, SourceInfo? source) {
+  if (p.kind != PlaylistKind.valueRemote) return false;
+  final id = p.remoteId.trim();
+  return id.isEmpty ||
+      id == 'daily' ||
+      id.startsWith('browse:') ||
+      source == null ||
+      source.id != p.source ||
+      source.nonWritableRemotePrefixes.any(
+        (prefix) => prefix.isNotEmpty && id.startsWith(prefix),
+      );
+}
 
 Future<BatchResult?> addSongs(
   BuildContext context,
@@ -42,14 +47,37 @@ Future<BatchResult?> addSongs(
 }) async {
   final list = await api.playlists();
   if (!context.mounted) return null;
-  final showBilibiliCloud = songs.any(
-    (s) => s.source == SourceID.valueBilibili,
-  );
-  final showNeteaseCloud = songs.any(
-    (s) => s.source == SourceID.valueNetease && !isNetEaseProgram(s),
+  final sources = await ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(sourcesProvider.future).catchError((Object _) => const <SourceInfo>[]);
+  final refs = [
+    for (final song in songs)
+      if (song.remoteId.trim().isNotEmpty &&
+          sources.lookup(song.source)?.has('playlist_write') == true)
+        songRef(song),
+  ];
+  final policies = refs.isEmpty
+      ? const <TrackPolicy>[]
+      : await api
+            .trackPolicies(refs)
+            .catchError((Object _) => const <TrackPolicy>[]);
+  if (!context.mounted) return null;
+  final writable = {
+    for (var i = 0; i < policies.length && i < refs.length; i++)
+      if (policies[i].canWrite) refs[i].source,
+  };
+  final cloudSources = sources.where(
+    (s) =>
+        s.has('playlist_write') &&
+        (writable.contains(s.id) || (songs.isEmpty && playlistId.isNotEmpty)),
   );
   final targetPlaylists = list.playlists.where(
-    (p) => p.kind.value != 'folder' && !isReadOnlyRemotePlaylist(p),
+    (p) =>
+        p.kind != PlaylistKind.valueFolder &&
+        (p.kind != PlaylistKind.valueRemote ||
+            (cloudSources.any((s) => s.id == p.source) &&
+                !isReadOnlyRemotePlaylist(p, sources.lookup(p.source)))),
   );
   final choice = await showModalBottomSheet<String>(
     context: context,
@@ -59,17 +87,12 @@ Future<BatchResult?> addSongs(
         shrinkWrap: true,
         children: [
           const ListTile(title: Text('加入歌单')),
-          if (showBilibiliCloud)
+          for (final source in cloudSources)
             ListTile(
-              title: const Text('哔哩哔哩收藏夹'),
-              subtitle: const Text('只能添加同一平台的内容，电台节目不能加入歌曲歌单。'),
-              onTap: () => Navigator.pop(context, 'cloud-source:bilibili'),
-            ),
-          if (showNeteaseCloud)
-            ListTile(
-              title: const Text('网易云歌单'),
-              subtitle: const Text('只能添加同一平台的内容，电台节目不能加入歌曲歌单。'),
-              onTap: () => Navigator.pop(context, 'cloud-source:netease'),
+              title: Text('${source.displayName}歌单'),
+              subtitle: const Text('只能添加同一平台支持的曲目。'),
+              onTap: () =>
+                  Navigator.pop(context, 'cloud-source:${source.id.value}'),
             ),
           for (final p in targetPlaylists)
             ListTile(
@@ -91,7 +114,10 @@ Future<BatchResult?> addSongs(
   String target = choice;
   if (choice.startsWith('cloud-source:')) {
     final source = choice.substring('cloud-source:'.length);
-    final remote = await api.remotePlaylists(source, write: true);
+    final remote = (await api.remotePlaylists(
+      source,
+      write: true,
+    )).where((p) => !p.readOnly).toList();
     if (!context.mounted) return null;
     final selected = await showModalBottomSheet<RemotePlaylist>(
       context: context,
@@ -169,6 +195,7 @@ String playlistMeta(Playlist playlist) {
 
 List<PlaylistAction> playlistActionsFor(
   Playlist playlist, {
+  SourceInfo? source,
   bool includeManage = false,
 }) => [
   const PlaylistAction(id: 'play', label: '播放歌单', icon: AppIcons.play),
@@ -191,7 +218,7 @@ List<PlaylistAction> playlistActionsFor(
   ),
   if (playlist.kind.value != 'remote')
     const PlaylistAction(id: 'rename', label: '重命名', icon: AppIcons.edit),
-  if (isWritableRemotePlaylist(playlist))
+  if (isWritableRemotePlaylist(playlist, source))
     const PlaylistAction(
       id: 'cloud_rename',
       label: '重命名云端歌单（同步平台）',
@@ -379,6 +406,7 @@ Future<void> showPlaylistMenu(
 }) async {
   final actions = playlistActionsFor(
     playlist,
+    source: ref.read(sourceListProvider).lookup(playlist.source),
     includeManage: onOpenManage != null,
   );
   final action = await showModalBottomSheet<String>(

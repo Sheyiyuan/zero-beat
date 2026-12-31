@@ -145,6 +145,24 @@ func (f *Features) SourceInfos(ctx context.Context) ([]source.Source, error) {
 	return feature(f, ctx, func(context.Context) ([]source.Source, error) { return f.s.svc.Sources().All(), nil })
 }
 
+// SourceManifests 按注册顺序返回各端可直接使用的公开音源清单。
+func (f *Features) SourceManifests(ctx context.Context) ([]source.SourceManifest, error) {
+	return feature(f, ctx, func(context.Context) ([]source.SourceManifest, error) {
+		return f.s.svc.Sources().Manifests(), nil
+	})
+}
+
+// OpenTrackLink 只生成返回来源的链接，由客户端选择浏览器或平台应用。
+func (f *Features) OpenTrackLink(ctx context.Context, ref source.Ref, positionSec int) (source.ExternalLink, error) {
+	return feature(f, ctx, func(context.Context) (source.ExternalLink, error) {
+		link, ok := f.s.svc.Sources().OpenTrackLink(ref, positionSec)
+		if !ok {
+			return source.ExternalLink{}, ErrUnsupported
+		}
+		return link, nil
+	})
+}
+
 func (f *Features) Comments(ctx context.Context, ref source.Ref, page int) (source.CommentPage, error) {
 	return feature(f, ctx, func(ctx context.Context) (source.CommentPage, error) {
 		src := f.s.svc.Sources().Get(ref.Source)
@@ -172,7 +190,7 @@ func (f *Features) Related(ctx context.Context, ref source.Ref) ([]source.Candid
 	return feature(f, ctx, func(ctx context.Context) ([]source.Candidate, error) {
 		src := f.s.svc.Sources().Get(ref.Source)
 		r, ok := src.(source.RelatedRecommender)
-		if !ok || !src.Caps().Has(source.CapRelated) {
+		if !ok || !src.Caps().Has(source.CapRelated) || !f.s.svc.Sources().SupportsRelated(ref) {
 			return nil, ErrUnsupported
 		}
 		return r.Related(ctx, ref)
@@ -185,6 +203,9 @@ func (f *Features) Browse(ctx context.Context, ref source.BrowseRef, page int) (
 		r, ok := src.(source.Browser)
 		if !ok || !src.Caps().Has(source.CapBrowse) {
 			return source.BrowsePage{}, ErrUnsupported
+		}
+		if err := f.s.svc.Sources().ValidateBrowseRef(ref); err != nil {
+			return source.BrowsePage{}, err
 		}
 		return r.Browse(ctx, ref, max(1, page))
 	})

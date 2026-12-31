@@ -133,14 +133,11 @@ func (m *Model) openAddSongsPicker(songs []store.Song) tea.Cmd {
 	p.items = m.preferCurrentTarget(p.items)
 	p.normalize()
 
-	var cmd tea.Cmd
-	if srcID := source.ID(p.commonSource()); srcID != "" && !hasNetEaseProgram(prepared) {
-		if m.sourceLoggedIn(srcID) && m.sourceCaps(srcID).Has(source.CapPlaylistWrite) {
-			p.remoteBusy = true
-			cmd = m.loadTargetRemotesCmd(srcID)
-		}
+	if id := m.writablePickerSource(); id != "" {
+		p.remoteBusy = true
+		return m.loadTargetRemotesCmd(id)
 	}
-	return cmd
+	return nil
 }
 
 // openMergePicker 把当前选中的歌单以「引用」方式加入另一个混合歌单。
@@ -199,15 +196,22 @@ func requiresLocalOnly(songs []store.Song) bool {
 	return false
 }
 
-// hasNetEaseProgram 判断这批曲目里是否包含网易云电台/播客声音节目。
-// 网易云云端歌单不支持加入电台节目，选择器应自动隐藏网易云云端歌单。
-func hasNetEaseProgram(songs []store.Song) bool {
-	for _, song := range songs {
-		if isNetEaseProgram(song) {
-			return true
+// 只有同一音源的全部曲目都可写时才提供云端目标。
+func (m *Model) writablePickerSource() source.ID {
+	if m.picker == nil {
+		return ""
+	}
+	id := source.ID(m.picker.commonSource())
+	info, ok := m.sourceInfo(id)
+	if !ok || !info.CapsMask.Has(source.CapPlaylistWrite) || (info.SupportsLogin && !m.sourceLoggedIn(id)) {
+		return ""
+	}
+	for _, song := range m.picker.songsForAdd() {
+		if !m.canWriteTrack(song) {
+			return ""
 		}
 	}
-	return false
+	return id
 }
 
 func (m *Model) localTargets(mergeOnly bool, excludeID string) []playlistTarget {
@@ -245,10 +249,9 @@ func (m *Model) localTargets(mergeOnly bool, excludeID string) []playlistTarget 
 	}
 	out = append(out, playlistTarget{Title: createLabel, Create: true})
 	// 已导入的远端歌单也能直接写云端，先放进来；未导入的等异步列表补齐。
-	songSource := source.ID(m.pickerSongSource())
-	writableCloud := songSource != "" && m.sourceLoggedIn(songSource) && m.sourceCaps(songSource).Has(source.CapPlaylistWrite) && !hasNetEaseProgram(m.pickerSongs())
+	songSource := m.writablePickerSource()
 	for _, p := range m.playlists {
-		if !writableCloud || p.Kind != "remote" || p.RemoteID == "" || app.IsNonWritableRemoteID(p.RemoteID) || p.Source != string(songSource) {
+		if songSource == "" || p.Source != string(songSource) || !m.isWritableCloudPlaylist(p) {
 			continue
 		}
 		out = append(out, playlistTarget{
@@ -263,13 +266,6 @@ func (m *Model) localTargets(mergeOnly bool, excludeID string) []playlistTarget 
 	}
 	sortTargetsCreateLast(out)
 	return out
-}
-
-func (m *Model) pickerSongSource() string {
-	if m.picker != nil {
-		return m.picker.commonSource()
-	}
-	return ""
 }
 
 func (m *Model) preferCurrentTarget(items []playlistTarget) []playlistTarget {

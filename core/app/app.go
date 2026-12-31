@@ -12,6 +12,7 @@ import (
 
 	"github.com/sheyiyuan/zero-beat/core/cover"
 	"github.com/sheyiyuan/zero-beat/core/lrclib"
+	"github.com/sheyiyuan/zero-beat/core/lyrics"
 	"github.com/sheyiyuan/zero-beat/core/netguard"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
@@ -19,21 +20,22 @@ import (
 
 // Service 是一组无界面依赖的业务操作。它是轻量的，可以在每个 tea.Cmd 里新建。
 type Service struct {
-	dataDir     string
-	downloadDir string
-	sources     *source.Registry
-	store       *store.Store
-	lrclib      *lrclib.Client
-	partsSF     netguard.FlightGroup
-	backfill    partsBackfiller
-	likedCache  likedIDsCache
-	activityMu  sync.RWMutex
-	activity    *ActivityRecorder
+	dataDir        string
+	downloadDir    string
+	sources        *source.Registry
+	store          *store.Store
+	lrclib         *lrclib.Client
+	partsSF        netguard.FlightGroup
+	backfill       partsBackfiller
+	likedCache     likedIDsCache
+	activityMu     sync.RWMutex
+	activity       *ActivityRecorder
+	lyricProviders *lyrics.Registry
 }
 
 // New 构造业务服务；st 与 lrc 可以为 nil（测试或纯搜索场景）。
 func New(sources *source.Registry, st *store.Store, lrc *lrclib.Client) *Service {
-	return &Service{sources: sources, store: st, lrclib: lrc}
+	return &Service{sources: sources, store: st, lrclib: lrc, lyricProviders: lyrics.NewRegistry()}
 }
 
 // SetDirectories configures per-runtime paths before the service is shared.
@@ -42,7 +44,12 @@ func (s *Service) SetDirectories(dataDir, downloadDir string) {
 }
 
 // Sources 返回注册表。
-func (s *Service) Sources() *source.Registry { return s.sources }
+func (s *Service) Sources() *source.Registry {
+	if s == nil {
+		return nil
+	}
+	return s.sources
+}
 
 // Store 返回存储层。
 func (s *Service) Store() *store.Store { return s.store }
@@ -342,14 +349,7 @@ func (s *Service) CoverPath(ctx context.Context, song store.Song) (string, error
 	if song.Cover == "" {
 		return "", fmt.Errorf("没有封面")
 	}
-	var headers map[string]string
-	if s.sources != nil {
-		if src := s.sources.GetString(song.Source); src != nil {
-			if h, ok := src.(source.CoverHeadersProvider); ok {
-				headers = h.CoverHeaders()
-			}
-		}
-	}
+	headers := s.sources.CoverHeaders(source.ID(song.Source), song.Cover)
 	return cover.Fetch(ctx, song.Cover, headers)
 }
 

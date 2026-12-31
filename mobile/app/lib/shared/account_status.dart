@@ -1,14 +1,5 @@
-import 'playback.dart' show accountLabel;
-
-/// The full Chinese name for a source. Cores may report a short display name
-/// (for example "B站"), but the account screens always show the same complete
-/// name for known sources so the mine page and the account list agree.
-String accountDisplayName(String id, [String name = '']) {
-  final known = accountLabel(id);
-  if (known != id) return known;
-  if (name.isNotEmpty) return name;
-  return id;
-}
+String accountDisplayName(String id, [String name = '']) =>
+    name.trim().isEmpty ? id : name;
 
 /// Detailed login state used by the account list.
 String accountLoginStatus({

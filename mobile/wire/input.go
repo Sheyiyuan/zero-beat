@@ -27,12 +27,15 @@ func (v TrackRef) Core() (source.Ref, error) {
 	return source.Ref{Source: source.ID(v.Source), ExternalID: v.ExternalID, Page: v.Page, CID: cid}, nil
 }
 func (v BrowseRef) Core() (source.BrowseRef, error) {
+	return v.CoreFor(nil)
+}
+func (v BrowseRef) CoreFor(reg *source.Registry) (source.BrowseRef, error) {
 	ref := source.BrowseRef{
 		Source: source.ID(v.Source),
 		Kind:   source.BrowseKind(v.Kind),
 		ID:     strings.TrimSpace(v.ID),
 	}
-	if err := source.ValidateBrowseRef(ref); err != nil {
+	if err := reg.ValidateBrowseRef(ref); err != nil {
 		return source.BrowseRef{}, err
 	}
 	return ref, nil

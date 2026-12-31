@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
+import 'package:zero_beat_core/zero_beat_core.dart' show Song;
+
 import 'swipe_to_skip.dart';
 
 /// Builds one cover for a swipe card; [size] is the square edge length.
 typedef TrackCoverBuilder =
-    Widget Function(BuildContext context, String cover, double size);
+    Widget Function(BuildContext context, Song? song, double size);
 
 /// Full-bleed cover carousel used by the now-playing screen.
 ///
@@ -56,7 +58,7 @@ class TrackSwipeCard extends StatelessWidget {
                   size: size,
                   opacity: progress > 0 ? reveal : 0,
                   scale: neighborScale,
-                  child: coverBuilder(context, frame.previous!.cover, size),
+                  child: coverBuilder(context, frame.previous, size),
                 ),
               if (frame.next != null)
                 _cover(
@@ -66,7 +68,7 @@ class TrackSwipeCard extends StatelessWidget {
                   size: size,
                   opacity: progress < 0 ? reveal : 0,
                   scale: neighborScale,
-                  child: coverBuilder(context, frame.next!.cover, size),
+                  child: coverBuilder(context, frame.next, size),
                 ),
               _cover(
                 key: const Key('now-playing-current-cover'),
@@ -77,7 +79,7 @@ class TrackSwipeCard extends StatelessWidget {
                 size: size,
                 opacity: currentOpacity,
                 scale: currentScale,
-                child: coverBuilder(context, frame.current?.cover ?? '', size),
+                child: coverBuilder(context, frame.current, size),
               ),
             ],
           );

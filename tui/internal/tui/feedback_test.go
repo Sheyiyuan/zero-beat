@@ -469,7 +469,13 @@ func TestFeedbackContextMenusPaletteAndHelp(t *testing.T) {
 		t.Fatalf("B 站曲目歌词菜单不应含红心或 FM 不喜欢: %v", labels)
 	}
 
-	// 7. 命令面板与帮助页文案
+	// 7. 仅支持反馈的曲目显示命令面板操作。
+	for _, it := range m.paletteItems() {
+		if it.action == palLikeTrack || it.action == palFMTrash {
+			t.Fatalf("不支持反馈的曲目不应显示 %q", it.label)
+		}
+	}
+	m.current = &neSong
 	palLabels := make([]string, 0)
 	for _, it := range m.paletteItems() {
 		palLabels = append(palLabels, it.label)

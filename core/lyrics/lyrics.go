@@ -27,6 +27,30 @@ type Line struct {
 	Words       []Word
 }
 
+// HasWords 判断是否有逐字时间轴，允许开头有无逐字信息的制作人员行。
+func HasWords(lines []Line) bool {
+	for _, line := range lines {
+		if len(line.Words) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// Parse 优先解析 LRC，缺少有效时间轴时保留纯文本中的非空行。
+func Parse(synced, plain string) []Line {
+	if lines := ParseLRC(synced); len(lines) > 0 {
+		return lines
+	}
+	var lines []Line
+	for raw := range strings.SplitSeq(normalizeText(plain), "\n") {
+		if text := strings.TrimSpace(raw); text != "" {
+			lines = append(lines, Line{Text: text})
+		}
+	}
+	return lines
+}
+
 var lrcTag = regexp.MustCompile(`\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]`)
 
 // ParseLRC 解析 LRC 文本，按时间升序返回。

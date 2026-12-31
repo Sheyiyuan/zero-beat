@@ -1,6 +1,7 @@
 package dev.sheyiyuan.zero_beat_gui
 
 import android.webkit.CookieManager
+import java.net.URI
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 
@@ -10,24 +11,14 @@ import io.flutter.plugin.common.MethodChannel
  */
 object WebLoginCookies {
     private const val channelName = "zero_beat/web_login"
-    private val hosts = setOf(
-        "music.163.com",
-        "y.music.163.com",
-        "interface.music.163.com",
-        "interface3.music.163.com",
-        "163.com",
-        "bilibili.com",
-        "www.bilibili.com",
-        "m.bilibili.com",
-        "passport.bilibili.com",
-    )
-
     fun register(messenger: BinaryMessenger) {
         MethodChannel(messenger, channelName).setMethodCallHandler { call, result ->
             when (call.method) {
                 "read" -> {
                     val urls = call.argument<List<String>>("urls").orEmpty()
-                    result.success(read(urls))
+                    val domains = call.argument<List<String>>("allowedDomains").orEmpty()
+                    val names = call.argument<List<String>>("allowedCookies").orEmpty()
+                    result.success(read(urls, domains, names))
                 }
                 "clear" -> CookieManager.getInstance().removeAllCookies {
                     CookieManager.getInstance().flush()
@@ -38,12 +29,12 @@ object WebLoginCookies {
         }
     }
 
-    private fun read(urls: List<String>): Map<String, String> {
+    private fun read(urls: List<String>, domains: List<String>, names: List<String>): Map<String, String> {
         val manager = CookieManager.getInstance()
         manager.flush()
         val merged = linkedMapOf<String, String>()
         for (url in urls) {
-            if (!allowed(url)) continue
+            if (!allowed(url, domains)) continue
             val header = manager.getCookie(url).orEmpty()
             for (part in header.split(';')) {
                 val item = part.trim()
@@ -51,16 +42,19 @@ object WebLoginCookies {
                 if (eq <= 0) continue
                 val name = item.substring(0, eq).trim()
                 val value = item.substring(eq + 1).trim()
-                if (name.isNotEmpty() && value.isNotEmpty()) merged[name] = value
+                if (name in names && value.isNotEmpty()) merged[name] = value
             }
         }
         return merged
     }
 
-    private fun allowed(url: String): Boolean {
-        if (!url.startsWith("https://")) return false
-        val host = url.removePrefix("https://").substringBefore('/').substringBefore(':').lowercase()
-        if (host in hosts) return true
-        return hosts.any { host == it || host.endsWith(".$it") }
+    private fun allowed(url: String, domains: List<String>): Boolean {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        if (uri.scheme != "https" || uri.rawUserInfo != null) return false
+        val host = uri.host?.lowercase() ?: return false
+        return domains.any {
+            val root = it.trim().lowercase()
+            root.isNotEmpty() && (host == root || host.endsWith(".$root"))
+        }
     }
 }

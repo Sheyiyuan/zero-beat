@@ -53,7 +53,7 @@ var queryMethods = []string{
 	"library.playlists", "library.songs", "library.song.get", "library.refs", "library.remote",
 	"library.playlist.manage", "library.video_parts",
 	"library.lyrics.get", "library.tags.get", "library.tags.untagged", "library.tags.list", "library.alias.get",
-	"lyrics.get", "lyrics.candidates", "lyrics.preview",
+	"lyrics.get", "lyrics.candidates", "lyrics.preview", "lyrics.providers",
 	"clip.get",
 	"download.list", "download.tasks",
 	"sync.status", "sync.conflicts", "sync.conflict_version", "sync.archives", "sync.archive_text",

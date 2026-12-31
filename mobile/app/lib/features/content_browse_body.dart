@@ -197,7 +197,9 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
         if (e.track != null) songFromTrack(e.track!),
     ];
     final hasTracks = allPageSongs.isNotEmpty;
-    final isFm = widget.ref.kind == BrowseKind.valueFm;
+    final source = ref.watch(sourceListProvider).lookup(widget.ref.source);
+    final isFm =
+        widget.ref.kind == BrowseKind.valueFm && source?.supportsFm == true;
     final playlists = ref.watch(libraryProvider.select((s) => s.playlists));
     final alreadyImported = _isBrowseImported(playlists, widget.ref);
     final showActions = isFm || hasTracks || _importable;
@@ -242,7 +244,12 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             if (_cover.isNotEmpty) ...[
-                              CoverArt(cover: _cover, size: 72, radius: 14),
+                              CoverArt(
+                                source: widget.ref.source,
+                                cover: _cover,
+                                size: 72,
+                                radius: 14,
+                              ),
                               const SizedBox(width: 14),
                             ],
                             Expanded(
@@ -369,7 +376,7 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
                         song: song,
                         partCount: e.track!.partCount,
                         queue: allPageSongs,
-                        extra: isFm
+                        extra: isFm && source?.supportsFmTrash == true
                             ? const [
                                 SongAction(
                                   id: 'fm_trash',
@@ -411,7 +418,12 @@ class _BrowseBodyState extends ConsumerState<BrowseBody> {
                 else if (e.ref != null)
                   ListTile(
                     leading: e.cover.isNotEmpty
-                        ? CoverArt(cover: e.cover, size: 48, radius: 10)
+                        ? CoverArt(
+                            source: e.ref?.source,
+                            cover: e.cover,
+                            size: 48,
+                            radius: 10,
+                          )
                         : Container(
                             width: 48,
                             height: 48,
@@ -486,7 +498,12 @@ class BrowseRootsBody extends ConsumerWidget {
               for (final e in data.entries)
                 ListTile(
                   leading: e.cover.isNotEmpty
-                      ? CoverArt(cover: e.cover, size: 40, radius: 10)
+                      ? CoverArt(
+                          source: e.ref?.source,
+                          cover: e.cover,
+                          size: 40,
+                          radius: 10,
+                        )
                       : Container(
                           width: 40,
                           height: 40,
@@ -495,9 +512,9 @@ class BrowseRootsBody extends ConsumerWidget {
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: Center(
-                            child: e.ref != null &&
-                                    e.ref!.kind == BrowseKind.valueRadios &&
-                                    BrandMark.supports(e.ref!.source.value)
+                            child:
+                                e.ref != null &&
+                                    e.ref!.kind == BrowseKind.valueRadios
                                 ? Icon(
                                     AppIcons.podcast,
                                     size: 20,
@@ -527,8 +544,7 @@ class BrowseRootsBody extends ConsumerWidget {
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (e.ref != null &&
-                          BrandMark.supports(e.ref!.source.value)) ...[
+                      if (e.ref != null) ...[
                         BrandMark(
                           source: e.ref!.source.value,
                           size: 16,

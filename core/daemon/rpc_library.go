@@ -169,6 +169,8 @@ type rpcLibraryParams struct {
 	Query       string             `json:"query"`
 	Keyword     string             `json:"keyword"`
 	Text        string             `json:"text"`
+	TrackRef    *rpcTrackRef       `json:"track_ref"`
+	PositionSec int                `json:"position_sec"`
 	Page        int                `json:"page"`
 	Offset      int                `json:"offset"`
 	Limit       int                `json:"limit"`
@@ -225,7 +227,7 @@ func (d *Daemon) handleLibraryRPC(req control.Invocation) {
 		req.Respond(nil, control.Failed(errors.New("没有可用的曲库存储")))
 		return
 	}
-	if err := validateLibraryRPC(req.Method, p); err != nil {
+	if err := validateLibraryRPC(req.Method, p, svc.Sources()); err != nil {
 		req.Respond(nil, err)
 		return
 	}
@@ -242,6 +244,20 @@ func (d *Daemon) handleLibraryRPC(req control.Invocation) {
 		res, rpcErr := d.playRPCBatch(ctx, p.Action, p.PlaylistID, songs, p.RandomStart)
 		req.Respond(res, rpcErr)
 	case "source.open_link":
+		if p.TrackRef != nil {
+			song, rpcErr := d.lookupRPCSong("", p.TrackRef)
+			if rpcErr != nil {
+				req.Respond(nil, rpcErr)
+				return
+			}
+			link, err := d.session.Features().OpenTrackLink(ctx, app.RefFromSong(song), p.PositionSec)
+			if errors.Is(err, session.ErrUnsupported) {
+				req.Respond(nil, contentRPCUnsupported("该曲目没有可打开的来源链接"))
+				return
+			}
+			req.Respond(link, control.Failed(err))
+			return
+		}
 		res, err := d.handleSourceOpenLink(ctx, p.Text)
 		req.Respond(res, libraryRPCError(err))
 	case "library.create", "library.rename", "library.delete", "library.refresh", "library.remove_song", "library.refs.set", "library.import_remote", "library.import_browse", "library.unlock":
@@ -261,7 +277,7 @@ func (d *Daemon) handleLibraryRPC(req control.Invocation) {
 	}
 }
 
-func validateLibraryRPC(method string, p rpcLibraryParams) *control.RPCError {
+func validateLibraryRPC(method string, p rpcLibraryParams, reg *source.Registry) *control.RPCError {
 	id := p.playlistID()
 	switch method {
 	case "library.songs":
@@ -295,8 +311,8 @@ func validateLibraryRPC(method string, p rpcLibraryParams) *control.RPCError {
 			return control.InvalidParams("缺少 source")
 		}
 	case "source.open_link":
-		if strings.TrimSpace(p.Text) == "" {
-			return control.InvalidParams("缺少 text")
+		if (strings.TrimSpace(p.Text) == "") == (p.TrackRef == nil) {
+			return control.InvalidParams("请选择 text 或 track_ref")
 		}
 	case "library.create":
 		if strings.TrimSpace(p.Title) == "" || (p.Kind != "" && p.Kind != "local" && p.Kind != "mixin" && p.Kind != "cloud") {
@@ -314,11 +330,11 @@ func validateLibraryRPC(method string, p rpcLibraryParams) *control.RPCError {
 			return control.InvalidParams("缺少远端歌单信息")
 		}
 	case "library.import_browse":
-		ref, err := checkedBrowseRef(p.BrowseRef)
+		ref, err := p.BrowseRef.checked(reg)
 		if err != nil {
 			return err
 		}
-		if !source.CanImportBrowseRef(ref) {
+		if !reg.CanImportBrowseRef(ref) {
 			return control.InvalidParams("该浏览页面不能作为歌单加入曲库")
 		}
 	case "library.batch", "library.batch.start":

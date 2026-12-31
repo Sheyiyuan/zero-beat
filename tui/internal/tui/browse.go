@@ -19,6 +19,7 @@ type browseState struct {
 	song                *store.Song // 首层为歌曲关联的歌手/UP 主列表
 	authorsOnly         bool        // 当前播放作者入口仅包含人物，不把所属电台计为作者
 	result              source.BrowsePage
+	importable          *bool
 	cursor, requestPage int
 	busy                bool
 	err, feedback       string
@@ -27,9 +28,10 @@ type browseState struct {
 	history             []*browseState
 }
 type browseMsg struct {
-	request int
-	result  source.BrowsePage
-	err     error
+	request    int
+	result     source.BrowsePage
+	importable *bool
+	err        error
 }
 type browseImportMsg struct {
 	title    string
@@ -73,55 +75,12 @@ func (m *Model) browseSource(id source.ID) source.Browser {
 
 func (m *Model) allBrowseRoots() []source.BrowseEntry {
 	if m.isDaemonClient() {
-		out := append([]source.BrowseEntry(nil), m.browseRoots...)
-		if m.sourceSupportsBrowse(source.Bilibili) && m.sourceLoggedIn(source.Bilibili) {
-			hasCol, hasWL := false, false
-			for _, e := range out {
-				if e.Ref.Source == source.Bilibili && e.Ref.Kind == source.BrowseCollected {
-					hasCol = true
-				}
-				if e.Ref.Source == source.Bilibili && e.Ref.Kind == source.BrowseWatchLater {
-					hasWL = true
-				}
-			}
-			if !hasCol {
-				out = append(out, source.BrowseEntry{
-					Title:    "B 站 · 订阅的收藏夹与合集",
-					Subtitle: "浏览订阅的他人收藏夹与合集",
-					Ref:      source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseCollected},
-				})
-			}
-			if !hasWL {
-				out = append(out, source.BrowseEntry{
-					Title:    "B 站 · 稍后再看",
-					Subtitle: "浏览 B 站稍后再看列表，支持加入曲库",
-					Ref:      source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseWatchLater},
-				})
-			}
-		}
-		return out
-	}
-	if m.sources == nil {
-		return nil
+		return append([]source.BrowseEntry(nil), m.browseRoots...)
 	}
 	var out []source.BrowseEntry
 	for _, src := range m.sources.All() {
 		if browser := m.browseSource(src.ID()); browser != nil {
 			out = append(out, browser.BrowseRoots()...)
-			if src.ID() == source.Bilibili && src.LoggedIn() {
-				out = append(out,
-					source.BrowseEntry{
-						Title:    "B 站 · 订阅的收藏夹与合集",
-						Subtitle: "浏览订阅的他人收藏夹与合集",
-						Ref:      source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseCollected},
-					},
-					source.BrowseEntry{
-						Title:    "B 站 · 稍后再看",
-						Subtitle: "浏览 B 站稍后再看列表，支持加入曲库",
-						Ref:      source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseWatchLater},
-					},
-				)
-			}
 		}
 	}
 	return out
@@ -131,10 +90,10 @@ func (m *Model) allBrowseRoots() []source.BrowseEntry {
 // 优先匹配单曲引用直接播放，未命中时回退识别 BrowseRef 并打开浏览浮层。
 func (m *Model) openLink(raw string) (tea.Cmd, bool) {
 	text := strings.TrimSpace(raw)
-	if text == "" {
+	if text == "" || m.isDaemonClient() {
 		return nil, false
 	}
-	if !m.isDaemonClient() && m.sources != nil {
+	if m.sources != nil {
 		if ref, matched, err := m.sources.ParseTarget(text, 0); matched && err == nil {
 			song := store.NormalizeSong(store.Song{
 				Source:   string(ref.Source),
@@ -145,7 +104,7 @@ func (m *Model) openLink(raw string) (tea.Cmd, bool) {
 			return m.playSong(song), true
 		}
 	}
-	if browseRef, err := source.ParseBrowseTarget(text); err == nil {
+	if browseRef, err := m.sources.ParseBrowseTarget(text); err == nil {
 		return m.openBrowse(browseRef), true
 	}
 	return nil, false
@@ -337,11 +296,11 @@ func (m *Model) handleBrowseMsg(msg tea.Msg) (tea.Cmd, bool) {
 			}
 			return nil, true
 		}
-		b.result, b.err = v.result, ""
+		b.result, b.err, b.importable = v.result, "", v.importable
 		b.cursor = m.initialBrowseCursor(b.ref, v.result)
 		if b.song != nil && len(v.result.Entries) == 1 {
 			entry := v.result.Entries[0]
-			if entry.Track == nil && (entry.Ref.ID != "" || source.ValidateBrowseRef(entry.Ref) == nil) {
+			if entry.Track == nil && (entry.Ref.ID != "" || m.sources.ValidateBrowseRef(entry.Ref) == nil) {
 				*slot = &browseState{ref: entry.Ref, history: b.history, result: source.BrowsePage{Title: entry.Title}}
 				return m.requestBrowseIn(slot, 1), true
 			}
@@ -374,12 +333,19 @@ func (m *Model) browseImportTargetOf(b *browseState) (source.BrowseRef, string, 
 	if b == nil || b.busy {
 		return source.BrowseRef{}, "", false
 	}
-	if !b.isRoots && b.song == nil && source.CanImportBrowseRef(b.ref) {
-		return b.ref, b.result.Title, true
+	if !b.isRoots && b.song == nil {
+		// 新 daemon 直接返回当前页面的导入权限，包括第三方音源自定义页面。
+		if b.importable != nil {
+			if *b.importable {
+				return b.ref, b.result.Title, true
+			}
+		} else if m.sources.CanImportBrowseRef(b.ref) {
+			return b.ref, b.result.Title, true
+		}
 	}
 	if b.cursor >= 0 && b.cursor < len(b.result.Entries) {
 		entry := b.result.Entries[b.cursor]
-		if entry.Track == nil && source.CanImportBrowseRef(entry.Ref) {
+		if entry.Track == nil && m.sources.CanImportBrowseRef(entry.Ref) {
 			return entry.Ref, entry.Title, true
 		}
 	}
@@ -424,7 +390,23 @@ func (m *Model) playBrowseTracksIn(songs []store.Song, startIdx int, notice stri
 	return m.playSong(m.queue[m.queueIdx])
 }
 
+func (m *Model) firstFMSource() source.ID {
+	for _, info := range m.allSourceInfos() {
+		if info.SupportsFM {
+			return info.ID
+		}
+	}
+	return ""
+}
+
 func (m *Model) startPersonalFMIn(srcID source.ID, closeOverlay bool) tea.Cmd {
+	if srcID == "" {
+		srcID = m.firstFMSource()
+	}
+	if info, ok := m.sourceInfo(srcID); !ok || !info.SupportsFM {
+		m.setNotice("当前音源不支持私人漫游", true)
+		return nil
+	}
 	if m.isDaemonClient() {
 		if closeOverlay {
 			m.closeBrowse()
@@ -648,7 +630,7 @@ func (m *Model) handleBrowseKeyIn(slot **browseState, isOverlay bool, key tea.Ke
 		return m, cmd
 	case m.match(keymap.VideoParts, key) && m.canOpenVideoParts(song):
 		return m, m.enterBrowseIn(slot, source.BrowseRef{
-			Source: source.Bilibili,
+			Source: item.Track.Source,
 			Kind:   source.BrowseVideoParts,
 			ID:     song.ExternalID(),
 		})

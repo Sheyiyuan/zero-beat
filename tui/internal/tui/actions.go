@@ -12,6 +12,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/sheyiyuan/zero-beat/core/app"
 	"github.com/sheyiyuan/zero-beat/core/media"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
@@ -62,73 +63,31 @@ func formatSongTitle(song store.Song) string {
 	return title
 }
 
-// bilibiliVideoURL 构造 B 站视频观看链接；多 P 附带 p 参数，当前曲目附带播放秒数 t。
-func bilibiliVideoURL(song store.Song, positionSec int) (string, bool) {
-	song = store.NormalizeSong(song)
-	if source.ID(song.Source) != source.Bilibili {
-		return "", false
+// 终端只把音源返回的网页交给浏览器，本地文件路径另行解析。
+func webOpenTarget(link source.ExternalLink) sourceOpenTarget {
+	raw := strings.TrimSpace(link.WebURL)
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return sourceOpenTarget{}
 	}
-	bvid := strings.TrimSpace(song.ExternalID())
-	if bvid == "" {
-		return "", false
+	label := strings.TrimSpace(link.Label)
+	if label == "" {
+		label = "来源页面"
 	}
-	q := url.Values{}
-	if song.Page > 1 {
-		q.Set("p", fmt.Sprintf("%d", song.Page))
-	}
-	if positionSec > 0 {
-		q.Set("t", fmt.Sprintf("%d", positionSec))
-	}
-	raw := "https://www.bilibili.com/video/" + url.PathEscape(bvid)
-	if encoded := q.Encode(); encoded != "" {
-		raw += "?" + encoded
-	}
-	return raw, true
+	return sourceOpenTarget{kind: sourceOpenURL, target: raw, label: label}
 }
 
-// songSourceOpenTarget 解析曲目「在来源打开」的目标（B 站视频 / 网易云歌曲或播客 / 本地文件定位）。
-func songSourceOpenTarget(song store.Song, posSec int) (sourceOpenTarget, bool) {
-	return songSourceOpenTargetWithLocal(song, "", posSec)
-}
-
-func songSourceOpenTargetWithLocal(song store.Song, localPath string, posSec int) (sourceOpenTarget, bool) {
-	song = store.NormalizeSong(song)
-	switch source.ID(song.Source) {
-	case source.Bilibili:
-		if raw, ok := bilibiliVideoURL(song, posSec); ok {
-			return sourceOpenTarget{kind: sourceOpenURL, target: raw, label: "B 站视频"}, true
-		}
-	case source.NetEase:
-		extID := strings.TrimSpace(song.ExternalID())
-		if extID == "" {
-			break
-		}
-		if strings.HasPrefix(extID, "program:") {
-			id := strings.TrimSpace(strings.TrimPrefix(extID, "program:"))
-			if id != "" {
-				return sourceOpenTarget{
-					kind:   sourceOpenURL,
-					target: "https://music.163.com/#/program?id=" + url.QueryEscape(id),
-					label:  "网易云播客",
-				}, true
-			}
-		} else {
-			return sourceOpenTarget{
-				kind:   sourceOpenURL,
-				target: "https://music.163.com/#/song?id=" + url.QueryEscape(extID),
-				label:  "网易云歌曲",
-			}, true
+func localOpenTarget(song store.Song, path string) sourceOpenTarget {
+	path = strings.TrimSpace(path)
+	if path == "" && song.Source == string(source.Local) {
+		if ext := strings.TrimSpace(song.ExternalID()); filepath.IsAbs(ext) {
+			path = ext
 		}
 	}
-	if lp := strings.TrimSpace(localPath); lp != "" {
-		return sourceOpenTarget{kind: sourceOpenLocalFile, target: lp, label: "本地文件"}, true
+	if path == "" {
+		return sourceOpenTarget{}
 	}
-	if song.Source == "local" {
-		if ext := strings.TrimSpace(song.ExternalID()); ext != "" && filepath.IsAbs(ext) {
-			return sourceOpenTarget{kind: sourceOpenLocalFile, target: ext, label: "本地文件"}, true
-		}
-	}
-	return sourceOpenTarget{}, false
+	return sourceOpenTarget{kind: sourceOpenLocalFile, target: path}
 }
 
 func (m *Model) localFilePathForSong(song store.Song) string {
@@ -154,26 +113,22 @@ func (m *Model) localFilePathForSong(song store.Song) string {
 			}
 		}
 	}
-	if song.Source == "local" {
-		if ext := strings.TrimSpace(song.ExternalID()); ext != "" && filepath.IsAbs(ext) {
-			return ext
-		}
-	}
 	return ""
 }
 
 func (m *Model) canOpenInSource(song store.Song) bool {
-	if _, ok := songSourceOpenTarget(song, 0); ok {
+	if m.isDaemonClient() {
+		// 清单没有逐曲链接能力，菜单只检查引用，执行时由 daemon 解析。
+		if song.Source == string(source.Local) {
+			return song.ID != "" || filepath.IsAbs(song.ExternalID())
+		}
+		_, registered := m.sourceInfo(source.ID(song.Source))
+		return registered && strings.TrimSpace(song.ExternalID()) != ""
+	}
+	if link, ok := m.sources.OpenTrackLink(app.RefFromSong(store.NormalizeSong(song)), 0); ok && webOpenTarget(link).kind == sourceOpenURL {
 		return true
 	}
-	if m.isDaemonClient() && song.Source == "local" && song.ID != "" {
-		return true
-	}
-	if lp := m.localFilePathForSong(song); lp != "" {
-		_, ok := songSourceOpenTargetWithLocal(song, lp, 0)
-		return ok
-	}
-	return false
+	return localOpenTarget(song, m.localFilePathForSong(song)).kind == sourceOpenLocalFile
 }
 
 // actionSong 返回当前曲目级动作的目标歌曲：当前页选中曲目优先，无选中时回退正在播放。
@@ -196,62 +151,69 @@ func (m *Model) openInSource(song store.Song) tea.Cmd {
 		posSec = int(m.clipPosition() / time.Second)
 	}
 	if m.isDaemonClient() {
-		localPath := m.localFilePathForSong(song)
-		if target, ok := songSourceOpenTargetWithLocal(song, localPath, posSec); ok {
+		if target := localOpenTarget(song, ""); target.kind == sourceOpenLocalFile {
 			return m.executeOpenSourceTarget(target, isCurrent)
-		}
-		if song.ID == "" {
-			m.setNotice("当前曲目不支持在来源打开", true)
-			return nil
 		}
 		client := m.daemon
 		return func() tea.Msg {
 			ctx, cancel := context.WithTimeout(context.Background(), daemonRPCTimeout)
 			defer cancel()
-			detail, err := client.SongDetail(ctx, song.ID)
-			resolved := song
-			if err == nil {
-				if detail.Song != nil {
-					resolved = mergeDaemonSongFields(resolved, detail.Song)
-				} else if detail.Track.ID != "" {
-					resolved = detail.Track.toSong()
-				}
-			}
-			return daemonOpenSourceResolvedMsg{
-				song:      resolved,
-				localPath: detail.LocalPath,
-				posSec:    posSec,
-				err:       err,
-			}
+			target, err := client.resolveSourceTarget(ctx, song, posSec)
+			return daemonOpenSourceResolvedMsg{song: song, target: target, err: err}
 		}
 	}
-	if m.store != nil && song.ID != "" && song.ExternalID() == "" {
+	if m.store != nil && song.ExternalID() == "" {
 		if stored, err := m.store.Song(song.ID); err == nil {
-			stored = store.NormalizeSong(stored)
-			if song.RemoteID == "" {
-				song.RemoteID = stored.RemoteID
-			}
-			if song.BVID == "" {
-				song.BVID = stored.BVID
-			}
-			if song.Page == 0 {
-				song.Page = stored.Page
-			}
-			if song.Source == "" {
-				song.Source = stored.Source
-			}
+			song = store.NormalizeSong(stored)
 		}
 	}
-	localPath := m.localFilePathForSong(song)
-	target, ok := songSourceOpenTargetWithLocal(song, localPath, posSec)
-	if !ok {
-		m.setNotice("当前曲目不支持在来源打开", true)
-		return nil
+	if link, ok := m.sources.OpenTrackLink(app.RefFromSong(song), posSec); ok {
+		if target := webOpenTarget(link); target.kind == sourceOpenURL {
+			return m.executeOpenSourceTarget(target, isCurrent)
+		}
 	}
-	return m.executeOpenSourceTarget(target, isCurrent)
+	return m.executeOpenSourceTarget(localOpenTarget(song, m.localFilePathForSong(song)), isCurrent)
+}
+
+func (c *DaemonClient) resolveSourceTarget(ctx context.Context, song store.Song, posSec int) (sourceOpenTarget, error) {
+	var path string
+	needDetail := song.Source == "" || song.Source == string(source.Local) || song.ExternalID() == ""
+	if needDetail {
+		detail, err := c.SongDetail(ctx, song.ID)
+		if err != nil {
+			return sourceOpenTarget{}, err
+		}
+		path = detail.LocalPath
+		if detail.Song != nil {
+			song = mergeDaemonSongFields(store.Song{ID: song.ID}, detail.Song)
+		} else if detail.Track.ID != "" {
+			song = detail.Track.toSong()
+		}
+	}
+	if song.Source == string(source.Local) || song.ExternalID() == "" {
+		return localOpenTarget(song, path), nil
+	}
+	link, err := c.OpenTrackLink(ctx, app.RefFromSong(song), posSec)
+	if target := webOpenTarget(link); err == nil && target.kind == sourceOpenURL {
+		return target, nil
+	}
+	// 没有可用网页时，仍可定位已下载的曲目。
+	if !needDetail && ctx.Err() == nil {
+		if detail, detailErr := c.SongDetail(ctx, song.ID); detailErr == nil {
+			path = detail.LocalPath
+		}
+	}
+	if path != "" {
+		return localOpenTarget(song, path), nil
+	}
+	return sourceOpenTarget{}, err
 }
 
 func (m *Model) executeOpenSourceTarget(target sourceOpenTarget, isCurrent bool) tea.Cmd {
+	if target.kind == sourceOpenNone {
+		m.setNotice("当前曲目不支持在来源打开", true)
+		return nil
+	}
 	if target.kind == sourceOpenLocalFile {
 		if err := revealLocalFile(target.target); err != nil {
 			m.setNotice(fmt.Sprintf("打开文件管理器失败：%v", err), true)
@@ -276,20 +238,11 @@ func (m *Model) executeOpenSourceTarget(target sourceOpenTarget, isCurrent bool)
 	return pauseCmd
 }
 
-// openBilibiliVideo 保留为兼容包装，内部走统一的 openInSource。
-func (m *Model) openBilibiliVideo(song store.Song) tea.Cmd {
-	if _, ok := bilibiliVideoURL(song, 0); !ok {
-		m.setNotice("当前曲目不是 B 站视频", true)
-		return nil
-	}
-	return m.openInSource(song)
-}
-
 func (m *Model) canOpenVideoParts(song store.Song) bool {
-	song = store.NormalizeSong(song)
-	return source.ID(song.Source) == source.Bilibili &&
-		strings.TrimSpace(song.ExternalID()) != "" &&
-		m.sourceSupportsBrowse(source.Bilibili)
+	id := source.ID(song.Source)
+	info, ok := m.sourceInfo(id)
+	return ok && strings.TrimSpace(song.ExternalID()) != "" &&
+		(info.SupportsMultiPart || info.CapsMask.Has(source.CapMultiPart)) && m.sourceSupportsBrowse(id)
 }
 
 func (m *Model) videoPartsLabel(song store.Song) string {
@@ -299,19 +252,14 @@ func (m *Model) videoPartsLabel(song store.Song) string {
 	return "查看视频分 P"
 }
 
-// openVideoParts 打开 B 站视频的全部分 P 列表；在浏览浮层/发现页内保留返回栈，其他页面走浏览浮层。
+// openVideoParts 在浏览浮层或发现页内保留返回栈，其他页面走浏览浮层。
 func (m *Model) openVideoParts(song store.Song) tea.Cmd {
-	song = store.NormalizeSong(song)
-	if source.ID(song.Source) != source.Bilibili || strings.TrimSpace(song.ExternalID()) == "" {
-		m.setNotice("当前曲目不是 B 站视频", true)
-		return nil
-	}
-	if !m.sourceSupportsBrowse(source.Bilibili) {
-		m.setNotice("B 站音源暂不支持查看分 P", true)
+	if !m.canOpenVideoParts(song) {
+		m.setNotice("当前曲目不支持查看分 P", true)
 		return nil
 	}
 	ref := source.BrowseRef{
-		Source: source.Bilibili,
+		Source: source.ID(song.Source),
 		Kind:   source.BrowseVideoParts,
 		ID:     song.ExternalID(),
 	}

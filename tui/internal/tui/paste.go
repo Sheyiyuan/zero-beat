@@ -31,7 +31,10 @@ func (m *Model) handlePaste(content string) tea.Cmd {
 			m.syncInput = appendInput(m.syncInput, text)
 		}
 	case !m.hardModal() && !m.currentViewSpec().blockGlobal && !m.currentViewSpec().chromeless:
-		if strings.HasPrefix(text, "http://") || strings.HasPrefix(text, "https://") {
+		if m.looksLikeSourceLink(text) {
+			if m.isDaemonClient() {
+				return m.daemonOpenLinkCmd(text, true)
+			}
 			if cmd, matched := m.openLink(text); matched {
 				return cmd
 			}

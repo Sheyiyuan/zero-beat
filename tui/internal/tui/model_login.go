@@ -25,8 +25,7 @@ const qrCacheTTL = 150 * time.Second
 // 下一轮检查就会自动登出并冻结该音源的远端歌单。
 const sessionCheckInterval = 15 * time.Minute
 
-// sessionRefreshInterval 是主动续期登录态的间隔。网易云官方客户端在启动和
-// 长时间在线时会换发 token；一天两次足够，过频反而容易被风控。
+// sessionRefreshInterval 是主动续期登录态的间隔。
 const sessionRefreshInterval = 12 * time.Hour
 
 type qrCacheEntry struct {

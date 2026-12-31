@@ -258,7 +258,7 @@ func (f *Features) selection(ctx context.Context, in Selection) ([]store.Song, e
 // mirrorCloudSong 把刚写入云端的歌补进已导入的本地镜像。
 // 平台歌单详情有缓存，只等下次刷新会让新歌迟迟不出现。
 func (f *Features) mirrorCloudSong(song store.Song, remoteID string) {
-	if f.s.store == nil || remoteID == "" || app.IsReadOnlyRemoteID(remoteID) {
+	if f.s.store == nil || remoteID == "" || f.s.svc.Sources().IsNonWritableRemoteID(source.ID(song.Source), remoteID) {
 		return
 	}
 	lists, err := f.s.store.ListPlaylists()
@@ -325,6 +325,20 @@ func (f *Features) Batch(ctx context.Context, action, target string, in Selectio
 				songs[i], songs[j] = songs[j], songs[i]
 			}
 		}
+		// 批量添加只解析一次目标。显式云端目标和已导入的镜像使用同一组写入规则。
+		var dest store.Playlist
+		var destErr error
+		if action == "add" {
+			if raw, cloud := strings.CutPrefix(target, "cloud:"); cloud {
+				src, remoteID, ok := strings.Cut(raw, ":")
+				if !ok || src == "" || remoteID == "" {
+					destErr = fmt.Errorf("云端歌单标识无效")
+				}
+				dest = store.Playlist{Kind: store.PlaylistKindRemote, Source: src, RemoteID: remoteID}
+			} else {
+				dest, destErr = f.s.store.Playlist(target)
+			}
+		}
 		for _, song := range songs {
 			if err := ctx.Err(); err != nil {
 				return out, err
@@ -332,32 +346,23 @@ func (f *Features) Batch(ctx context.Context, action, target string, in Selectio
 			var e error
 			switch action {
 			case "add":
-				if strings.HasPrefix(target, "cloud:") {
-					parts := strings.SplitN(strings.TrimPrefix(target, "cloud:"), ":", 2)
-					if len(parts) != 2 || parts[0] != song.Source {
-						e = fmt.Errorf("只能添加同来源曲目")
-					} else if app.IsReadOnlyRemoteID(parts[1]) {
-						e = fmt.Errorf("该歌单为动态只读列表，不能写入曲目")
-					} else if strings.HasPrefix(song.ExternalID(), "program:") {
-						e = fmt.Errorf("节目不能加入云端歌曲歌单")
-					} else if e = f.s.svc.AddToCloudPlaylist(ctx, song, parts[1]); e == nil {
-						f.mirrorCloudSong(song, parts[1])
-					}
-					break
-				}
-				p, pe := f.s.store.Playlist(target)
-				if pe != nil {
-					e = pe
-				} else if p.Kind == "remote" {
-					if app.IsReadOnlyRemoteID(p.RemoteID) {
-						e = fmt.Errorf("该歌单为动态只读列表，不能写入曲目")
-					} else if p.Source != song.Source {
-						e = fmt.Errorf("只能添加同来源曲目")
-					} else if e = f.s.svc.AddToCloudPlaylist(ctx, song, p.RemoteID); e == nil {
-						f.mirrorCloudSong(song, p.RemoteID)
-					}
-				} else {
+				reg := f.s.svc.Sources()
+				switch {
+				case destErr != nil:
+					e = destErr
+				case dest.Kind != store.PlaylistKindRemote:
 					e = f.s.svc.AddSongToPlaylist(target, song)
+				case dest.Source != song.Source:
+					e = fmt.Errorf("只能添加同来源曲目")
+				case reg.IsNonWritableRemoteID(source.ID(dest.Source), dest.RemoteID):
+					e = fmt.Errorf("该歌单为动态只读列表，不能写入曲目")
+				case !reg.CanWriteTrack(app.RefFromSong(song)):
+					e = fmt.Errorf("该曲目不能加入云端歌曲歌单")
+				default:
+					e = f.s.svc.AddToCloudPlaylist(ctx, song, dest.RemoteID)
+					if e == nil {
+						f.mirrorCloudSong(song, dest.RemoteID)
+					}
 				}
 			case "remove":
 				if strings.HasPrefix(target, "cloud:") {

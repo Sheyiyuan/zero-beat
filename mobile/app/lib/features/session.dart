@@ -7,6 +7,7 @@ import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 import '../app/providers.dart';
 import '../core/developer_log.dart';
 import '../shared/playback.dart';
+import '../shared/sources.dart';
 
 part 'session_library.dart';
 part 'session_search.dart';

@@ -10,6 +10,7 @@ import (
 
 	"github.com/sheyiyuan/zero-beat/core/app"
 	"github.com/sheyiyuan/zero-beat/core/lrclib"
+	"github.com/sheyiyuan/zero-beat/core/lyrics"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
 	"github.com/sheyiyuan/zero-beat/tui/internal/keymap"
@@ -33,13 +34,15 @@ type lyricBindState struct {
 	query   string
 	editing bool // 搜索框正在输入；此时字母进 query 而不是当快捷键
 	// cursor 是 query 的光标位置（rune 下标）；编辑时保留，便于改中间的字。
-	cursor  int
-	filter  string
-	cands   []app.LyricCandidate
-	idx     int
-	busy    bool
-	err     string
-	preview app.LyricPreview
+	cursor           int
+	filter           string
+	cands            []app.LyricCandidate
+	idx              int
+	busy             bool
+	err              string
+	preview          app.LyricPreview
+	previewCandidate app.LyricCandidate
+	previewPending   bool
 
 	input     string
 	inputHint string
@@ -50,6 +53,7 @@ type lyricBindState struct {
 
 // lyricCandidatesMsg 是一次候选搜索的结果。
 type lyricCandidatesMsg struct {
+	request    int
 	songID     string
 	query      string
 	filter     string
@@ -59,6 +63,7 @@ type lyricCandidatesMsg struct {
 
 // lyricPreviewMsg 是候选的预览结果；确认后才会绑定。
 type lyricPreviewMsg struct {
+	request int
 	songID  string
 	cand    app.LyricCandidate
 	preview app.LyricPreview
@@ -73,6 +78,40 @@ type lyricBindDoneMsg struct {
 	err     error
 }
 
+// 旧 daemon 缺少 lyrics.providers 时，按音源顺序恢复平台歌词与内置来源。
+func (m *Model) lyricProviderInfos() []lyrics.ProviderInfo {
+	if m.lyricProviders != nil {
+		return m.lyricProviders
+	}
+	if !m.isDaemonClient() {
+		return m.service().LyricProviders()
+	}
+	var providers []lyrics.ProviderInfo
+	for _, info := range m.allSourceInfos() {
+		if info.SupportsOfficialLyrics || info.CapsMask.Has(source.CapOfficialLyrics) {
+			id := string(info.ID)
+			providers = append(providers, lyrics.ProviderInfo{
+				ID: id, Name: info.Name, Mark: id, Kind: store.BindingKindSource,
+				SupportsSearch: info.CapsMask == 0 || info.CapsMask.Has(source.CapSearch),
+			})
+		}
+	}
+	return append(providers, lrclib.NewProvider(m.lrclib).Info())
+}
+
+func (m *Model) lyricFilters() []lyrics.ProviderInfo {
+	filters := []lyrics.ProviderInfo{{Name: "全部"}}
+	for _, p := range m.lyricProviderInfos() {
+		if p.ID != "" && p.SupportsSearch {
+			if p.Name == "" {
+				p.Name = p.ID
+			}
+			filters = append(filters, p)
+		}
+	}
+	return filters
+}
+
 // openLyricBind 打开当前歌曲的歌词来源浮层。
 func (m *Model) openLyricBind() tea.Cmd {
 	if m.current == nil {
@@ -85,13 +124,16 @@ func (m *Model) openLyricBind() tea.Cmd {
 		query:   lrclib.CleanTitle(song.Title),
 		editing: false,
 	}
-	m.lyricBind.cands = nil
+	m.lyricProviders = m.lyricProviderInfos()
 	return m.searchLyricCandidatesCmd(song, m.lyricBind.query, "")
 }
 
 func (m *Model) searchLyricCandidatesCmd(song store.Song, query, filter string) tea.Cmd {
+	m.lyricBindRequest++
+	request := m.lyricBindRequest
 	state := m.lyricBind
 	if state != nil {
+		state.previewPending = false
 		state.busy = true
 		state.err = ""
 	}
@@ -101,7 +143,7 @@ func (m *Model) searchLyricCandidatesCmd(song store.Song, query, filter string) 
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			cands, err := client.LyricCandidates(ctx, song, query, filter)
-			return lyricCandidatesMsg{songID: song.ID, query: query, filter: filter, candidates: cands, err: err}
+			return lyricCandidatesMsg{request: request, songID: song.ID, query: query, filter: filter, candidates: cands, err: err}
 		}
 	}
 	svc := m.service()
@@ -109,12 +151,23 @@ func (m *Model) searchLyricCandidatesCmd(song store.Song, query, filter string) 
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		cands, err := svc.SearchLyricCandidates(ctx, song, query, filter)
-		return lyricCandidatesMsg{songID: song.ID, query: query, filter: filter, candidates: cands, err: err}
+		return lyricCandidatesMsg{request: request, songID: song.ID, query: query, filter: filter, candidates: cands, err: err}
 	}
 }
 
 func (m *Model) previewLyricBindingCmd(song store.Song, cand app.LyricCandidate) tea.Cmd {
+	if cand.Known && !cand.HasSynced {
+		m.lyricBind.err = "这条歌词没有时间轴，不能绑定"
+		return nil
+	}
+	return m.previewLyricsCmd(song, cand, "")
+}
+
+func (m *Model) previewLyricsCmd(song store.Song, cand app.LyricCandidate, target string) tea.Cmd {
+	m.lyricBindRequest++
+	request := m.lyricBindRequest
 	if m.lyricBind != nil {
+		m.lyricBind.previewPending = true
 		m.lyricBind.busy = true
 		m.lyricBind.err = ""
 	}
@@ -123,8 +176,18 @@ func (m *Model) previewLyricBindingCmd(song store.Song, cand app.LyricCandidate)
 		return func() tea.Msg {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
+			if target != "" {
+				res, err := client.OpenLink(ctx, target)
+				if err != nil {
+					return lyricPreviewMsg{request: request, songID: song.ID, err: err}
+				}
+				if !res.Matched || res.Kind != "track" || res.Song == nil {
+					return lyricPreviewMsg{request: request, songID: song.ID, err: fmt.Errorf("无法识别的曲目链接或 ID")}
+				}
+				cand = lyricCandidateFromRef(app.RefFromSong(res.Song.toSong()))
+			}
 			preview, err := client.PreviewLyrics(ctx, song, cand)
-			return lyricPreviewMsg{songID: song.ID, cand: cand, preview: preview, err: err}
+			return lyricPreviewMsg{request: request, songID: song.ID, cand: cand, preview: preview, err: err}
 		}
 	}
 	svc := m.service()
@@ -132,7 +195,7 @@ func (m *Model) previewLyricBindingCmd(song store.Song, cand app.LyricCandidate)
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		preview, err := svc.PreviewLyricBinding(ctx, song, cand)
-		return lyricPreviewMsg{songID: song.ID, cand: cand, preview: preview, err: err}
+		return lyricPreviewMsg{request: request, songID: song.ID, cand: cand, preview: preview, err: err}
 	}
 }
 
@@ -199,8 +262,14 @@ func (m *Model) localSongsCmd() tea.Cmd {
 func candidateLabel(c app.LyricCandidate) string {
 	switch c.Kind {
 	case store.BindingKindSource:
+		if c.Title == "" {
+			return string(c.Source) + ":" + c.ExternalID
+		}
 		return string(c.Source) + " · " + c.Title
 	case store.BindingKindLRCLIB:
+		if c.Title == "" {
+			return fmt.Sprintf("LRCLIB:%d", c.LRCLIBID)
+		}
 		return "LRCLIB · " + c.Title
 	case store.BindingKindLocalFile:
 		return "本地 LRC · " + fileName(c.Path)
@@ -240,6 +309,10 @@ func (m *Model) handleLyricBindKey(key tea.Key) (tea.Model, tea.Cmd) {
 			// esc 先退出输入态：关键字保留，浮层不关，避免打一半全丢。
 			b.editing = false
 		case b.stage == bindStageInput || b.stage == bindStageLocalSongs || b.stage == bindStagePreview:
+			if b.previewPending {
+				m.lyricBindRequest++
+				b.previewPending, b.busy = false, false
+			}
 			b.stage, b.err = bindStageSearch, ""
 		default:
 			m.lyricBind = nil
@@ -323,7 +396,7 @@ func (m *Model) handleLyricBindSearch(key tea.Key) (tea.Model, tea.Cmd) {
 	case isKey(key, "u"):
 		b.stage = bindStageInput
 		b.input = ""
-		b.inputHint = "粘贴链接/ID，或以 / ~ . 开头的本地文件路径"
+		b.inputHint = "输入 来源:ID、曲目链接，或以 / ~ . 开头的本地路径"
 		b.err = ""
 		return m, nil
 	case isKey(key, "n"):
@@ -352,10 +425,6 @@ func (m *Model) handleLyricBindSearch(key tea.Key) (tea.Model, tea.Cmd) {
 		if !ok {
 			return m, nil
 		}
-		if cand.Kind == store.BindingKindLRCLIB && cand.Known && !cand.HasSynced {
-			b.err = "这条 LRCLIB 记录没有时间轴，不能绑定"
-			return m, nil
-		}
 		return m, m.previewLyricBindingCmd(b.song, cand)
 	}
 	return m, nil
@@ -368,11 +437,7 @@ func (m *Model) handleLyricBindPreview(key tea.Key) (tea.Model, tea.Cmd) {
 		if b.busy {
 			return m, nil
 		}
-		cand, ok := b.selected()
-		if !ok {
-			return m, nil
-		}
-		return m, m.bindLyricsCmd(b.song, cand)
+		return m, m.bindLyricsCmd(b.song, b.previewCandidate)
 	case tea.KeyTab:
 		return m.cycleLyricBindFilter()
 	}
@@ -381,12 +446,18 @@ func (m *Model) handleLyricBindPreview(key tea.Key) (tea.Model, tea.Cmd) {
 
 func (m *Model) handleLyricBindInput(key tea.Key) (tea.Model, tea.Cmd) {
 	b := m.lyricBind
+	if b.previewPending {
+		return m, nil
+	}
 	switch key.Code {
 	case tea.KeyEnter:
 		cand, err := m.candidateFromInput(b.input)
 		if err != "" {
 			b.err = err
 			return m, nil
+		}
+		if cand.Kind == "" {
+			return m, m.previewLyricsCmd(b.song, cand, strings.TrimSpace(b.input))
 		}
 		return m, m.previewLyricBindingCmd(b.song, cand)
 	case tea.KeyBackspace:
@@ -441,71 +512,65 @@ func (m *Model) handleLyricBindLocalSongs(key tea.Key) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// candidateFromInput 把手动输入的链接/ID/路径转成候选。
-// 返回的字符串是给用户看的错误说明。
+func lyricCandidateFromRef(ref source.Ref) app.LyricCandidate {
+	return app.LyricCandidate{
+		Kind: store.BindingKindSource, Source: ref.Source, ExternalID: ref.ExternalID,
+		Page: max(1, ref.Page), CID: ref.CID, Mark: string(ref.Source),
+	}
+}
+
+// candidateFromInput 先识别本地路径和显式来源。薄客户端返回空候选时，
+// 预览命令再通过 source.open_link 解析链接或裸 ID，避免阻塞界面。
 func (m *Model) candidateFromInput(input string) (app.LyricCandidate, string) {
 	target := strings.TrimSpace(input)
 	if target == "" {
 		return app.LyricCandidate{}, "请输入链接、ID 或本地路径"
 	}
-	lower := strings.ToLower(target)
-	switch {
-	case strings.HasPrefix(lower, "lrclib:"):
-		id, err := parsePositiveInt(strings.TrimPrefix(lower, "lrclib:"))
-		if err != nil {
-			return app.LyricCandidate{}, "LRCLIB 记录 ID 无效"
-		}
-		return app.LyricCandidate{Kind: store.BindingKindLRCLIB, LRCLIBID: id, Mark: "lrclib"}, ""
-	case strings.HasPrefix(lower, "netease:"):
-		return app.LyricCandidate{Kind: store.BindingKindSource, Source: "netease",
-			ExternalID: target[len("netease:"):], Page: 1, Mark: "netease"}, ""
-	case strings.HasPrefix(target, "/") || strings.HasPrefix(target, "~") || strings.HasPrefix(target, "."):
+	if strings.HasPrefix(target, "/") || strings.HasPrefix(target, "~") || strings.HasPrefix(target, ".") {
 		path, err := app.ExpandPath(target)
 		if err != nil {
 			return app.LyricCandidate{}, err.Error()
 		}
 		return app.LyricCandidate{Kind: store.BindingKindLocalFile, Path: path}, ""
-	case strings.Contains(target, "bilibili.com") || strings.HasPrefix(lower, "bv"):
-		return app.LyricCandidate{}, "暂不支持 B 站字幕作为歌词来源"
 	}
-	// 纯数字按网易云歌曲 ID 处理（与 u 输入的约定一致）。
-	if id, err := parsePositiveInt(target); err == nil {
-		return app.LyricCandidate{Kind: store.BindingKindSource, Source: "netease",
-			ExternalID: fmt.Sprintf("%d", id), Page: 1, Mark: "netease"}, ""
-	}
-	// 其余输入交给各音源的 TargetParser：网易云网页链接等由适配器解析。
-	if !m.isDaemonClient() && m.sources != nil {
-		if ref, matched, err := m.sources.ParseTarget(target, 0); matched {
-			if err != nil {
-				return app.LyricCandidate{}, err.Error()
+	if prefix, id, ok := strings.Cut(target, ":"); ok && !strings.HasPrefix(id, "//") {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return app.LyricCandidate{}, "请输入来源的曲目 ID"
+		}
+		for _, p := range m.lyricProviderInfos() {
+			if !strings.EqualFold(prefix, p.ID) {
+				continue
 			}
-			if ref.Source == source.Bilibili {
-				return app.LyricCandidate{}, "暂不支持 B 站字幕作为歌词来源"
+			if p.Kind == store.BindingKindLRCLIB {
+				n, err := parsePositiveInt(id)
+				if err != nil {
+					return app.LyricCandidate{}, "LRCLIB 记录 ID 无效"
+				}
+				return app.LyricCandidate{Kind: store.BindingKindLRCLIB, LRCLIBID: n, Mark: p.Mark}, ""
 			}
-			if src := m.sources.Get(ref.Source); src != nil {
-				return app.LyricCandidate{
-					Kind:       store.BindingKindSource,
-					Source:     ref.Source,
-					ExternalID: ref.ExternalID,
-					Page:       ref.Page,
-					CID:        ref.CID,
-					Mark:       string(ref.Source),
-				}, ""
+			cand := lyricCandidateFromRef(source.Ref{Source: source.ID(p.ID), ExternalID: id})
+			if p.Mark != "" {
+				cand.Mark = p.Mark
+			}
+			return cand, ""
+		}
+		for _, info := range m.allSourceInfos() {
+			if strings.EqualFold(prefix, string(info.ID)) {
+				return lyricCandidateFromRef(source.Ref{Source: info.ID, ExternalID: id}), ""
 			}
 		}
 	}
 	if m.isDaemonClient() {
-		if id, ok := parseNetEaseSongURL(target); ok {
-			return app.LyricCandidate{
-				Kind:       store.BindingKindSource,
-				Source:     source.NetEase,
-				ExternalID: id,
-				Page:       1,
-				Mark:       string(source.NetEase),
-			}, ""
-		}
+		return app.LyricCandidate{}, ""
 	}
-	return app.LyricCandidate{}, "无法识别的输入：支持网易云链接/ID、lrclib:ID 或本地路径"
+	if ref, matched, err := m.sources.ParseTarget(target, 0); matched {
+		if err != nil {
+			return app.LyricCandidate{}, err.Error()
+		}
+		return lyricCandidateFromRef(ref), ""
+	}
+	return app.LyricCandidate{}, "无法识别的输入，请输入来源:ID、曲目链接或本地路径"
 }
 
 func parsePositiveInt(s string) (int64, error) {
@@ -533,17 +598,19 @@ func (b *lyricBindState) selected() (app.LyricCandidate, bool) {
 	return b.cands[b.idx], true
 }
 
-// cycleLyricBindFilter 在 全部 / 网易云 / LRCLIB 之间切换并重新搜索。
+// cycleLyricBindFilter 按注册顺序切换可搜索的来源。
 func (m *Model) cycleLyricBindFilter() (tea.Model, tea.Cmd) {
 	b := m.lyricBind
-	switch b.filter {
-	case "":
-		b.filter = "netease"
-	case "netease":
-		b.filter = "lrclib"
-	default:
-		b.filter = ""
+	filters := m.lyricFilters()
+	next := ""
+	for i, filter := range filters {
+		if filter.ID == b.filter {
+			next = filters[(i+1)%len(filters)].ID
+			break
+		}
 	}
+	b.filter = next
+	b.cands = nil
 	b.idx = 0
 	// 切源后回到候选列表：否则会停在旧的预览上，enter 绑的还是上一个来源。
 	b.stage = bindStageSearch
@@ -555,7 +622,7 @@ func (m *Model) handleLyricBindMsg(msg tea.Msg) (tea.Cmd, bool) {
 	b := m.lyricBind
 	switch v := msg.(type) {
 	case lyricCandidatesMsg:
-		if b == nil || b.song.ID != v.songID {
+		if b == nil || b.song.ID != v.songID || v.request != m.lyricBindRequest {
 			return nil, true
 		}
 		b.busy = false
@@ -575,14 +642,15 @@ func (m *Model) handleLyricBindMsg(msg tea.Msg) (tea.Cmd, bool) {
 		}
 		return nil, true
 	case lyricPreviewMsg:
-		if b == nil || b.song.ID != v.songID {
+		if b == nil || b.song.ID != v.songID || v.request != m.lyricBindRequest {
 			return nil, true
 		}
-		b.busy = false
+		b.previewPending, b.busy = false, false
 		if v.err != nil {
 			b.err = v.err.Error()
 			return nil, true
 		}
+		b.previewCandidate = v.cand
 		b.preview = v.preview
 		b.stage = bindStagePreview
 		b.err = ""

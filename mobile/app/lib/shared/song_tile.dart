@@ -33,7 +33,7 @@ class SourcePill extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
         child: Text(
-          label ?? sourceShortLabel(source),
+          label ?? sourceShortLabel(context, source),
           style: TextStyle(fontSize: fontSize, color: context.zero.accent),
         ),
       ),
@@ -52,11 +52,9 @@ class PlatformSourceIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final label = sourceLabel(source);
-    final branded = BrandMark.supports(source.value);
-    final color = branded
-        ? BrandMark.colors[source.value]!
-        : context.zero.muted;
+    final label = sourceLabel(context, source);
+    final branded = source != SourceID.valueLocal;
+    final color = BrandMark.accent(context, source.value) ?? context.zero.muted;
     return Tooltip(
       message: label,
       triggerMode: TooltipTriggerMode.manual,
@@ -103,13 +101,12 @@ class PlaylistSourceIcon extends StatelessWidget {
         size: size,
       );
     }
-    if (playlist.kind.value == 'remote' &&
-        BrandMark.supports(playlist.source.value)) {
+    if (playlist.kind.value == 'remote') {
       return _PlaylistBadge(
         brand: playlist.source.value,
         color: color,
-        label: sourceLabel(playlist.source),
-        semanticsLabel: '来源：${sourceLabel(playlist.source)}',
+        label: sourceLabel(context, playlist.source),
+        semanticsLabel: '来源：${sourceLabel(context, playlist.source)}',
         size: size,
       );
     }
@@ -258,7 +255,7 @@ class SongTile extends StatelessWidget {
       displayTitle,
       if (effectivePartCount > 1) '共 $effectivePartCount 个分 P',
       if (song.artist.isNotEmpty) song.artist,
-      sourceLabel(song.source),
+      sourceLabel(context, song.source),
       if (song.durationMs > 0) formatClock(song.durationMs),
       if (extra.isNotEmpty) extra,
     ];
@@ -392,6 +389,7 @@ class _SongCover extends StatelessWidget {
   Widget build(BuildContext context) {
     final cover = CoverArt(
       key: ValueKey('song-cover-${song.id}'),
+      source: song.source,
       cover: song.cover,
       size: size,
       radius: 8,

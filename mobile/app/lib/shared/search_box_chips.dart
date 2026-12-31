@@ -43,10 +43,11 @@ class SearchSourceChips extends ConsumerWidget {
       child: Row(
         spacing: 8,
         children: [
-          for (final (label, value) in const [
+          for (final (label, value) in [
             ('全部', ''),
-            ('哔哩哔哩', 'bilibili'),
-            ('网易云', 'netease'),
+            for (final source in ref.watch(sourceListProvider))
+              if (source.has('search') && source.id != SourceID.valueLocal)
+                (source.displayName, source.id.value),
             ('本机曲库', 'local'),
           ])
             _SourceChip(
@@ -79,7 +80,7 @@ class _SourceChip extends StatelessWidget {
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 48),
       child: ChoiceChip(
-        avatar: BrandMark.supports(value)
+        avatar: value.isNotEmpty && value != 'local'
             ? BrandMark(source: value, size: 16)
             : value == 'local'
             ? Icon(AppIcons.local, size: 15, color: context.zero.muted)
@@ -95,8 +96,7 @@ class _SourceChip extends StatelessWidget {
   }
 }
 
-/// Search content-type filter (songs / podcasts / episodes) for NetEase and
-/// combined search.
+/// Search content-type filter (songs / podcasts / episodes) for typed search.
 class SearchKindChips extends ConsumerWidget {
   const SearchKindChips({super.key});
 

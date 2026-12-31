@@ -317,10 +317,15 @@ class _LyricBindingBodyState extends ConsumerState<LyricBindingBody> {
           scrollDirection: Axis.horizontal,
           padding: const EdgeInsets.symmetric(horizontal: 16),
           children: [
-            for (final entry in const {
+            for (final entry in {
               '': '全部',
-              'netease': '网易云',
-              'lrclib': 'LRCLIB',
+              for (final provider
+                  in ref.watch(lyricProvidersProvider).valueOrNull ??
+                      const <LyricProviderInfo>[])
+                if (provider.supportsSearch && provider.id.isNotEmpty)
+                  provider.id: provider.name.isEmpty
+                      ? provider.id
+                      : provider.name,
             }.entries)
               Padding(
                 padding: const EdgeInsets.only(right: 8),

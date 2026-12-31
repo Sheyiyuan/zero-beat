@@ -13,6 +13,7 @@ import 'package:zero_beat_gui/shared/playback.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
 import 'support/fake_core.dart';
+import 'support/feature_api.dart';
 import 'support/samples.dart';
 
 void main() {
@@ -582,8 +583,18 @@ void main() {
 
   test(
     'media item upgrades NetEase and Bilibili covers to HTTPS with browser artHeaders',
-    () {
-      final api = FakeCoreApi();
+    () async {
+      final api = FeatureApi(
+        sources: [
+          sampleSource(
+            id: 'bilibili',
+            headers: const {
+              'Referer': 'https://www.bilibili.com/',
+              'X-Cover': 'sample',
+            },
+          ),
+        ],
+      );
       final handler = ZeroAudioHandler(
         api,
         InterruptionPolicy(),
@@ -592,6 +603,8 @@ void main() {
       addTearDown(handler.shutdown);
       addTearDown(api.closeControllers);
 
+      handler.bindPlayback();
+      await Future<void>.delayed(Duration.zero);
       final neteaseSong = Song(
         id: 'netease:42',
         source: SourceID.valueNetease,
@@ -650,6 +663,8 @@ void main() {
         'https://i0.hdslb.com/bfs/archive/xyz.jpg',
       );
       expect(biliItem.artHeaders?['user-agent'], isNotEmpty);
+      expect(neteaseItem.artHeaders?['x-cover'], isNull);
+      expect(biliItem.artHeaders?['x-cover'], 'sample');
       expect(biliItem.artHeaders?['referer'], 'https://www.bilibili.com/');
     },
   );

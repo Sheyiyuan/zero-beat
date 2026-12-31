@@ -116,13 +116,17 @@ void seedCoverTintCache(String rawCover, Color color) {
   if (key.isNotEmpty) _putSeed(key, color);
 }
 
-ImageProvider? _resolveProvider(String rawCover) {
+ImageProvider? _resolveProvider(String rawCover, Map<String, String> headers) {
   final trimmed = rawCover.trim();
   if (trimmed.isEmpty) return null;
   final requested = coverImageUrl(trimmed, edge: 128);
   final uri = Uri.tryParse(requested);
   if (uri != null && (uri.isScheme('http') || uri.isScheme('https'))) {
-    return ResizeImage(CoverImageProvider(requested), width: 16, height: 16);
+    return ResizeImage(
+      CoverImageProvider(requested, headers: headers),
+      width: 16,
+      height: 16,
+    );
   }
   final file = uri != null && uri.isScheme('file')
       ? File.fromUri(uri)
@@ -154,24 +158,37 @@ Future<Color?> extractColorFromImageProvider(ImageProvider provider) {
   return completer.future;
 }
 
-Future<Color?> extractCoverSeed(String rawCover) {
+Future<Color?> extractCoverSeed(
+  String rawCover, {
+  Map<String, String> headers = const {},
+}) {
   final key = _keyFor(rawCover);
   if (key.isEmpty) return Future<Color?>.value(null);
   final cached = cachedCoverSeed(rawCover);
   if (cached != null) return Future<Color?>.value(cached);
   final pending = _inFlight[key];
   if (pending != null) return pending;
-  final provider = _resolveProvider(rawCover);
+  final provider = _resolveProvider(rawCover, headers);
   if (provider == null) return Future<Color?>.value(null);
-  return _inFlight[key] = extractColorFromImageProvider(provider).then((color) {
-    if (color != null) _putSeed(key, color);
-    return color;
-  }).whenComplete(() => _inFlight.remove(key));
+  return _inFlight[key] = extractColorFromImageProvider(provider)
+      .then((color) {
+        if (color != null) _putSeed(key, color);
+        return color;
+      })
+      .whenComplete(() => _inFlight.remove(key));
 }
 
-final coverSeedColorProvider = FutureProvider.autoDispose.family<Color?, String>(
-  (ref, rawCover) => extractCoverSeed(rawCover),
-);
+final coverSeedColorProvider = FutureProvider.autoDispose
+    .family<Color?, (String, Map<String, String>)>(
+      (ref, input) => extractCoverSeed(input.$1, headers: input.$2),
+    );
 
-CoverTintPalette coverTintFor(Song? song, Brightness brightness, ColorScheme scheme) =>
-    CoverTintPalette.fromSeed(cachedCoverSeed(song?.cover ?? '') ?? scheme.primary, brightness: brightness, scheme: scheme);
+CoverTintPalette coverTintFor(
+  Song? song,
+  Brightness brightness,
+  ColorScheme scheme,
+) => CoverTintPalette.fromSeed(
+  cachedCoverSeed(song?.cover ?? '') ?? scheme.primary,
+  brightness: brightness,
+  scheme: scheme,
+);

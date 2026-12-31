@@ -9,8 +9,11 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/sheyiyuan/zero-beat/core/bili"
 	"github.com/sheyiyuan/zero-beat/core/daemon"
+	"github.com/sheyiyuan/zero-beat/core/netease"
 	"github.com/sheyiyuan/zero-beat/core/source"
+	"github.com/sheyiyuan/zero-beat/core/source/bilibili"
 	"github.com/sheyiyuan/zero-beat/core/store"
 )
 
@@ -460,14 +463,7 @@ func TestOpenBilibiliVideoURLAndMenu(t *testing.T) {
 	localSong := store.Song{ID: "local:/tmp/demo.flac:1", Source: "local", RemoteID: "/tmp/demo.flac", Title: "本地无损"}
 	unknownSong := store.Song{ID: "unknown:1", Source: "unknown", Title: "无来源"}
 
-	if got, ok := bilibiliVideoURL(biliSong, 45); !ok || got != "https://www.bilibili.com/video/BV1xx411c7mD?p=2&t=45" {
-		t.Fatalf("bilibiliVideoURL(bili) = %q, %v", got, ok)
-	}
-	if _, ok := bilibiliVideoURL(neSong, 10); ok {
-		t.Fatal("网易云曲目不应生成 B 站视频链接")
-	}
-
-	m, _ := newPhase3TestModel(t)
+	m, _ := newPhase3TestModel(t, bilibili.New(bili.New()), netease.New())
 	m.current = &biliSong
 	m.position = 45 * time.Second
 
@@ -487,9 +483,9 @@ func TestOpenBilibiliVideoURLAndMenu(t *testing.T) {
 	}
 	t.Cleanup(func() { revealLocalFile = prevReveal })
 
-	_ = m.openBilibiliVideo(biliSong)
+	_ = m.openInSource(biliSong)
 	if len(opened) != 1 || opened[0] != "https://www.bilibili.com/video/BV1xx411c7mD?p=2&t=45" {
-		t.Fatalf("openBilibiliVideo 打开链接异常: %v", opened)
+		t.Fatalf("openInSource 打开链接异常: %v", opened)
 	}
 	_ = m.openInSource(neSong)
 	_ = m.openInSource(neProg)

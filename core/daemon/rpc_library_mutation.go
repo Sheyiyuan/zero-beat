@@ -266,7 +266,7 @@ func runLibraryMutation(ctx context.Context, method string, p rpcLibraryParams, 
 			err = errors.New("远端歌单与已有歌单标识冲突")
 		}
 	case "library.import_browse":
-		ref, rpcErr := checkedBrowseRef(p.BrowseRef)
+		ref, rpcErr := p.BrowseRef.checked(svc.Sources())
 		if rpcErr != nil {
 			return nil, nil, errors.New(rpcErr.Message)
 		}
@@ -384,11 +384,11 @@ func runLibraryMutation(ctx context.Context, method string, p rpcLibraryParams, 
 		}
 		err = impErr
 	case "library.import_browse":
-		ref, rpcErr := checkedBrowseRef(p.BrowseRef)
+		ref, rpcErr := p.BrowseRef.checked(svc.Sources())
 		if rpcErr != nil {
 			return nil, nil, errors.New(rpcErr.Message)
 		}
-		if !source.CanImportBrowseRef(ref) {
+		if !svc.Sources().CanImportBrowseRef(ref) {
 			return nil, nil, errors.New("该浏览页面不能作为歌单加入曲库")
 		}
 		imported, impErr := svc.ImportBrowsePlaylist(ctx, ref, requestedTitle)

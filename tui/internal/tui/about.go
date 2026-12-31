@@ -38,7 +38,7 @@ func (m *Model) aboutLines() []string {
 	}
 	base := []string{
 		st.title.Render("zero-beat") + st.dim.Render(" · 零拍"),
-		st.text.Render("B 站 + 网易云音乐终端播放器"),
+		st.text.Render("多音源终端音乐播放器"),
 		field("版本", Version),
 		field("作者", "Sheyiyuan"),
 		field("许可证", "AGPL-3.0"),

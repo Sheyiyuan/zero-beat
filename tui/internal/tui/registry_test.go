@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -13,10 +12,12 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sheyiyuan/zero-beat/core/app"
+	"github.com/sheyiyuan/zero-beat/core/bili"
 	corecontrol "github.com/sheyiyuan/zero-beat/core/control"
 	"github.com/sheyiyuan/zero-beat/core/lyrics"
 	"github.com/sheyiyuan/zero-beat/core/media"
 	"github.com/sheyiyuan/zero-beat/core/source"
+	"github.com/sheyiyuan/zero-beat/core/source/bilibili"
 	"github.com/sheyiyuan/zero-beat/core/store"
 	syncpkg "github.com/sheyiyuan/zero-beat/core/sync"
 	"github.com/sheyiyuan/zero-beat/tui/internal/keymap"
@@ -316,14 +317,8 @@ func TestNumberKeysRemovedAndCustomKeymapWorks(t *testing.T) {
 }
 
 func TestOpenSourceAliasVideoPartsAndBadge(t *testing.T) {
-	m, biliSrc := browseFixture()
-	biliSrc.id = source.Bilibili
-	biliSrc.name = "哔哩哔哩"
-	biliSrc.mark = "B"
-	biliSrc.browseFn = func(_ context.Context, ref source.BrowseRef, page int) (source.BrowsePage, error) {
-		return source.BrowsePage{Title: "分P:" + ref.ID, Page: page}, nil
-	}
-	m.sources = source.NewRegistry(biliSrc)
+	m := fixtureModel()
+	m.sources = source.NewRegistry(bilibili.New(bili.New()))
 	m.width, m.height = 100, 30
 
 	biliMulti := store.NormalizeSong(store.Song{

@@ -1082,6 +1082,218 @@ final class LibraryScan {
   };
 }
 
+final class BrandMeta {
+  final String accentHex;
+  final String badgeText;
+  final String iconKey;
+  final String iconSvg;
+  BrandMeta({
+    required String accentHex,
+    required String badgeText,
+    required String iconKey,
+    required String iconSvg,
+  }) : accentHex = accentHex,
+       badgeText = badgeText,
+       iconKey = iconKey,
+       iconSvg = iconSvg;
+  factory BrandMeta.fromJson(Map<String, Object?> json) => BrandMeta(
+    accentHex: readString(json['accent_hex'], 'BrandMeta.accent_hex'),
+    badgeText: readString(json['badge_text'], 'BrandMeta.badge_text'),
+    iconKey: readString(json['icon_key'], 'BrandMeta.icon_key'),
+    iconSvg: readString(json['icon_svg'], 'BrandMeta.icon_svg'),
+  );
+  Map<String, Object?> toJson() => {
+    'accent_hex': accentHex,
+    'badge_text': badgeText,
+    'icon_key': iconKey,
+    'icon_svg': iconSvg,
+  };
+}
+
+final class WebLoginPolicy {
+  final String mobileUrl;
+  final String wideUrl;
+  final String mobileUserAgent;
+  final String wideUserAgent;
+  final bool wideViewportOnMobile;
+  final List<String> cookieUrls;
+  final List<String> allowedDomains;
+  final List<String> allowedCookies;
+  final String requiredCookie;
+  WebLoginPolicy({
+    required String mobileUrl,
+    required String wideUrl,
+    required String mobileUserAgent,
+    required String wideUserAgent,
+    required bool wideViewportOnMobile,
+    required List<String> cookieUrls,
+    required List<String> allowedDomains,
+    required List<String> allowedCookies,
+    required String requiredCookie,
+  }) : mobileUrl = mobileUrl,
+       wideUrl = wideUrl,
+       mobileUserAgent = mobileUserAgent,
+       wideUserAgent = wideUserAgent,
+       wideViewportOnMobile = wideViewportOnMobile,
+       cookieUrls = List<String>.unmodifiable(cookieUrls),
+       allowedDomains = List<String>.unmodifiable(allowedDomains),
+       allowedCookies = List<String>.unmodifiable(allowedCookies),
+       requiredCookie = requiredCookie;
+  factory WebLoginPolicy.fromJson(Map<String, Object?> json) => WebLoginPolicy(
+    mobileUrl: readString(json['mobile_url'], 'WebLoginPolicy.mobile_url'),
+    wideUrl: readString(json['wide_url'], 'WebLoginPolicy.wide_url'),
+    mobileUserAgent: readString(
+      json['mobile_user_agent'],
+      'WebLoginPolicy.mobile_user_agent',
+    ),
+    wideUserAgent: readString(
+      json['wide_user_agent'],
+      'WebLoginPolicy.wide_user_agent',
+    ),
+    wideViewportOnMobile: readBool(
+      json['wide_viewport_on_mobile'],
+      'WebLoginPolicy.wide_viewport_on_mobile',
+    ),
+    cookieUrls: readList(
+      json['cookie_urls'],
+      'WebLoginPolicy.cookie_urls',
+    ).map((item) => readString(item, 'WebLoginPolicy.cookie_urls[]')).toList(),
+    allowedDomains:
+        readList(json['allowed_domains'], 'WebLoginPolicy.allowed_domains')
+            .map((item) => readString(item, 'WebLoginPolicy.allowed_domains[]'))
+            .toList(),
+    allowedCookies:
+        readList(json['allowed_cookies'], 'WebLoginPolicy.allowed_cookies')
+            .map((item) => readString(item, 'WebLoginPolicy.allowed_cookies[]'))
+            .toList(),
+    requiredCookie: readString(
+      json['required_cookie'],
+      'WebLoginPolicy.required_cookie',
+    ),
+  );
+  Map<String, Object?> toJson() => {
+    'mobile_url': mobileUrl,
+    'wide_url': wideUrl,
+    'mobile_user_agent': mobileUserAgent,
+    'wide_user_agent': wideUserAgent,
+    'wide_viewport_on_mobile': wideViewportOnMobile,
+    'cookie_urls': cookieUrls.map((item) => item).toList(),
+    'allowed_domains': allowedDomains.map((item) => item).toList(),
+    'allowed_cookies': allowedCookies.map((item) => item).toList(),
+    'required_cookie': requiredCookie,
+  };
+}
+
+final class ExternalLink {
+  final String webUrl;
+  final String appUrl;
+  final List<String> androidPackages;
+  final String label;
+  ExternalLink({
+    required String webUrl,
+    required String appUrl,
+    required List<String> androidPackages,
+    required String label,
+  }) : webUrl = webUrl,
+       appUrl = appUrl,
+       androidPackages = List<String>.unmodifiable(androidPackages),
+       label = label;
+  factory ExternalLink.fromJson(Map<String, Object?> json) => ExternalLink(
+    webUrl: readString(json['web_url'], 'ExternalLink.web_url'),
+    appUrl: readString(json['app_url'], 'ExternalLink.app_url'),
+    androidPackages:
+        readList(json['android_packages'], 'ExternalLink.android_packages')
+            .map((item) => readString(item, 'ExternalLink.android_packages[]'))
+            .toList(),
+    label: readString(json['label'], 'ExternalLink.label'),
+  );
+  Map<String, Object?> toJson() => {
+    'web_url': webUrl,
+    'app_url': appUrl,
+    'android_packages': androidPackages.map((item) => item).toList(),
+    'label': label,
+  };
+}
+
+final class LyricProviderInfo {
+  final String id;
+  final String name;
+  final String mark;
+  final String kind;
+  final bool supportsSearch;
+  final bool supportsWordSync;
+  LyricProviderInfo({
+    required String id,
+    required String name,
+    required String mark,
+    required String kind,
+    required bool supportsSearch,
+    required bool supportsWordSync,
+  }) : id = id,
+       name = name,
+       mark = mark,
+       kind = kind,
+       supportsSearch = supportsSearch,
+       supportsWordSync = supportsWordSync;
+  factory LyricProviderInfo.fromJson(Map<String, Object?> json) =>
+      LyricProviderInfo(
+        id: readString(json['id'], 'LyricProviderInfo.id'),
+        name: readString(json['name'], 'LyricProviderInfo.name'),
+        mark: readString(json['mark'], 'LyricProviderInfo.mark'),
+        kind: readString(json['kind'], 'LyricProviderInfo.kind'),
+        supportsSearch: readBool(
+          json['supports_search'],
+          'LyricProviderInfo.supports_search',
+        ),
+        supportsWordSync: readBool(
+          json['supports_word_sync'],
+          'LyricProviderInfo.supports_word_sync',
+        ),
+      );
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    'mark': mark,
+    'kind': kind,
+    'supports_search': supportsSearch,
+    'supports_word_sync': supportsWordSync,
+  };
+}
+
+final class TrackPolicy {
+  final bool canWrite;
+  final bool supportsFeedback;
+  final bool supportsRelated;
+  final bool canOpenLink;
+  TrackPolicy({
+    required bool canWrite,
+    required bool supportsFeedback,
+    required bool supportsRelated,
+    required bool canOpenLink,
+  }) : canWrite = canWrite,
+       supportsFeedback = supportsFeedback,
+       supportsRelated = supportsRelated,
+       canOpenLink = canOpenLink;
+  factory TrackPolicy.fromJson(Map<String, Object?> json) => TrackPolicy(
+    canWrite: readBool(json['can_write'], 'TrackPolicy.can_write'),
+    supportsFeedback: readBool(
+      json['supports_feedback'],
+      'TrackPolicy.supports_feedback',
+    ),
+    supportsRelated: readBool(
+      json['supports_related'],
+      'TrackPolicy.supports_related',
+    ),
+    canOpenLink: readBool(json['can_open_link'], 'TrackPolicy.can_open_link'),
+  );
+  Map<String, Object?> toJson() => {
+    'can_write': canWrite,
+    'supports_feedback': supportsFeedback,
+    'supports_related': supportsRelated,
+    'can_open_link': canOpenLink,
+  };
+}
+
 final class SourceCapabilities {
   final List<String> names;
   final BigInt unknownBits;
@@ -1110,17 +1322,64 @@ final class SourceInfo {
   final String mark;
   final SourceCapabilities capabilities;
   final User user;
+  final String loginAppName;
+  final List<String> aliases;
+  final String lyricName;
+  final BrandMeta brand;
+  final WebLoginPolicy? webLogin;
+  final bool supportsTypedSearch;
+  final bool supportsFm;
+  final bool supportsLike;
+  final bool supportsFmTrash;
+  final bool supportsPlaylistManage;
+  final bool supportsMultiPart;
+  final bool supportsOfficialLyrics;
+  final Map<String, String> coverHeaders;
+  final List<String> nonWritableRemotePrefixes;
+  final List<String> urlHints;
   SourceInfo({
     required SourceID id,
     required String name,
     required String mark,
     required SourceCapabilities capabilities,
     required User user,
+    required String loginAppName,
+    required List<String> aliases,
+    required String lyricName,
+    required BrandMeta brand,
+    WebLoginPolicy? webLogin,
+    required bool supportsTypedSearch,
+    required bool supportsFm,
+    required bool supportsLike,
+    required bool supportsFmTrash,
+    required bool supportsPlaylistManage,
+    required bool supportsMultiPart,
+    required bool supportsOfficialLyrics,
+    required Map<String, String> coverHeaders,
+    required List<String> nonWritableRemotePrefixes,
+    required List<String> urlHints,
   }) : id = id,
        name = name,
        mark = mark,
        capabilities = capabilities,
-       user = user;
+       user = user,
+       loginAppName = loginAppName,
+       aliases = List<String>.unmodifiable(aliases),
+       lyricName = lyricName,
+       brand = brand,
+       webLogin = webLogin,
+       supportsTypedSearch = supportsTypedSearch,
+       supportsFm = supportsFm,
+       supportsLike = supportsLike,
+       supportsFmTrash = supportsFmTrash,
+       supportsPlaylistManage = supportsPlaylistManage,
+       supportsMultiPart = supportsMultiPart,
+       supportsOfficialLyrics = supportsOfficialLyrics,
+       coverHeaders = Map<String, String>.unmodifiable(coverHeaders),
+       nonWritableRemotePrefixes = List<String>.unmodifiable(
+         nonWritableRemotePrefixes,
+       ),
+       urlHints = List<String>.unmodifiable(urlHints);
   factory SourceInfo.fromJson(Map<String, Object?> json) => SourceInfo(
     id: SourceID(readString(json['id'], 'SourceInfo.id')),
     name: readString(json['name'], 'SourceInfo.name'),
@@ -1129,6 +1388,61 @@ final class SourceInfo {
       readObject(json['capabilities'], 'SourceInfo.capabilities'),
     ),
     user: User.fromJson(readObject(json['user'], 'SourceInfo.user')),
+    loginAppName: readString(
+      json['login_app_name'],
+      'SourceInfo.login_app_name',
+    ),
+    aliases: readList(
+      json['aliases'],
+      'SourceInfo.aliases',
+    ).map((item) => readString(item, 'SourceInfo.aliases[]')).toList(),
+    lyricName: readString(json['lyric_name'], 'SourceInfo.lyric_name'),
+    brand: BrandMeta.fromJson(readObject(json['brand'], 'SourceInfo.brand')),
+    webLogin: json['web_login'] == null
+        ? null
+        : WebLoginPolicy.fromJson(
+            readObject(json['web_login'], 'SourceInfo.web_login'),
+          ),
+    supportsTypedSearch: readBool(
+      json['supports_typed_search'],
+      'SourceInfo.supports_typed_search',
+    ),
+    supportsFm: readBool(json['supports_fm'], 'SourceInfo.supports_fm'),
+    supportsLike: readBool(json['supports_like'], 'SourceInfo.supports_like'),
+    supportsFmTrash: readBool(
+      json['supports_fm_trash'],
+      'SourceInfo.supports_fm_trash',
+    ),
+    supportsPlaylistManage: readBool(
+      json['supports_playlist_manage'],
+      'SourceInfo.supports_playlist_manage',
+    ),
+    supportsMultiPart: readBool(
+      json['supports_multi_part'],
+      'SourceInfo.supports_multi_part',
+    ),
+    supportsOfficialLyrics: readBool(
+      json['supports_official_lyrics'],
+      'SourceInfo.supports_official_lyrics',
+    ),
+    coverHeaders: readStringMap(
+      json['cover_headers'],
+      'SourceInfo.cover_headers',
+    ),
+    nonWritableRemotePrefixes:
+        readList(
+              json['non_writable_remote_prefixes'],
+              'SourceInfo.non_writable_remote_prefixes',
+            )
+            .map(
+              (item) =>
+                  readString(item, 'SourceInfo.non_writable_remote_prefixes[]'),
+            )
+            .toList(),
+    urlHints: readList(
+      json['url_hints'],
+      'SourceInfo.url_hints',
+    ).map((item) => readString(item, 'SourceInfo.url_hints[]')).toList(),
   );
   Map<String, Object?> toJson() => {
     'id': id.value,
@@ -1136,6 +1450,23 @@ final class SourceInfo {
     'mark': mark,
     'capabilities': capabilities.toJson(),
     'user': user.toJson(),
+    'login_app_name': loginAppName,
+    'aliases': aliases.map((item) => item).toList(),
+    'lyric_name': lyricName,
+    'brand': brand.toJson(),
+    'web_login': webLogin == null ? null : webLogin!.toJson(),
+    'supports_typed_search': supportsTypedSearch,
+    'supports_fm': supportsFm,
+    'supports_like': supportsLike,
+    'supports_fm_trash': supportsFmTrash,
+    'supports_playlist_manage': supportsPlaylistManage,
+    'supports_multi_part': supportsMultiPart,
+    'supports_official_lyrics': supportsOfficialLyrics,
+    'cover_headers': coverHeaders,
+    'non_writable_remote_prefixes': nonWritableRemotePrefixes
+        .map((item) => item)
+        .toList(),
+    'url_hints': urlHints.map((item) => item).toList(),
   };
 }
 

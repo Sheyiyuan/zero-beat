@@ -110,7 +110,7 @@ class SearchController extends Notifier<SearchState> {
   void setSource(String value) {
     if (value == state.source) return;
     _generation++;
-    final nextKind = (value == '' || value == 'netease')
+    final nextKind = ref.read(sourceListProvider).supportsTypedSearch(value)
         ? state.kind
         : SearchKind.valueTrack;
     state = state.copy(
@@ -235,12 +235,11 @@ class SearchController extends Notifier<SearchState> {
         if (api is! CoreFeatureTransport) {
           throw UnsupportedError('当前核心未提供分类搜索');
         }
-        final typedSource = source.isEmpty ? 'netease' : source;
         final result = await api.searchTyped(
           trimmed,
           kind: kind,
           page: page,
-          source: typedSource,
+          source: source,
         );
         if (generation != _generation) return;
         final merged = page <= 1

@@ -11,6 +11,7 @@ import 'package:zero_beat_gui/shared/player_bar.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
 import 'support/fake_core.dart';
+import 'support/feature_api.dart';
 import 'support/fake_system_volume.dart';
 import 'support/pump_app.dart';
 import 'support/samples.dart';
@@ -49,6 +50,22 @@ class _RedesignFeatureApi extends FakeCoreApi implements CoreFeatureTransport {
     Map<String, Object?> params,
   ) async {
     switch (method) {
+      case 'auth.accounts':
+        return {
+          'sources': [for (final s in sampleSources()) s.toJson()],
+        };
+      case 'source.track_policies':
+        return samplePolicies(params);
+      case 'source.open_track_link':
+        final ref = params['track_ref'] as Map;
+        expect(ref['page'], 2);
+        expect(params['position_sec'], 42);
+        return ExternalLink(
+          webUrl: 'https://www.bilibili.com/video/BV1xx411c7mD?p=2&t=42',
+          appUrl: '',
+          androidPackages: [],
+          label: '视频',
+        ).toJson();
       case 'lyrics.get':
         return lyricsResult.toJson();
       case 'content.comments':
@@ -595,7 +612,7 @@ void main() {
       final list = tester.widget<ReorderableListView>(
         find.byKey(const Key('queue-list')),
       );
-      list.onReorder!(0, 3);
+      list.onReorderItem!(0, 2);
       await tester.pump();
 
       // Immediately after drop (before moveQueue RPC finishes), the row order
@@ -698,11 +715,17 @@ void main() {
         title: '网易云单曲',
       );
       expect(
-        songActionsFor(biliSong).any((a) => a.id == 'open-source'),
+        songActionsFor(
+          biliSong,
+          policy: samplePolicy(),
+        ).any((a) => a.id == 'open-source'),
         isTrue,
       );
       expect(
-        songActionsFor(neSong).any((a) => a.id == 'open-source'),
+        songActionsFor(
+          neSong,
+          policy: samplePolicy(),
+        ).any((a) => a.id == 'open-source'),
         isTrue,
       );
 
@@ -710,7 +733,7 @@ void main() {
       externalUrlOpenerOverride = (url) async => opened.add(url);
       addTearDown(() => externalUrlOpenerOverride = null);
 
-      final api = FakeCoreApi(
+      final api = _RedesignFeatureApi(
         view: playerView(
           current: biliSong,
           queue: [biliSong],

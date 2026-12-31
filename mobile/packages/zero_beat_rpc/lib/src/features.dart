@@ -23,6 +23,34 @@ extension CoreFeatures on CoreApi {
     String method, [
     Map<String, Object?> params = const {},
   ]) => _features.featureCall(method, params);
+
+  /// All registered sources in registry order, including sources without accounts.
+  Future<List<SourceInfo>> sources() => accounts();
+
+  Future<List<LyricProviderInfo>> lyricsProviders() async => _list(
+    await _request('lyrics.providers'),
+    'providers',
+    LyricProviderInfo.fromJson,
+  );
+
+  Future<ExternalLink> openTrackLink(
+    TrackRef trackRef,
+    int positionSec,
+  ) async => ExternalLink.fromJson(
+    await _request('source.open_track_link', {
+      'track_ref': trackRef.toJson(),
+      'position_sec': positionSec,
+    }),
+  );
+
+  Future<List<TrackPolicy>> trackPolicies(List<TrackRef> refs) async => _list(
+    await _request('source.track_policies', {
+      'track_refs': [for (final ref in refs) ref.toJson()],
+    }),
+    'policies',
+    TrackPolicy.fromJson,
+  );
+
   Future<List<SourceInfo>> accounts({bool refresh = false}) async => _list(
     await _request('auth.accounts', {'refresh': refresh}),
     'sources',

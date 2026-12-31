@@ -77,7 +77,7 @@ var moreRegionRankings = []regionLink{
 }
 
 func (s *Source) BrowseRoots() []source.BrowseEntry {
-	return []source.BrowseEntry{
+	roots := []source.BrowseEntry{
 		{
 			Title:    "B 站音乐排行榜",
 			Subtitle: "音乐区全站热榜，支持加入曲库",
@@ -89,6 +89,21 @@ func (s *Source) BrowseRoots() []source.BrowseEntry {
 			Ref:      source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseRegion, ID: "3"},
 		},
 	}
+	if s != nil && s.LoggedIn() {
+		roots = append(roots,
+			source.BrowseEntry{
+				Title:    "B 站订阅合集 / 收藏夹",
+				Subtitle: "已订阅的合集与收藏夹，支持只读导入",
+				Ref:      source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseCollected},
+			},
+			source.BrowseEntry{
+				Title:    "B 站稍后再看",
+				Subtitle: "账号内的稍后再看列表",
+				Ref:      source.BrowseRef{Source: source.Bilibili, Kind: source.BrowseWatchLater},
+			},
+		)
+	}
+	return roots
 }
 
 func (s *Source) TrackProfiles(ctx context.Context, ref source.Ref) ([]source.BrowseEntry, error) {
@@ -159,10 +174,7 @@ func (s *Source) TrackProfiles(ctx context.Context, ref source.Ref) ([]source.Br
 
 func (s *Source) Browse(ctx context.Context, ref source.BrowseRef, page int) (source.BrowsePage, error) {
 	out := source.BrowsePage{Page: max(1, page)}
-	if ref.Source != source.Bilibili {
-		return out, fmt.Errorf("bilibili: 不支持的来源")
-	}
-	if err := source.ValidateBrowseRef(ref); err != nil {
+	if err := s.ValidateBrowseRef(ref); err != nil {
 		return out, err
 	}
 	id := strings.TrimSpace(ref.ID)

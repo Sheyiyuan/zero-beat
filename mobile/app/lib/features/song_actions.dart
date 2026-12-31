@@ -12,6 +12,7 @@ import '../app/icons.dart';
 import '../app/providers.dart';
 import '../app/theme.dart';
 import '../shared/playback.dart';
+import '../shared/sources.dart';
 import '../shared/zero_toast.dart';
 import 'cloud_playlist_actions.dart';
 import 'content_pages.dart';
@@ -45,6 +46,8 @@ class _SongActionGroup {
 
 List<SongAction> songActionsFor(
   Song song, {
+  SourceInfo? source,
+  TrackPolicy? policy,
   String? playlistId,
   bool cloudRemovable = false,
 }) => [
@@ -53,31 +56,20 @@ List<SongAction> songActionsFor(
     const SongAction(id: 'download', label: '下载', icon: AppIcons.download),
   const SongAction(id: 'next', label: '下一首播放', icon: AppIcons.playNext),
   const SongAction(id: 'enqueue', label: '加入队列', icon: AppIcons.queue),
-  if (supportsTrackLike(song))
+  if (supportsTrackLike(song, source, policy))
     const SongAction(id: 'like', label: '红心喜欢', icon: AppIcons.heart),
   const SongAction(id: 'save', label: '加入歌单', icon: AppIcons.addToPlaylist),
   const SongAction(id: 'alias', label: '修改歌名别名', icon: AppIcons.edit),
   const SongAction(id: 'tags', label: '标签与摘要', icon: AppIcons.tags),
   const SongAction(id: 'lyrics', label: '歌词与来源', icon: AppIcons.lyrics),
-  if (song.source.value != 'local') ...[
+  if (source?.has('comments') == true)
     const SongAction(id: 'comments', label: '查看评论', icon: AppIcons.comments),
-    if (!isNetEaseProgram(song))
-      const SongAction(id: 'related', label: '相关推荐', icon: AppIcons.related),
-    SongAction(
-      id: 'authors',
-      label: song.source == SourceID.valueBilibili
-          ? 'UP 主／分 P 与合集'
-          : '作者／所属电台',
-      icon: AppIcons.person,
-    ),
-  ],
-  if (canOpenInSource(song)) _openSourceActionFor(song),
+  if (source?.has('related') == true && policy?.supportsRelated == true)
+    const SongAction(id: 'related', label: '相关推荐', icon: AppIcons.related),
+  if (source != null && source.has('browse')) _authorsAction(source),
+  if (canOpenInSource(song, policy)) _openSourceActionFor(song),
   if (playlistId != null && playlistId.isNotEmpty)
-    const SongAction(
-      id: 'hide',
-      label: '本地隐藏（不回源）',
-      icon: AppIcons.hide,
-    ),
+    const SongAction(id: 'hide', label: '本地隐藏（不回源）', icon: AppIcons.hide),
   if (playlistId != null && playlistId.isNotEmpty && cloudRemovable)
     const SongAction(
       id: 'cloud_remove',
@@ -86,25 +78,35 @@ List<SongAction> songActionsFor(
     ),
 ];
 
+SongAction _authorsAction(SourceInfo source) => SongAction(
+  id: 'authors',
+  label: source.supportsMultiPart ? '作者／分 P 与合集' : '作者／所属电台',
+  icon: AppIcons.person,
+);
+
 List<_SongActionGroup> _currentPlayingGroups(
   Song song,
   List<SongAction> extra, {
+  required SourceInfo? source,
+  required TrackPolicy? policy,
   bool liked = false,
   bool fmMode = false,
 }) {
   final remote = song.source.value != 'local';
-  final hasSourceTarget = canOpenInSource(song);
+  final hasSourceTarget = canOpenInSource(song, policy);
   return [
     _SongActionGroup(
       title: '曲库',
       items: [
-        if (supportsTrackLike(song))
+        if (supportsTrackLike(song, source, policy))
           SongAction(
             id: 'like',
             label: liked ? '取消红心' : '红心喜欢',
             icon: AppIcons.heart,
           ),
-        if (fmMode)
+        if (fmMode &&
+            source?.supportsFmTrash == true &&
+            policy?.supportsFeedback == true)
           const SongAction(
             id: 'fm_trash',
             label: '不喜欢并跳过（私人漫游）',
@@ -131,7 +133,8 @@ List<_SongActionGroup> _currentPlayingGroups(
         const SongAction(id: 'tags', label: '标签与摘要', icon: AppIcons.tags),
         const SongAction(id: 'clip', label: '片段编辑', icon: AppIcons.clip),
         const SongAction(id: 'restart', label: '从头播放', icon: AppIcons.restart),
-        if (remote)
+        if (source?.has('comments') == true ||
+            (source?.has('related') == true && policy?.supportsRelated == true))
           const SongAction(
             id: 'content',
             label: '查看评论与相关',
@@ -144,18 +147,11 @@ List<_SongActionGroup> _currentPlayingGroups(
         ),
       ],
     ),
-    if (remote || hasSourceTarget)
+    if (source?.has('browse') == true || hasSourceTarget)
       _SongActionGroup(
         title: remote ? '探索' : '来源',
         items: [
-          if (remote)
-            SongAction(
-              id: 'authors',
-              label: song.source == SourceID.valueBilibili
-                  ? 'UP 主／分 P 与合集'
-                  : '作者／所属电台',
-              icon: AppIcons.person,
-            ),
+          if (source != null && source.has('browse')) _authorsAction(source),
           if (hasSourceTarget) _openSourceActionFor(song),
         ],
       ),
@@ -248,7 +244,6 @@ Future<void> runSongAction(
         await openAuthors(context, api, song, authorsOnly: false);
       }
     case 'open-source':
-    case 'open-bilibili':
       await _openInSource(ref, song);
     case 'hide':
       if (playlistId == null || playlistId.isEmpty) return;
@@ -291,10 +286,31 @@ Future<void> showSongMenu(
   FutureOr<void> Function(String action)? onExtra,
   bool currentPlaying = false,
 }) async {
+  // Local actions remain usable if the core cannot supply remote metadata.
+  final (policy, sources) = await (
+    ref
+        .read(trackPolicyProvider(trackKey(song)).future)
+        .catchError((Object _) => null),
+    ref
+        .read(sourcesProvider.future)
+        .catchError((Object _) => const <SourceInfo>[]),
+  ).wait;
+  if (!context.mounted) return;
+  final source = sources.lookup(song.source);
+  if (source?.supportsFmTrash != true || policy?.supportsFeedback != true) {
+    extra = extra.where((action) => action.id != 'fm_trash').toList();
+  }
   final fmMode = currentPlaying && ref.read(playerProvider).fmSource.isNotEmpty;
   final liked = currentPlaying && isTrackLikedNow(ref, song);
   final groups = currentPlaying
-      ? _currentPlayingGroups(song, extra, liked: liked, fmMode: fmMode)
+      ? _currentPlayingGroups(
+          song,
+          extra,
+          source: source,
+          policy: policy,
+          liked: liked,
+          fmMode: fmMode,
+        )
       : null;
   final playlist = playlistId == null || playlistId.isEmpty
       ? null
@@ -304,12 +320,15 @@ Future<void> showSongMenu(
             .where((item) => item.id == playlistId)
             .firstOrNull;
   final cloudRemovable =
-      playlist != null && canRemoveSongFromCloudPlaylist(playlist, song);
+      playlist != null &&
+      canRemoveSongFromCloudPlaylist(playlist, song, source, policy);
   final actions = currentPlaying
       ? const <SongAction>[]
       : <SongAction>[
           ...songActionsFor(
             song,
+            source: source,
+            policy: policy,
             playlistId: playlistId,
             cloudRemovable: cloudRemovable,
           ),

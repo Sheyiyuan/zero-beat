@@ -324,10 +324,7 @@ func (c *clientConn) helloResult(caps []string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	accounts := map[string]accountBrief{
-		"bilibili": {LoggedIn: false, Name: ""},
-		"netease":  {LoggedIn: false, Name: ""},
-	}
+	accounts := make(map[string]accountBrief)
 	sources, srcErr := c.srv.sess.Sources(c.ctx)
 	if srcErr != nil {
 		return nil, srcErr
@@ -360,9 +357,6 @@ func (c *clientConn) helloResult(caps []string) (any, error) {
 }
 
 func accountSource(src session.SourceStatus) bool {
-	if src.ID == "bilibili" || src.ID == "netease" {
-		return true
-	}
 	for _, name := range src.Capabilities {
 		if name == "account" {
 			return true

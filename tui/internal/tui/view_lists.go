@@ -70,7 +70,7 @@ func (m *Model) renderLibrary(h int) []string {
 			if cur.Frozen && cur.Kind == "remote" {
 				header += " · 已冻结"
 			}
-			if cur.Kind == "remote" && app.IsNonWritableRemoteID(cur.RemoteID) {
+			if cur.Kind == "remote" && m.nonWritableRemoteID(source.ID(cur.Source), cur.RemoteID) {
 				header += " · 只读"
 			}
 			if cur.Kind == store.PlaylistKindFolder {
@@ -566,7 +566,7 @@ func (m *Model) renderFolders(h int) []string {
 	for i := start; i < end; i++ {
 		p := m.folderItems[i]
 		title := p.Title
-		if p.ReadOnly || app.IsNonWritableRemoteID(p.RemoteID) {
+		if p.ReadOnly || m.nonWritableRemoteID(p.Source, p.RemoteID) {
 			title += " [只读]"
 		}
 		// ▶ 只表示正在播放；导入页的光标只用蓝底。

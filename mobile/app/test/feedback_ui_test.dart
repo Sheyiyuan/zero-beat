@@ -10,6 +10,7 @@ import 'package:zero_beat_gui/features/song_actions.dart';
 import 'package:zero_beat_gui/features/track_feedback.dart';
 import 'package:zero_beat_gui/shared/playback.dart';
 import 'package:zero_beat_gui/shared/player_bar.dart';
+import 'package:zero_beat_gui/shared/sources.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
 import 'support/feature_api.dart';
@@ -112,46 +113,88 @@ Widget _wrapNowPlaying(_FeedbackFeatureApi api) => ProviderScope(
   overrides: [coreApiProvider.overrideWithValue(api)],
   child: MaterialApp(
     theme: buildZeroTheme(),
-    home: const Scaffold(body: NowPlayingBody()),
+    home: SourceScope(
+      sources: api.sources,
+      child: const Scaffold(body: NowPlayingBody()),
+    ),
   ),
 );
 
 void main() {
-  test('supportsTrackLike and songActionsFor include like only for NetEase songs', () {
-    final neSong = sampleSong(
-      id: 'netease:1001:1',
-      remoteId: '1001',
-      source: SourceID.valueNetease,
-    );
-    final neProgram = sampleSong(
-      id: 'netease:program:2001:1',
-      remoteId: 'program:2001',
-      source: SourceID.valueNetease,
-    );
-    final biliSong = sampleSong(
-      id: 'bilibili:BV1xx:1',
-      remoteId: 'BV1xx',
-      source: SourceID.valueBilibili,
-    );
-    final localSong = sampleSong(
-      id: 'local:file.mp3:1',
-      remoteId: '/music/file.mp3',
-      source: SourceID.valueLocal,
-    );
+  test(
+    'supportsTrackLike and songActionsFor include like only for NetEase songs',
+    () {
+      final neSong = sampleSong(
+        id: 'netease:1001:1',
+        remoteId: '1001',
+        source: SourceID.valueNetease,
+      );
+      final neProgram = sampleSong(
+        id: 'netease:program:2001:1',
+        remoteId: 'program:2001',
+        source: SourceID.valueNetease,
+      );
+      final biliSong = sampleSong(
+        id: 'bilibili:BV1xx:1',
+        remoteId: 'BV1xx',
+        source: SourceID.valueBilibili,
+      );
+      final localSong = sampleSong(
+        id: 'local:file.mp3:1',
+        remoteId: '/music/file.mp3',
+        source: SourceID.valueLocal,
+      );
 
-    expect(supportsTrackLike(neSong), isTrue);
-    expect(supportsTrackLike(neProgram), isFalse);
-    expect(supportsTrackLike(biliSong), isFalse);
-    expect(supportsTrackLike(localSong), isFalse);
+      final sources = sampleSources();
+      expect(supportsTrackLike(neSong, sources.first, samplePolicy()), isTrue);
+      expect(
+        supportsTrackLike(
+          neProgram,
+          sources.first,
+          samplePolicy(episode: true),
+        ),
+        isFalse,
+      );
+      expect(
+        supportsTrackLike(biliSong, sources.last, samplePolicy()),
+        isFalse,
+      );
+      expect(supportsTrackLike(localSong, null, null), isFalse);
 
-    expect(
-      songActionsFor(neSong).any((a) => a.id == 'like' && a.label == '红心喜欢'),
-      isTrue,
-    );
-    expect(songActionsFor(neProgram).any((a) => a.id == 'like'), isFalse);
-    expect(songActionsFor(biliSong).any((a) => a.id == 'like'), isFalse);
-    expect(songActionsFor(localSong).any((a) => a.id == 'like'), isFalse);
-  });
+      expect(
+        songActionsFor(
+          neSong,
+          source: sources.first,
+          policy: samplePolicy(),
+        ).any((a) => a.id == 'like' && a.label == '红心喜欢'),
+        isTrue,
+      );
+      expect(
+        songActionsFor(
+          neProgram,
+          source: sources.first,
+          policy: samplePolicy(episode: true),
+        ).any((a) => a.id == 'like'),
+        isFalse,
+      );
+      expect(
+        songActionsFor(
+          biliSong,
+          source: sources.last,
+          policy: samplePolicy(),
+        ).any((a) => a.id == 'like'),
+        isFalse,
+      );
+      expect(
+        songActionsFor(
+          localSong,
+          source: null,
+          policy: null,
+        ).any((a) => a.id == 'like'),
+        isFalse,
+      );
+    },
+  );
 
   testWidgets(
     'NowPlayingCoverStage shows Heart for NetEase only, toggles liked state, rolls back on error, and swaps transport slot in FM mode',

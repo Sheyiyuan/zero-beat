@@ -413,7 +413,7 @@ func (m *Model) handleSearchInput(key tea.Key) (tea.Model, tea.Cmd) {
 				m.searchBusy = false
 				return m, cmd
 			}
-			if m.isDaemonClient() && looksLikeSourceLink(keyword) {
+			if m.isDaemonClient() && m.looksLikeSourceLink(keyword) {
 				m.searchBusy = true
 				return m, m.daemonOpenLinkCmd(keyword, false)
 			}

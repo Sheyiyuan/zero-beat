@@ -91,6 +91,8 @@ type Ref struct {
 	ExternalID string // 音源内的稳定 ID
 	Page       int
 	CID        int64 // 平台扩展字段；B 站分 P 为 cid，其他音源为 0
+	// 使用指针保持 Ref 可比较，扩展信息不参与 Key。
+	Extra *map[string]string `json:"extra,omitempty"`
 }
 
 // Key 返回稳定 ID，格式与 store.SongID 保持一致。
@@ -114,15 +116,27 @@ type Track struct {
 	Album      string
 	Duration   int // 秒
 	Cover      string
+	Kind       TrackKind         `json:"kind,omitempty"`
+	Extra      map[string]string `json:"extra,omitempty"`
 }
 
 // Ref 返回曲目的定位信息。
 func (t Track) Ref() Ref {
-	return Ref{Source: t.Source, ExternalID: t.ExternalID, Page: t.Page, CID: t.CID}
+	ref := Ref{Source: t.Source, ExternalID: t.ExternalID, Page: t.Page, CID: t.CID}
+	if t.Extra != nil {
+		extra := t.Extra
+		ref.Extra = &extra
+	}
+	return ref
 }
 
 // Key 返回稳定 ID。
 func (t Track) Key() string { return t.Ref().Key() }
+
+// TrackReader 只读取曲目元数据，不请求播放流。
+type TrackReader interface {
+	Track(ctx context.Context, ref Ref) (Track, error)
+}
 
 // Candidate 是搜索结果条目。
 type Candidate struct {
@@ -405,14 +419,19 @@ type SessionRefresher interface {
 
 // Registry 保存按 ID 索引的音源，顺序决定界面展示顺序。
 type Registry struct {
-	order   []Source
-	byID    map[ID]Source
-	aliases map[string]ID
+	order     []Source
+	byID      map[ID]Source
+	aliases   map[string]ID
+	manifests map[ID]SourceManifest
 }
 
 // NewRegistry 创建注册表；nil 音源会被忽略。
 func NewRegistry(sources ...Source) *Registry {
-	r := &Registry{byID: map[ID]Source{}, aliases: map[string]ID{}}
+	r := &Registry{
+		byID:      map[ID]Source{},
+		aliases:   map[string]ID{},
+		manifests: map[ID]SourceManifest{},
+	}
 	for _, s := range sources {
 		if s == nil {
 			continue
@@ -422,10 +441,10 @@ func NewRegistry(sources ...Source) *Registry {
 		r.byID[id] = s
 		r.bindAlias(string(id), id)
 		r.bindAlias(s.Name(), id)
-		if a, ok := s.(Aliased); ok {
-			for _, alias := range a.Aliases() {
-				r.bindAlias(alias, id)
-			}
+		m := manifestFor(s)
+		r.manifests[id] = m
+		for _, alias := range m.Aliases {
+			r.bindAlias(alias, id)
 		}
 	}
 	return r
@@ -498,10 +517,13 @@ func (r *Registry) Mark(id ID) string {
 
 // LyricName 返回歌词来源展示名。
 func (r *Registry) LyricName(id ID) string {
-	src := r.Get(id)
-	if src == nil {
-		return "平台歌词"
+	if r != nil && r.manifests[id].LyricName != "" {
+		return r.manifests[id].LyricName
 	}
+	return "平台歌词"
+}
+
+func lyricName(src Source) string {
 	if n, ok := src.(LyricNamer); ok && strings.TrimSpace(n.LyricName()) != "" {
 		return n.LyricName()
 	}
@@ -510,10 +532,13 @@ func (r *Registry) LyricName(id ID) string {
 
 // LoginAppName 返回扫码登录页提示的 App 名称。
 func (r *Registry) LoginAppName(id ID) string {
-	src := r.Get(id)
-	if src == nil {
-		return "手机 App"
+	if r != nil && r.manifests[id].LoginAppName != "" {
+		return r.manifests[id].LoginAppName
 	}
+	return "手机 App"
+}
+
+func loginAppName(src Source) string {
 	if n, ok := src.(LoginNamer); ok && strings.TrimSpace(n.LoginAppName()) != "" {
 		return n.LoginAppName()
 	}

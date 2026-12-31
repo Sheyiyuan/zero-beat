@@ -1,28 +1,18 @@
+import 'package:flutter/widgets.dart';
 import 'package:zero_beat_core/zero_beat_core.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
-String sourceLabel(SourceID source) => _sourceName(source.value);
+import 'sources.dart';
 
-String sourceShortLabel(SourceID source) => _sourceShort(source.value);
+String sourceLabel(BuildContext context, SourceID source) =>
+    SourceScope.lookup(context, source)?.displayName ??
+    (source == SourceID.valueLocal ? '本机' : source.value);
 
-String accountLabel(String id) => _sourceName(id);
-
-String _sourceName(String id) {
-  return switch (id) {
-    'bilibili' => '哔哩哔哩',
-    'netease' => '网易云',
-    'local' => '本机',
-    _ => id,
-  };
-}
-
-String _sourceShort(String id) {
-  return switch (id) {
-    'bilibili' => '哔站',
-    'netease' => '网易',
-    'local' => '本机',
-    _ => id,
-  };
+String sourceShortLabel(BuildContext context, SourceID source) {
+  final info = SourceScope.lookup(context, source);
+  return info != null && info.mark.isNotEmpty
+      ? info.mark
+      : sourceLabel(context, source);
 }
 
 String formatClipRangeLabel(int startMs, int endMs) {

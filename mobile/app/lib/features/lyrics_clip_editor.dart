@@ -346,7 +346,7 @@ class _ClipEditorState extends ConsumerState<ClipEditor> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '${sourceShortLabel(widget.song.source)}'
+                            '${sourceShortLabel(context, widget.song.source)}'
                             '${unknownDuration ? ' · 暂未获取时长' : ' · 总时长 ${formatClock(durationMs)}'}',
                             style: TextStyle(
                               color: context.zero.muted,

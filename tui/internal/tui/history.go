@@ -327,10 +327,6 @@ func fallbackSongByID(songID, title, artist, src string, durMS int64) store.Song
 		}
 		remoteID = parts[1]
 	}
-	bvid := ""
-	if src == string(source.Bilibili) {
-		bvid = remoteID
-	}
 	dur := 0
 	if durMS > 0 {
 		dur = int(durMS / 1000)
@@ -339,7 +335,7 @@ func fallbackSongByID(songID, title, artist, src string, durMS int64) store.Song
 		ID:       songID,
 		Source:   src,
 		RemoteID: remoteID,
-		BVID:     bvid,
+		BVID:     source.LegacyBVID(source.ID(src), remoteID),
 		Page:     page,
 		Title:    title,
 		Artist:   artist,

@@ -30,6 +30,7 @@ import 'playback.dart';
 import 'queue_panel.dart';
 import 'seek_bar.dart';
 import 'song_tile.dart';
+import 'sources.dart';
 import 'swipe_to_skip.dart';
 import 'track_swipe_card.dart';
 import 'zero_toast.dart';
@@ -123,7 +124,18 @@ class _PlayerBarState extends ConsumerState<PlayerBar> {
     final extractedSeed = cover.isEmpty
         ? null
         : (cachedCoverSeed(cover) ??
-              ref.watch(coverSeedColorProvider(cover)).value);
+              ref
+                  .watch(
+                    coverSeedColorProvider((
+                      cover,
+                      SourceScope.lookup(
+                            context,
+                            snapshot.current?.source,
+                          )?.coverHeaders ??
+                          const <String, String>{},
+                    )),
+                  )
+                  .value);
     final tint = CoverTintPalette.fromSeed(
       extractedSeed ?? scheme.primary,
       brightness: theme.brightness,
@@ -265,6 +277,7 @@ class _PlayerBarState extends ConsumerState<PlayerBar> {
                                         children: [
                                           const SizedBox(width: 8),
                                           CoverArt(
+                                            source: frame.current?.source,
                                             cover: frame.current?.cover ?? '',
                                             size: 40,
                                             radius: 8,

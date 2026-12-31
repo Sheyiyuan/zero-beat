@@ -8,7 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sheyiyuan/zero-beat/core/app"
 	"github.com/sheyiyuan/zero-beat/core/media"
+	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
 )
 
@@ -23,22 +25,17 @@ const (
 	defaultPlaybackSpeed        = 1.0
 )
 
-// ShouldRememberProgress 判断一首曲目是否需要记录并自动续播断点进度。
-// 片段裁剪激活时禁用；网易云播客节目或总时长达到 10 分钟及以上的长音频启用。
+// ShouldRememberProgress 供无注册表的旧调用方判断单集及长音频的续播策略。
 func ShouldRememberProgress(song store.Song, durationMS int64, clip store.Clip) bool {
+	return shouldRememberProgress(nil, song, durationMS, clip)
+}
+
+func shouldRememberProgress(reg *source.Registry, song store.Song, durationMS int64, clip store.Clip) bool {
 	if clip.Active() {
 		return false
 	}
-	if song.Source == "netease" && strings.HasPrefix(song.ExternalID(), "program:") {
-		return true
-	}
-	if durationMS >= progressLongAudioMS {
-		return true
-	}
-	if durationMS == 0 && song.Duration >= progressLongAudioSec {
-		return true
-	}
-	return false
+	return reg.IsEpisode(app.RefFromSong(song)) || durationMS >= progressLongAudioMS ||
+		(durationMS == 0 && song.Duration >= progressLongAudioSec)
 }
 
 func isResumableProgress(posMS, durMS int64) bool {
@@ -102,7 +99,7 @@ func (s *Session) saveCurrentProgress(notifySync bool) {
 		return
 	}
 	durMS := s.progressDurMS(song)
-	if !ShouldRememberProgress(song, durMS, s.clipFor(song)) {
+	if !shouldRememberProgress(s.svc.Sources(), song, durMS, s.clipFor(song)) {
 		return
 	}
 	posMS := s.currentPosMS()
@@ -146,7 +143,7 @@ func (s *Session) resolveAutoResume(song store.Song, requested time.Duration) ti
 	if durMS <= 0 && prog.DurationMS > 0 {
 		durMS = prog.DurationMS
 	}
-	if !ShouldRememberProgress(song, durMS, s.clipFor(song)) {
+	if !shouldRememberProgress(s.svc.Sources(), song, durMS, s.clipFor(song)) {
 		return requested
 	}
 	if !isResumableProgress(prog.PositionMS, durMS) {

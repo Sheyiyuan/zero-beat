@@ -15,19 +15,29 @@ import (
 // ---- Auth / Sources RPC ----
 
 type daemonSourceInfo struct {
-	ID                  source.ID         `json:"id"`
-	Name                string            `json:"name"`
-	Mark                string            `json:"mark"`
-	Caps                []string          `json:"caps"`
-	CapsMask            source.Capability `json:"caps_mask"`
-	SupportsLogin       bool              `json:"supports_login"`
-	SupportsTypedSearch bool              `json:"supports_typed_search,omitempty"`
-	LoggedIn            bool              `json:"logged_in"`
-	UserID              string            `json:"user_id,omitempty"`
-	Username            string            `json:"username,omitempty"`
-	LoginAppName        string            `json:"login_app_name,omitempty"`
-	LyricName           string            `json:"lyric_name,omitempty"`
-	Aliases             []string          `json:"aliases,omitempty"`
+	ID                        source.ID              `json:"id"`
+	Name                      string                 `json:"name"`
+	Mark                      string                 `json:"mark"`
+	Caps                      []string               `json:"caps"`
+	CapsMask                  source.Capability      `json:"caps_mask"`
+	SupportsLogin             bool                   `json:"supports_login"`
+	SupportsTypedSearch       bool                   `json:"supports_typed_search,omitempty"`
+	LoggedIn                  bool                   `json:"logged_in"`
+	UserID                    string                 `json:"user_id,omitempty"`
+	Username                  string                 `json:"username,omitempty"`
+	LoginAppName              string                 `json:"login_app_name,omitempty"`
+	LyricName                 string                 `json:"lyric_name,omitempty"`
+	Aliases                   []string               `json:"aliases,omitempty"`
+	Brand                     source.BrandMeta       `json:"brand"`
+	WebLogin                  *source.WebLoginPolicy `json:"web_login,omitempty"`
+	URLHints                  []string               `json:"url_hints,omitempty"`
+	SupportsFM                bool                   `json:"supports_fm"`
+	SupportsLike              bool                   `json:"supports_like"`
+	SupportsFMTrash           bool                   `json:"supports_fm_trash"`
+	SupportsPlaylistManage    bool                   `json:"supports_playlist_manage"`
+	SupportsMultiPart         bool                   `json:"supports_multi_part"`
+	SupportsOfficialLyrics    bool                   `json:"supports_official_lyrics"`
+	NonWritableRemotePrefixes []string               `json:"non_writable_remote_prefixes,omitempty"`
 }
 
 type daemonAuthAccount struct {
@@ -159,8 +169,13 @@ func (c *DaemonClient) BrowseRoots(ctx context.Context) ([]source.BrowseEntry, e
 	return toBrowseEntries(res.Entries), nil
 }
 
+type daemonBrowsePage struct {
+	source.BrowsePage
+	Importable *bool
+}
+
 // BrowsePage 通过 daemon RPC browse.page 拉取指定浏览页面。
-func (c *DaemonClient) BrowsePage(ctx context.Context, ref source.BrowseRef, page int) (source.BrowsePage, error) {
+func (c *DaemonClient) BrowsePage(ctx context.Context, ref source.BrowseRef, page int) (daemonBrowsePage, error) {
 	var res struct {
 		Title       string               `json:"title"`
 		Description string               `json:"description"`
@@ -169,14 +184,15 @@ func (c *DaemonClient) BrowsePage(ctx context.Context, ref source.BrowseRef, pag
 		Entries     []contentBrowseEntry `json:"entries"`
 		Page        int                  `json:"page"`
 		HasMore     bool                 `json:"has_more"`
+		Importable  *bool                `json:"importable"`
 	}
 	if err := c.Call(ctx, "browse.page", map[string]any{
 		"browse_ref": publicBrowseRef(ref),
 		"page":       max(1, page),
 	}, &res); err != nil {
-		return source.BrowsePage{}, err
+		return daemonBrowsePage{}, err
 	}
-	return source.BrowsePage{
+	return daemonBrowsePage{Importable: res.Importable, BrowsePage: source.BrowsePage{
 		Title:       res.Title,
 		Description: res.Description,
 		Cover:       res.Cover,
@@ -184,7 +200,7 @@ func (c *DaemonClient) BrowsePage(ctx context.Context, ref source.BrowseRef, pag
 		Entries:     toBrowseEntries(res.Entries),
 		Page:        max(1, res.Page),
 		HasMore:     res.HasMore,
-	}, nil
+	}}, nil
 }
 
 // BrowseParse 通过 daemon RPC browse.parse 解析主页/电台链接。
@@ -510,6 +526,28 @@ func (c *DaemonClient) Lyrics(ctx context.Context, song store.Song, force bool) 
 		Degraded:  res.Degraded,
 		Warning:   res.Warning,
 	}, nil
+}
+
+// LyricsProviders 按注册顺序返回歌词来源（包括只支持手动绑定的来源）。
+func (c *DaemonClient) LyricsProviders(ctx context.Context) ([]lyrics.ProviderInfo, error) {
+	var res struct {
+		Providers []struct {
+			ID               string `json:"id"`
+			Name             string `json:"name"`
+			Mark             string `json:"mark"`
+			Kind             string `json:"kind"`
+			SupportsSearch   bool   `json:"supports_search"`
+			SupportsWordSync bool   `json:"supports_word_sync"`
+		} `json:"providers"`
+	}
+	if err := c.Call(ctx, "lyrics.providers", nil, &res); err != nil {
+		return nil, err
+	}
+	out := make([]lyrics.ProviderInfo, len(res.Providers))
+	for i, p := range res.Providers {
+		out[i] = lyrics.ProviderInfo(p)
+	}
+	return out, nil
 }
 
 // LyricCandidates 通过 daemon RPC lyrics.candidates 搜索歌词候选。

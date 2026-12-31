@@ -43,6 +43,15 @@ type rpcLyricCandidate struct {
 	Mark       string    `json:"mark,omitempty"`
 }
 
+type rpcLyricProviderInfo struct {
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Mark             string `json:"mark"`
+	Kind             string `json:"kind"`
+	SupportsSearch   bool   `json:"supports_search"`
+	SupportsWordSync bool   `json:"supports_word_sync"`
+}
+
 type rpcLyricsResult struct {
 	SongID      string              `json:"song_id"`
 	Lines       []rpcLyricLine      `json:"lines"`
@@ -110,9 +119,36 @@ func (d *Daemon) handleLyricsRPC(req control.Invocation) {
 		d.handleLyricsUnbind(ctx, req, features)
 	case "lyrics.offset":
 		d.handleLyricsOffset(ctx, req, features)
+	case "lyrics.providers":
+		d.handleLyricsProviders(ctx, req, features)
 	default:
 		req.Respond(nil, &control.RPCError{Code: -32601, Message: "未知方法"})
 	}
+}
+
+func (d *Daemon) handleLyricsProviders(ctx context.Context, req control.Invocation, features *session.Features) {
+	var params struct{}
+	if err := control.DecodeParams(req.Params, &params); err != nil {
+		req.Respond(nil, err)
+		return
+	}
+	providers, err := features.LyricProviders(ctx)
+	if err != nil {
+		req.Respond(nil, control.Failed(err))
+		return
+	}
+	out := make([]rpcLyricProviderInfo, 0, len(providers))
+	for _, p := range providers {
+		out = append(out, rpcLyricProviderInfo{
+			ID:               p.ID,
+			Name:             p.Name,
+			Mark:             p.Mark,
+			Kind:             p.Kind,
+			SupportsSearch:   p.SupportsSearch,
+			SupportsWordSync: p.SupportsWordSync,
+		})
+	}
+	req.Respond(map[string]any{"providers": out}, nil)
 }
 
 func (d *Daemon) handleLyricsGet(ctx context.Context, req control.Invocation, features *session.Features) {

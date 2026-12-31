@@ -212,6 +212,10 @@ func (d *Daemon) contentTrackSnapshot(params contentRPCParams) (source.Ref, *con
 }
 
 func checkedBrowseRef(input *contentBrowseRef) (source.BrowseRef, *control.RPCError) {
+	return input.checked(nil)
+}
+
+func (input *contentBrowseRef) checked(reg *source.Registry) (source.BrowseRef, *control.RPCError) {
 	invalid := func() (source.BrowseRef, *control.RPCError) {
 		return source.BrowseRef{}, control.InvalidParams("browse_ref 必须是有效的主页、集合或电台引用")
 	}
@@ -223,7 +227,7 @@ func checkedBrowseRef(input *contentBrowseRef) (source.BrowseRef, *control.RPCEr
 		Kind:   input.Kind,
 		ID:     strings.TrimSpace(input.ID),
 	}
-	if err := source.ValidateBrowseRef(ref); err != nil {
+	if err := reg.ValidateBrowseRef(ref); err != nil {
 		return invalid()
 	}
 	return ref, nil
@@ -269,6 +273,7 @@ func (d *Daemon) handleContentRPC(req control.Invocation) {
 	stop := context.AfterFunc(d.ctx, cancel)
 	defer stop()
 
+	reg := d.session.Service().Sources()
 	switch req.Method {
 	case "browse.roots":
 		if params.Source != "" && d.browseSource(params.Source) == nil {
@@ -276,25 +281,23 @@ func (d *Daemon) handleContentRPC(req control.Invocation) {
 			return
 		}
 		var entries []source.BrowseEntry
-		if svc := d.session.Service(); svc != nil && svc.Sources() != nil {
-			for _, src := range svc.Sources().All() {
-				if params.Source == "" || params.Source == src.ID() {
-					if browser := d.browseSource(src.ID()); browser != nil {
-						entries = append(entries, browser.BrowseRoots()...)
-					}
+		for _, src := range reg.All() {
+			if params.Source == "" || params.Source == src.ID() {
+				if browser := d.browseSource(src.ID()); browser != nil {
+					entries = append(entries, browser.BrowseRoots()...)
 				}
 			}
 		}
 		req.Respond(map[string]any{"entries": publicBrowseEntries(entries)}, nil)
 	case "browse.parse":
-		ref, err := source.ParseBrowseTarget(params.Text)
+		ref, err := reg.ParseBrowseTarget(params.Text)
 		if err != nil {
 			req.Respond(nil, control.InvalidParams("不支持此主页或电台链接"))
 			return
 		}
 		req.Respond(map[string]any{"ref": publicBrowseRef(ref)}, nil)
 	case "browse.page":
-		ref, err := checkedBrowseRef(params.BrowseRef)
+		ref, err := params.BrowseRef.checked(reg)
 		if err != nil {
 			req.Respond(nil, err)
 			return
@@ -317,7 +320,7 @@ func (d *Daemon) handleContentRPC(req control.Invocation) {
 			"entries":     publicBrowseEntries(result.Entries),
 			"page":        result.Page,
 			"has_more":    result.HasMore,
-			"importable":  source.CanImportBrowseRef(ref),
+			"importable":  reg.CanImportBrowseRef(ref),
 		}
 		if result.Cover != "" {
 			pageRes["cover"] = result.Cover
@@ -336,11 +339,8 @@ func (d *Daemon) handleTrackContentRPC(ctx context.Context, req control.Invocati
 		req.Respond(nil, err)
 		return
 	}
-	svc := d.session.Service()
-	var src source.Source
-	if svc != nil && svc.Sources() != nil {
-		src = svc.Sources().Get(ref.Source)
-	}
+	reg := d.session.Service().Sources()
+	src := reg.Get(ref.Source)
 	switch req.Method {
 	case "content.comments":
 		if (params.Sort != "" && params.Sort != "default") || (params.Size != 0 && params.Size != 20) {
@@ -394,8 +394,8 @@ func (d *Daemon) handleTrackContentRPC(ctx context.Context, req control.Invocati
 			req.Respond(nil, contentRPCUnsupported("此曲目来源不支持相关推荐"))
 			return
 		}
-		if ref.Source == source.NetEase && strings.HasPrefix(ref.ExternalID, "program:") {
-			req.Respond(nil, contentRPCUnsupported("网易云播客节目不支持相关推荐，可查询节目所属电台"))
+		if !reg.SupportsRelated(ref) {
+			req.Respond(nil, contentRPCUnsupported("该曲目不支持相关推荐"))
 			return
 		}
 		result, qErr := recommender.Related(ctx, ref)

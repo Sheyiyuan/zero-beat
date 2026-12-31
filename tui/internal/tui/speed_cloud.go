@@ -137,75 +137,67 @@ func (m *Model) handleSpeedCloudMsg(msg tea.Msg) (tea.Cmd, bool) {
 
 // ---- 云端歌单能力判断与提示文案 ----
 
-func cloudCreateMenuLabel(info daemonSourceInfo) string {
-	switch info.ID {
-	case source.NetEase:
-		return "新建网易云歌单…"
-	case source.Bilibili:
-		return "新建 B 站收藏夹…"
-	default:
-		name := strings.TrimSpace(info.Name)
-		if name == "" {
-			name = string(info.ID)
-		}
-		return "新建 " + name + " 云端歌单…"
+func cloudCreatePromptPrefix(id source.ID, name string) string {
+	if name = strings.TrimSpace(name); name == "" {
+		name = string(id)
 	}
+	return "新建 " + name + " 云端歌单"
 }
 
-func cloudCreatePromptPrefix(id source.ID, fallbackName string) string {
-	switch id {
-	case source.NetEase:
-		return "新建网易云歌单"
-	case source.Bilibili:
-		return "新建 B 站收藏夹"
-	default:
-		name := strings.TrimSpace(fallbackName)
-		if name == "" {
-			name = string(id)
-		}
-		return "新建 " + name + " 云端歌单"
-	}
-}
-
-func (m *Model) cloudWritableSources() []daemonSourceInfo {
-	all := m.allSourceInfos()
-	out := make([]daemonSourceInfo, 0, len(all))
-	for _, info := range all {
-		if info.CapsMask.Has(source.CapPlaylistWrite) {
+func (m *Model) cloudManageSources() []daemonSourceInfo {
+	var out []daemonSourceInfo
+	for _, info := range m.allSourceInfos() {
+		if info.SupportsPlaylistManage {
 			out = append(out, info)
 		}
 	}
 	return out
 }
 
+func (m *Model) nonWritableRemoteID(id source.ID, remoteID string) bool {
+	if !m.isDaemonClient() {
+		return m.sources.IsNonWritableRemoteID(id, remoteID)
+	}
+	remoteID = strings.TrimSpace(remoteID)
+	if app.IsReadOnlyRemoteID(remoteID) {
+		return true
+	}
+	info, _ := m.sourceInfo(id)
+	for _, prefix := range info.NonWritableRemotePrefixes {
+		if prefix != "" && strings.HasPrefix(remoteID, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Model) isWritableCloudPlaylist(p store.Playlist) bool {
-	if p.Kind != store.PlaylistKindRemote || p.Frozen {
-		return false
+	return p.Kind == store.PlaylistKindRemote && !p.Frozen && strings.TrimSpace(p.RemoteID) != "" &&
+		!m.nonWritableRemoteID(source.ID(p.Source), p.RemoteID)
+}
+
+func (m *Model) canManageCloudPlaylist(p store.Playlist) bool {
+	info, ok := m.sourceInfo(source.ID(p.Source))
+	return ok && info.SupportsPlaylistManage && m.isWritableCloudPlaylist(p)
+}
+
+func (m *Model) canWriteTrack(song store.Song) bool {
+	ref := app.RefFromSong(store.NormalizeSong(song))
+	if m.isDaemonClient() && m.sources.Get(ref.Source) == nil {
+		return strings.TrimSpace(ref.ExternalID) != "" && !m.sources.IsEpisode(ref)
 	}
-	rid := strings.TrimSpace(p.RemoteID)
-	if rid == "" || app.IsNonWritableRemoteID(rid) || rid == "watch-later" {
-		return false
-	}
-	srcID := source.ID(strings.TrimSpace(p.Source))
-	if srcID == "" {
-		return false
-	}
-	if info, ok := m.sourceInfo(srcID); ok {
-		return info.CapsMask.Has(source.CapPlaylistWrite)
-	}
-	return srcID == source.NetEase || srcID == source.Bilibili
+	return m.sources.CanWriteTrack(ref)
 }
 
 func (m *Model) canCloudRemoveSong(p store.Playlist, song store.Song) bool {
-	if !m.isWritableCloudPlaylist(p) {
+	if song.Source != p.Source || !m.isWritableCloudPlaylist(p) || !m.canWriteTrack(song) {
 		return false
 	}
-	song = store.NormalizeSong(song)
-	if song.Source == "" || song.Source != p.Source {
-		return false
+	if m.isDaemonClient() {
+		return m.sourceCaps(source.ID(p.Source)).Has(source.CapPlaylistWrite)
 	}
-	extID := strings.TrimSpace(song.ExternalID())
-	return extID != "" && !strings.HasPrefix(extID, "program:")
+	_, ok := m.sources.GetString(p.Source).(source.PlaylistRemover)
+	return ok
 }
 
 // ---- 命令面板与右键菜单项装配 ----
@@ -224,17 +216,14 @@ func (m *Model) speedCloudPaletteItems() []paletteItem {
 			desc:   "恢复标准 1.0x 播放速度",
 		},
 	}
-	for _, info := range m.cloudWritableSources() {
+	for _, info := range m.cloudManageSources() {
 		desc := "在平台创建新云端歌单并导入本地曲库"
-		if info.ID == source.Bilibili {
-			desc = "在 B 站创建新收藏夹并导入本地曲库"
-		}
-		if !m.sourceLoggedIn(info.ID) {
+		if info.SupportsLogin && !m.sourceLoggedIn(info.ID) {
 			desc = "需先按 L 登录 " + m.sourceName(info.ID)
 		}
 		items = append(items, paletteItem{
 			action: paletteAction(palCreateCloudPrefix + string(info.ID)),
-			label:  cloudCreateMenuLabel(info),
+			label:  cloudCreatePromptPrefix(info.ID, info.Name) + "…",
 			desc:   desc,
 		})
 	}
@@ -268,15 +257,15 @@ func (m *Model) speedMenuItems() []menuItem {
 }
 
 func (m *Model) cloudCreateMenuItems() []menuItem {
-	sources := m.cloudWritableSources()
+	sources := m.cloudManageSources()
 	items := make([]menuItem, 0, len(sources))
 	for _, info := range sources {
 		item := menuItem{
-			label:    cloudCreateMenuLabel(info),
+			label:    cloudCreatePromptPrefix(info.ID, info.Name) + "…",
 			act:      actCreateCloudPlaylist,
 			sourceID: info.ID,
 		}
-		if !m.sourceLoggedIn(info.ID) {
+		if info.SupportsLogin && !m.sourceLoggedIn(info.ID) {
 			item.hint = "需登录"
 		}
 		items = append(items, item)
@@ -285,7 +274,7 @@ func (m *Model) cloudCreateMenuItems() []menuItem {
 }
 
 func (m *Model) cloudPlaylistMenuItems(p store.Playlist) []menuItem {
-	if !m.isWritableCloudPlaylist(p) {
+	if !m.canManageCloudPlaylist(p) {
 		return nil
 	}
 	return []menuItem{
@@ -317,7 +306,7 @@ func (m *Model) runSpeedCloudMenuAction(menu menuState, item menuItem) (tea.Cmd,
 	case actPlaylistCloudRename:
 		m.libraryFocus = focusPlaylists
 		m.playlistIdx = menu.playlistIdx
-		if m.isWritableCloudPlaylist(menu.playlist) {
+		if m.canManageCloudPlaylist(menu.playlist) {
 			m.beginPrompt(promptRenameCloudPlaylist)
 		} else {
 			m.setNotice("该远端歌单不支持云端重命名", true)
@@ -326,7 +315,7 @@ func (m *Model) runSpeedCloudMenuAction(menu menuState, item menuItem) (tea.Cmd,
 	case actPlaylistCloudDelete:
 		m.libraryFocus = focusPlaylists
 		m.playlistIdx = menu.playlistIdx
-		if m.isWritableCloudPlaylist(menu.playlist) {
+		if m.canManageCloudPlaylist(menu.playlist) {
 			m.beginPrompt(promptDeleteCloudPlaylist)
 		} else {
 			m.setNotice("该远端歌单不支持云端删除", true)
@@ -335,7 +324,7 @@ func (m *Model) runSpeedCloudMenuAction(menu menuState, item menuItem) (tea.Cmd,
 	case actPlaylistCloudUnsubscribe:
 		m.libraryFocus = focusPlaylists
 		m.playlistIdx = menu.playlistIdx
-		if m.isWritableCloudPlaylist(menu.playlist) {
+		if m.canManageCloudPlaylist(menu.playlist) {
 			m.beginPrompt(promptUnsubscribeCloudPlaylist)
 		} else {
 			m.setNotice("该远端歌单不支持取消平台收藏", true)
@@ -352,10 +341,12 @@ func (m *Model) runSpeedCloudMenuAction(menu menuState, item menuItem) (tea.Cmd,
 // ---- 云端歌单提示框与执行命令 ----
 
 func (m *Model) beginCreateCloudPlaylistPrompt(srcID source.ID) {
-	if srcID == "" {
+	info, ok := m.sourceInfo(srcID)
+	if !ok || !info.SupportsPlaylistManage {
+		m.setNotice("该音源不支持创建云端歌单", true)
 		return
 	}
-	if !m.sourceLoggedIn(srcID) {
+	if info.SupportsLogin && !m.sourceLoggedIn(srcID) {
 		m.setNotice("请先按 L 登录 "+m.sourceName(srcID)+" 后再创建云端歌单", true)
 		return
 	}

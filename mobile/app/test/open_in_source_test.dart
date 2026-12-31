@@ -11,6 +11,7 @@ import 'package:zero_beat_gui/shared/playback.dart';
 import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
 import 'support/fake_core.dart';
+import 'support/feature_api.dart';
 import 'support/samples.dart';
 
 const _appChannel = MethodChannel('zero_beat/app');
@@ -61,103 +62,81 @@ Future<Finder> _revealOpenSourceTile(WidgetTester tester) async {
   return openTile;
 }
 
-void main() {
-  test('neteaseSourceUrl and neteaseAppUrl handle songs and podcast programs', () {
-    final neSong = Song(
-      id: 'netease:186016:1',
-      source: SourceID.valueNetease,
-      remoteId: '186016',
-      page: 1,
-      partCount: 0,
-      cid: BigInt.zero,
-      title: '晴天',
-      customTitle: '',
-      artist: '周杰伦',
-      album: '',
-      durationMs: 269000,
-      cover: '',
-    );
-    expect(neteaseSourceUrl(neSong), 'https://music.163.com/#/song?id=186016');
-    expect(neteaseAppUrl(neSong), 'orpheus://song/186016');
-    expect(canOpenInSource(neSong), isTrue);
+class _LinkApi extends FeatureApi {
+  _LinkApi({required super.view, required this.link});
+  final ExternalLink link;
+  Map<String, Object?>? request;
 
-    final programSong = Song(
-      id: 'netease:program:987654:1',
-      source: SourceID.valueNetease,
-      remoteId: 'program:987654',
-      page: 1,
-      partCount: 0,
-      cid: BigInt.zero,
-      title: '播客单集',
-      customTitle: '',
-      artist: '电台主播',
-      album: '',
-      durationMs: 600000,
-      cover: '',
-    );
-    expect(
-      neteaseSourceUrl(programSong),
-      'https://music.163.com/#/program?id=987654',
-    );
-    expect(neteaseAppUrl(programSong), 'orpheus://program/987654');
-    expect(canOpenInSource(programSong), isTrue);
-
-    final emptyProgram = Song(
-      id: 'netease:program::1',
-      source: SourceID.valueNetease,
-      remoteId: 'program:   ',
-      page: 1,
-      partCount: 0,
-      cid: BigInt.zero,
-      title: '无效节目',
-      customTitle: '',
-      artist: '',
-      album: '',
-      durationMs: 0,
-      cover: '',
-    );
-    expect(neteaseSourceUrl(emptyProgram), isNull);
-    expect(neteaseAppUrl(emptyProgram), isNull);
-    expect(canOpenInSource(emptyProgram), isFalse);
-  });
-
-  test('songActionsFor exposes unified 在来源打开 for bilibili, netease, and local', () {
-    final bili = Song(
-      id: 'bili:BV1xx411c7mD:1',
-      source: SourceID.valueBilibili,
-      remoteId: 'BV1xx411c7mD',
-      page: 1,
-      partCount: 0,
-      cid: BigInt.zero,
-      title: 'B 站测试',
-      customTitle: '',
-      artist: 'UP',
-      album: '',
-      durationMs: 120000,
-      cover: '',
-    );
-    final ne = sampleSong(id: '42', source: SourceID.valueNetease, title: '网易云');
-    final local = Song(
-      id: 'local:m:abc:1',
-      source: SourceID.valueLocal,
-      remoteId: 'm:abc',
-      page: 1,
-      partCount: 0,
-      cid: BigInt.zero,
-      title: '本地曲目',
-      customTitle: '',
-      artist: '本地歌手',
-      album: '',
-      durationMs: 180000,
-      cover: '',
-    );
-
-    for (final song in [bili, ne, local]) {
-      final matches = songActionsFor(song).where((a) => a.id == 'open-source');
-      expect(matches, hasLength(1));
-      expect(matches.first.label, '在来源打开');
+  @override
+  Future<Map<String, Object?>> featureCall(
+    String method,
+    Map<String, Object?> params,
+  ) async {
+    if (method == 'source.open_track_link') {
+      request = params;
+      return link.toJson();
     }
+    return super.featureCall(method, params);
+  }
+}
+
+void main() {
+  test('source action follows permission for the exact reference', () {
+    final song = sampleSong(
+      source: const SourceID('plugin'),
+      remoteId: 'talk:1',
+    );
+    expect(canOpenInSource(song, samplePolicy(episode: true)), isTrue);
+    expect(canOpenInSource(song, samplePolicy(canOpen: false)), isFalse);
   });
+
+  test(
+    'songActionsFor exposes unified 在来源打开 for bilibili, netease, and local',
+    () {
+      final bili = Song(
+        id: 'bili:BV1xx411c7mD:1',
+        source: SourceID.valueBilibili,
+        remoteId: 'BV1xx411c7mD',
+        page: 1,
+        partCount: 0,
+        cid: BigInt.zero,
+        title: 'B 站测试',
+        customTitle: '',
+        artist: 'UP',
+        album: '',
+        durationMs: 120000,
+        cover: '',
+      );
+      final ne = sampleSong(
+        id: '42',
+        source: SourceID.valueNetease,
+        title: '网易云',
+      );
+      final local = Song(
+        id: 'local:m:abc:1',
+        source: SourceID.valueLocal,
+        remoteId: 'm:abc',
+        page: 1,
+        partCount: 0,
+        cid: BigInt.zero,
+        title: '本地曲目',
+        customTitle: '',
+        artist: '本地歌手',
+        album: '',
+        durationMs: 180000,
+        cover: '',
+      );
+
+      for (final song in [bili, ne, local]) {
+        final matches = songActionsFor(
+          song,
+          policy: samplePolicy(),
+        ).where((a) => a.id == 'open-source');
+        expect(matches, hasLength(1));
+        expect(matches.first.label, '在来源打开');
+      }
+    },
+  );
 
   testWidgets(
     'netease song opens via orpheus appUrl + web fallback and pauses when playing',
@@ -187,7 +166,13 @@ void main() {
             .setMockMethodCallHandler(_appChannel, null);
       });
 
-      final api = FakeCoreApi(
+      final api = _LinkApi(
+        link: ExternalLink(
+          webUrl: 'https://music.163.com/#/song?id=186016',
+          appUrl: 'orpheus://song/186016',
+          androidPackages: ['com.netease.cloudmusic'],
+          label: '测试平台',
+        ),
         view: playerView(
           current: neSong,
           queue: [neSong],
@@ -209,6 +194,8 @@ void main() {
       await tester.tap(openTile);
       await tester.pumpAndSettle();
 
+      expect(api.request?['position_sec'], 15);
+      expect((api.request?['track_ref'] as Map)['external_id'], '186016');
       expect(api.pauses, 1);
       expect(channelCalls, hasLength(1));
       expect(channelCalls.first.method, 'openExternalUrl');
@@ -252,7 +239,13 @@ void main() {
             .setMockMethodCallHandler(_appChannel, null);
       });
 
-      final api = FakeCoreApi(
+      final api = _LinkApi(
+        link: ExternalLink(
+          webUrl: 'https://music.163.com/#/program?id=987654',
+          appUrl: 'orpheus://program/987654',
+          androidPackages: ['com.netease.cloudmusic'],
+          label: '测试平台',
+        ),
         view: playerView(
           current: otherSong,
           queue: [otherSong],

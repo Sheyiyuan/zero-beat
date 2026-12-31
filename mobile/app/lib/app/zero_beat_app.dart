@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../core/developer_log.dart';
 import '../core/startup_appearance.dart';
 import '../features/session.dart';
@@ -12,6 +13,7 @@ import '../platform/floating_lyrics.dart';
 import '../platform/haptics.dart';
 import '../platform/mobile_prefs.dart';
 import '../shared/player_bar.dart';
+import '../shared/sources.dart';
 import '../shared/zero_toast.dart';
 import 'developer_log_collectors.dart';
 import 'providers.dart';
@@ -24,6 +26,7 @@ class ZeroBeatApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(guiSettingsProvider);
+    final sources = ref.watch(sourceListProvider);
     ref.listen(
       guiSettingsProvider.select(
         (s) => StartupAppearance(
@@ -47,12 +50,13 @@ class ZeroBeatApp extends ConsumerWidget {
       builder: (context, child) {
         final gated = HapticTapListener(
           enabled: settings.haptics,
-          child: _ConnectionGate(child: child!),
+          child: SourceScope(
+            sources: sources,
+            child: _ConnectionGate(child: child!),
+          ),
         );
         return DeveloperLogCollectors(
-          child: ZeroBannerHost(
-            child: PlaybackErrorToast(child: gated),
-          ),
+          child: ZeroBannerHost(child: PlaybackErrorToast(child: gated)),
         );
       },
       home: const _LibraryRefreshOnResume(child: MobileShell()),

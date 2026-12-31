@@ -301,14 +301,14 @@ Future<void> showLibraryCreateSheet(BuildContext context, WidgetRef ref) async {
             key: const ValueKey('library-add-create'),
             leading: const Icon(AppIcons.addToPlaylist),
             title: const Text('新建歌单'),
-            subtitle: const Text('创建本地歌单，或新建网易云 / B 站云端歌单'),
+            subtitle: const Text('创建本地或云端歌单'),
             onTap: () => Navigator.pop(sheetContext, 'create'),
           ),
           ListTile(
             key: const ValueKey('library-add-import'),
             leading: const Icon(AppIcons.download),
             title: const Text('导入平台歌单'),
-            subtitle: const Text('从已登录的网易云或哔哩哔哩导入歌单'),
+            subtitle: const Text('从已登录的平台导入歌单'),
             onTap: () => Navigator.pop(sheetContext, 'import'),
           ),
           ListTile(

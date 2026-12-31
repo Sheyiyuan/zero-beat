@@ -3,20 +3,21 @@ package tui
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/sheyiyuan/zero-beat/core/lyrics"
 	"github.com/sheyiyuan/zero-beat/core/source"
 	"github.com/sheyiyuan/zero-beat/core/store"
 )
 
 type daemonSourcesLoadedMsg struct {
-	sources []daemonSourceInfo
-	roots   []source.BrowseEntry
-	err     error
+	sources   []daemonSourceInfo
+	providers []lyrics.ProviderInfo
+	roots     []source.BrowseEntry
+	err       error
 }
 
 type daemonSettingsLoadedMsg struct {
@@ -67,10 +68,9 @@ type daemonAliasLoadedMsg struct {
 }
 
 type daemonOpenSourceResolvedMsg struct {
-	song      store.Song
-	localPath string
-	posSec    int
-	err       error
+	song   store.Song
+	target sourceOpenTarget
+	err    error
 }
 
 type daemonOpenLinkMsg struct {
@@ -101,7 +101,7 @@ type daemonClipSavedMsg struct {
 	err    error
 }
 
-// daemonFetchSourcesCmd 拉取 daemon 已注册音源列表和发现根入口。
+// daemonFetchSourcesCmd 拉取已注册音源、发现入口和歌词提供方。
 func (m *Model) daemonFetchSourcesCmd() tea.Cmd {
 	client := m.daemon
 	if client == nil {
@@ -115,7 +115,9 @@ func (m *Model) daemonFetchSourcesCmd() tea.Cmd {
 			return daemonSourcesLoadedMsg{err: err}
 		}
 		roots, _ := client.BrowseRoots(ctx)
-		return daemonSourcesLoadedMsg{sources: sources, roots: roots}
+		// 部分 daemon 尚未开放 lyrics.providers，此时用音源清单生成筛选项。
+		providers, _ := client.LyricsProviders(ctx)
+		return daemonSourcesLoadedMsg{sources: sources, roots: roots, providers: providers}
 	}
 }
 
@@ -136,7 +138,7 @@ func (m *Model) sourceInfo(id source.ID) (daemonSourceInfo, bool) {
 	if id == "" {
 		return daemonSourceInfo{}, false
 	}
-	if m.isDaemonClient() {
+	if m.isDaemonClient() && m.sourceInfos != nil {
 		for _, info := range m.sourceInfos {
 			if info.ID == id {
 				return info, true
@@ -156,27 +158,36 @@ func (m *Model) sourceInfo(id source.ID) (daemonSourceInfo, bool) {
 
 func sourceInfoFromRegistry(reg *source.Registry, src source.Source) daemonSourceInfo {
 	u := src.User()
-	_, typed := src.(source.TypedSearcher)
-	info := daemonSourceInfo{
-		ID:                  src.ID(),
-		Name:                src.Name(),
-		Mark:                src.Mark(),
-		CapsMask:            src.Caps(),
-		SupportsLogin:       src.Caps().Has(source.CapAccount),
-		SupportsTypedSearch: typed,
-		LoggedIn:            src.LoggedIn() || u.LoggedIn,
-		UserID:              u.ID,
-		Username:            u.Name,
+	manifest := reg.Manifest(src.ID())
+	return daemonSourceInfo{
+		ID:                        manifest.ID,
+		Name:                      manifest.Name,
+		Mark:                      manifest.Mark,
+		Aliases:                   manifest.Aliases,
+		CapsMask:                  manifest.Caps,
+		Caps:                      manifest.CapNames,
+		SupportsLogin:             manifest.Caps.Has(source.CapAccount),
+		SupportsTypedSearch:       manifest.SupportsTypedSearch,
+		LoggedIn:                  src.LoggedIn() || u.LoggedIn,
+		UserID:                    u.ID,
+		Username:                  u.Name,
+		LoginAppName:              manifest.LoginAppName,
+		LyricName:                 manifest.LyricName,
+		Brand:                     manifest.Brand,
+		WebLogin:                  manifest.WebLogin,
+		URLHints:                  manifest.URLHints,
+		SupportsFM:                manifest.SupportsFM,
+		SupportsLike:              manifest.SupportsLike,
+		SupportsFMTrash:           manifest.SupportsFMTrash,
+		SupportsPlaylistManage:    manifest.SupportsPlaylistManage,
+		SupportsMultiPart:         manifest.SupportsMultiPart,
+		SupportsOfficialLyrics:    manifest.SupportsOfficialLyrics,
+		NonWritableRemotePrefixes: manifest.NonWritableRemotePrefixes,
 	}
-	if reg != nil {
-		info.LoginAppName = reg.LoginAppName(src.ID())
-		info.LyricName = reg.LyricName(src.ID())
-	}
-	return info
 }
 
 func (m *Model) allSourceInfos() []daemonSourceInfo {
-	if m.isDaemonClient() {
+	if m.isDaemonClient() && m.sourceInfos != nil {
 		return m.sourceInfos
 	}
 	if m.sources == nil {
@@ -281,6 +292,10 @@ func (m *Model) applyDaemonSourcesLoaded(msg daemonSourcesLoadedMsg) {
 		return
 	}
 	m.sourceInfos = msg.sources
+	m.lyricProviders = msg.providers
+	if m.lyricProviders == nil {
+		m.lyricProviders = m.lyricProviderInfos()
+	}
 	m.browseRoots = msg.roots
 	if m.users == nil {
 		m.users = map[source.ID]source.User{}
@@ -430,7 +445,7 @@ func (m *Model) daemonBrowseCmd(ctx context.Context, cancel context.CancelFunc, 
 			}
 		}
 		res, err := client.BrowsePage(ctx, ref, page)
-		return browseMsg{request: request, result: res, err: err}
+		return browseMsg{request: request, result: res.BrowsePage, importable: res.Importable, err: err}
 	}
 }
 
@@ -444,62 +459,40 @@ func (m *Model) daemonOpenLinkCmd(raw string, fromPal bool) tea.Cmd {
 	}
 }
 
-func looksLikeSourceLink(raw string) bool {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return false
-	}
-	lower := strings.ToLower(s)
-	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") ||
-		strings.HasPrefix(lower, "bilibili:") || strings.HasPrefix(lower, "netease:") ||
-		strings.Contains(lower, "bilibili.com") || strings.Contains(lower, "b23.tv") ||
-		strings.Contains(lower, "music.163.com") {
+func (m *Model) looksLikeSourceLink(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
 		return true
 	}
-	if strings.HasPrefix(s, "BV") && len(s) >= 10 && !strings.ContainsAny(s, " \t\r\n") {
-		return true
-	}
-	return false
-}
-
-func parseNetEaseSongURL(raw string) (string, bool) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil {
-		return "", false
-	}
-	host := strings.ToLower(u.Hostname())
-	if !strings.Contains(host, "163.com") {
-		return "", false
-	}
-	if id := strings.TrimSpace(u.Query().Get("id")); id != "" {
-		if _, err := parsePositiveInt(id); err == nil {
-			return id, true
+	prefix, _, hasPrefix := strings.Cut(lower, ":")
+	for _, info := range m.allSourceInfos() {
+		if hasPrefix && prefix != "" && strings.EqualFold(prefix, string(info.ID)) {
+			return true
 		}
-	}
-	if frag := strings.TrimSpace(u.Fragment); frag != "" {
-		if _, q, ok := strings.Cut(frag, "?"); ok {
-			if vals, err := url.ParseQuery(q); err == nil {
-				if id := strings.TrimSpace(vals.Get("id")); id != "" {
-					if _, err := parsePositiveInt(id); err == nil {
-						return id, true
-					}
-				}
+		for _, hint := range info.URLHints {
+			if hint := strings.ToLower(strings.TrimSpace(hint)); hint != "" && strings.Contains(lower, hint) {
+				return true
 			}
 		}
 	}
-	return "", false
+	return false
 }
 
 func (m *Model) handleDaemonFeatureMsg(msg tea.Msg) (tea.Cmd, bool) {
 	switch v := msg.(type) {
 	case daemonSourcesLoadedMsg:
+		firstLoad := m.sourceInfos == nil
 		m.applyDaemonSourcesLoaded(v)
+		var cmds []tea.Cmd
+		if firstLoad && v.err == nil && m.current != nil {
+			cmds = append(cmds, m.refreshLikeStatusCmd(*m.current))
+		}
 		if m.view == viewLogin && m.qr == nil && m.loginSource != "" {
 			if _, ok := m.userFor(m.loginSource); !ok {
-				return m.ensureLoginQR(), true
+				cmds = append(cmds, m.ensureLoginQR())
 			}
 		}
-		return nil, true
+		return tea.Batch(cmds...), true
 
 	case daemonSettingsLoadedMsg:
 		if v.err == nil {
@@ -618,13 +611,8 @@ func (m *Model) handleDaemonFeatureMsg(msg tea.Msg) (tea.Cmd, bool) {
 			m.setError(v.err)
 			return nil, true
 		}
-		target, ok := songSourceOpenTargetWithLocal(v.song, v.localPath, v.posSec)
-		if !ok {
-			m.setNotice("当前曲目不支持在来源打开", true)
-			return nil, true
-		}
 		isCurrent := m.current != nil && v.song.ID != "" && m.current.ID == v.song.ID
-		return m.executeOpenSourceTarget(target, isCurrent), true
+		return m.executeOpenSourceTarget(v.target, isCurrent), true
 
 	case daemonOpenLinkMsg:
 		if v.err != nil {

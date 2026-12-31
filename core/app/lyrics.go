@@ -137,11 +137,8 @@ func (s *Service) Lyrics(ctx context.Context, song store.Song) LyricsResult {
 			out.Degraded = false
 			return out
 		}
-		if entry, ok, err := s.store.GetLyricCache(song.ID); err == nil && ok &&
-			entry.Scope == string(scope) &&
-			!needsYRCUpgrade(entry, song) &&
-			(strings.TrimSpace(entry.SyncedLRC) != "" || strings.TrimSpace(entry.PlainText) != "") {
-			if cachedLines := parseCachedLyrics(entry); len(cachedLines) > 0 {
+		if entry, ok, err := s.store.GetLyricCache(song.ID); err == nil && ok && entry.Scope == string(scope) {
+			if cachedLines := parseCachedLyrics(entry); len(cachedLines) > 0 && !s.needsYRCUpgrade(entry, song, cachedLines) {
 				out.Lines = cachedLines
 				out.Source = entry.Source
 				out.OffsetKey = scope
@@ -179,7 +176,7 @@ func (s *Service) Lyrics(ctx context.Context, song store.Song) LyricsResult {
 	if s.store != nil {
 		out.OffsetMS = s.store.LyricOffset(song.ID, store.BindingAuto)
 		if len(out.Lines) > 0 {
-			s.saveLyricCache(song.ID, out.Lines, out.Source, store.BindingAuto)
+			s.writeLyricCache(song.ID, out.Lines, out.Source, store.BindingAuto, s.isOfficialLyric(song, out.Source))
 		}
 	}
 	if degradation != "" {
@@ -198,33 +195,40 @@ const (
 	cachedPlainLRCVersionHeader = "#zb-lrc-v1\n"
 )
 
-func needsYRCUpgrade(entry store.LyricCacheEntry, song store.Song) bool {
-	if source.ID(song.Source) != source.NetEase || entry.Source != "网易云歌词" {
-		return false
-	}
-	synced := strings.TrimSpace(entry.SyncedLRC)
-	if synced == "" {
-		return false
-	}
-	return !strings.HasPrefix(synced, cachedYRCVersionHeader) &&
-		!strings.HasPrefix(synced, cachedPlainLRCVersionHeader)
+func (s *Service) isOfficialLyric(song store.Song, label string) bool {
+	src := s.sources.GetString(song.Source)
+	return src != nil && src.Caps().Has(source.CapOfficialLyrics) && label == s.sources.LyricName(src.ID())
 }
 
+// 仅升级尚未尝试取逐字歌词的旧平台缓存。新版普通 LRC 也带版本头，避免反复请求。
+func (s *Service) needsYRCUpgrade(entry store.LyricCacheEntry, song store.Song, lines []lyrics.Line) bool {
+	synced := strings.TrimSpace(entry.SyncedLRC)
+	if synced == "" || strings.HasPrefix(synced, cachedYRCVersionHeader) || strings.HasPrefix(synced, cachedPlainLRCVersionHeader) {
+		return false
+	}
+	return s.isOfficialLyric(song, entry.Source) && !lyrics.HasWords(lines)
+}
+
+// 本地扫描和显式绑定的缓存不参与平台逐字歌词升级。
 func (s *Service) saveLyricCache(songID string, lines []lyrics.Line, sourceLabel string, scope store.BindingScope) {
+	s.writeLyricCache(songID, lines, sourceLabel, scope, false)
+}
+
+func (s *Service) writeLyricCache(songID string, lines []lyrics.Line, sourceLabel string, scope store.BindingScope, official bool) {
 	if s.store == nil || songID == "" || len(lines) == 0 {
 		return
 	}
 	_ = s.store.SaveLyricCache(store.LyricCacheEntry{
 		SongID:    songID,
 		PlainText: extractPlainText(lines),
-		SyncedLRC: encodeCachedSynced(lines, sourceLabel),
+		SyncedLRC: encodeCachedSynced(lines, official),
 		Source:    sourceLabel,
 		Scope:     string(scope),
 		FetchedAt: time.Now(),
 	})
 }
 
-func encodeCachedSynced(lines []lyrics.Line, sourceLabel string) string {
+func encodeCachedSynced(lines []lyrics.Line, official bool) string {
 	for _, l := range lines {
 		if len(l.Words) > 0 || l.EndMS > 0 {
 			if raw, err := json.Marshal(lines); err == nil {
@@ -234,7 +238,7 @@ func encodeCachedSynced(lines []lyrics.Line, sourceLabel string) string {
 		}
 	}
 	lrc := formatLRCLines(lines)
-	if sourceLabel == "网易云歌词" && lrc != "" {
+	if official && lrc != "" {
 		return cachedPlainLRCVersionHeader + lrc
 	}
 	return lrc
@@ -291,17 +295,7 @@ func parseCachedLyrics(entry store.LyricCacheEntry) []lyrics.Line {
 			return parsed
 		}
 	}
-	if plain := strings.TrimSpace(entry.PlainText); plain != "" {
-		rawLines := strings.Split(strings.ReplaceAll(plain, "\r\n", "\n"), "\n")
-		out := make([]lyrics.Line, 0, len(rawLines))
-		for _, raw := range rawLines {
-			if t := strings.TrimSpace(raw); t != "" {
-				out = append(out, lyrics.Line{Text: t})
-			}
-		}
-		return out
-	}
-	return nil
+	return lyrics.Parse("", entry.PlainText)
 }
 
 // bindingFailure 把「取不到」的原因写成人话，同时区分「源不可用」与「没有歌词」。
@@ -359,37 +353,19 @@ func (s *Service) lrclibFallback(ctx context.Context, song store.Song) ([]lyrics
 func (s *Service) linesForBinding(ctx context.Context, song store.Song, binding store.LyricBinding, cfg lyrics.LocalConfig) ([]lyrics.Line, string, error) {
 	switch binding.Kind {
 	case store.BindingKindSource:
-		if s.sources == nil {
-			return nil, "", fmt.Errorf("没有可用的音源")
-		}
-		src := s.sources.GetString(binding.Source)
-		if src == nil {
-			return nil, "", fmt.Errorf("音源 %q 不可用", binding.Source)
-		}
-		if !src.LoggedIn() {
-			return nil, "", fmt.Errorf("%s 未登录", src.Name())
-		}
-		ref := source.Ref{
-			Source:     source.ID(binding.Source),
-			ExternalID: binding.ExternalID,
-			Page:       binding.Page,
-			CID:        binding.CID,
-		}
-		lines, label, err := src.Lyrics(ctx, ref)
+		result, err := s.fetchBoundProvider(ctx, binding)
 		if err != nil {
 			return nil, "", err
 		}
-		if len(lines) == 0 {
+		if len(result.Lines) == 0 {
 			return nil, "", nil
 		}
-		return lines, "绑定 · " + label, nil
+		return result.Lines, "绑定 · " + result.SourceLabel, nil
 	case store.BindingKindLRCLIB:
-		res, ok, err := s.lrclibClient().Get(ctx, binding.LRCLIBID)
+		// 提供方也能返回纯文本，但绑定必须有时间轴，包括从 00:00 开始的单行。
+		res, err := s.lrclibClient().GetByID(ctx, binding.LRCLIBID)
 		if err != nil {
 			return nil, "", err
-		}
-		if !ok {
-			return nil, "", fmt.Errorf("LRCLIB 记录不存在")
 		}
 		lines := lyrics.ParseLRC(res.SyncedLyrics)
 		if len(lines) == 0 {
@@ -471,10 +447,8 @@ func (s *Service) ClearLyricBinding(songID string) error {
 	return nil
 }
 
-// SearchLyricCandidates 在网易云与 LRCLIB 里搜歌词候选。
-//
-// filter 为空表示全部，否则只查指定来源（netease / lrclib）。两个来源互不
-// 阻塞：一边失败只影响它自己的候选。
+// SearchLyricCandidates 按提供方 ID 或 Mark 筛选；留空搜索全部。
+// 每个来源独立排序，只在所有来源都没有候选时汇总错误。
 func (s *Service) SearchLyricCandidates(ctx context.Context, song store.Song, query, filter string) ([]LyricCandidate, error) {
 	song = s.withCustomTitle(song)
 	query = strings.TrimSpace(query)
@@ -486,51 +460,22 @@ func (s *Service) SearchLyricCandidates(ctx context.Context, song store.Song, qu
 	}
 	var out []LyricCandidate
 	var errs []string
-	wantNetEase := filter == "" || filter == string(source.NetEase)
-	wantLRCLIB := filter == "" || filter == "lrclib"
-	if wantNetEase && s.sources != nil {
-		if src := s.sources.Get(source.NetEase); src != nil {
-			page, err := src.Search(ctx, query, 1)
-			if err != nil {
-				errs = append(errs, "网易云："+err.Error())
-			} else {
-				cands := make([]LyricCandidate, 0, len(page.Candidates))
-				for _, c := range page.Candidates {
-					cands = append(cands, LyricCandidate{
-						Kind:       store.BindingKindSource,
-						Source:     source.NetEase,
-						ExternalID: c.ExternalID,
-						Page:       c.Page,
-						Title:      c.Title,
-						Artist:     c.Artist,
-						Duration:   c.Duration,
-						Mark:       string(source.NetEase),
-					})
-				}
-				out = append(out, rankCandidates(song, cands)...)
-			}
+	filter = strings.TrimSpace(filter)
+	for _, provider := range s.lyricRegistry().Searchable() {
+		info := provider.Info()
+		if filter != "" && !strings.EqualFold(filter, info.ID) && !strings.EqualFold(filter, info.Mark) {
+			continue
 		}
-	}
-	if wantLRCLIB {
-		results, err := s.lrclibClient().Search(ctx, query)
+		results, err := provider.Search(ctx, query)
 		if err != nil {
-			errs = append(errs, "LRCLIB："+err.Error())
-		} else {
-			cands := make([]LyricCandidate, 0, len(results))
-			for _, r := range results {
-				cands = append(cands, LyricCandidate{
-					Kind:      store.BindingKindLRCLIB,
-					LRCLIBID:  r.ID,
-					Title:     r.TrackName,
-					Artist:    r.ArtistName,
-					Duration:  int(r.Duration / time.Second),
-					HasSynced: strings.TrimSpace(r.SyncedLyrics) != "",
-					Known:     true,
-					Mark:      "lrclib",
-				})
-			}
-			out = append(out, rankCandidates(song, cands)...)
+			errs = append(errs, info.Name+"："+err.Error())
+			continue
 		}
+		start := len(out)
+		for _, c := range results {
+			out = append(out, lyricCandidate(info, c))
+		}
+		rankCandidates(song, out[start:])
 	}
 	if len(out) == 0 && len(errs) > 0 {
 		return nil, fmt.Errorf("搜索歌词失败：%s", strings.Join(errs, "；"))
@@ -650,6 +595,9 @@ func (s *Service) PreviewLyricBinding(ctx context.Context, song store.Song, cand
 	}
 	if binding.Kind == store.BindingKindNone {
 		return LyricPreview{Label: "已关闭歌词", Binding: binding}, nil
+	}
+	if cand.Kind == store.BindingKindSource && cand.Known && !cand.HasSynced {
+		return LyricPreview{}, fmt.Errorf("没有找到带时间轴的歌词")
 	}
 	cfg, _ := localLyricsConfigAt(s.dataDir)
 	lines, label, err := s.linesForBinding(ctx, song, binding, cfg)

@@ -5,9 +5,12 @@ import 'package:zero_beat_gui/app/providers.dart';
 import 'package:zero_beat_gui/app/zero_beat_app.dart';
 import 'package:zero_beat_gui/features/developer_mode.dart';
 import 'package:zero_beat_gui/platform/system_volume.dart';
+import 'package:zero_beat_gui/shared/sources.dart';
+import 'package:zero_beat_rpc/zero_beat_rpc.dart';
 
 import 'fake_core.dart';
 import 'fake_system_volume.dart';
+import 'feature_api.dart';
 import 'memory_developer_mode_store.dart';
 
 Future<void> pumpApp(
@@ -31,6 +34,8 @@ Future<void> pumpApp(
     ProviderScope(
       overrides: [
         coreApiProvider.overrideWithValue(api),
+        if (api is! CoreFeatureTransport)
+          sourcesProvider.overrideWith((ref) => sampleSources()),
         developerModeStoreProvider.overrideWithValue(
           MemoryDeveloperModeStore(),
         ),

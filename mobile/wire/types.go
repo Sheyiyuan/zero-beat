@@ -30,12 +30,71 @@ type SourceCapabilities struct {
 	UnknownBits Decimal  `json:"unknown_bits"`
 }
 
+type BrandMeta struct {
+	AccentHex string `json:"accent_hex"`
+	BadgeText string `json:"badge_text"`
+	IconKey   string `json:"icon_key"`
+	IconSVG   string `json:"icon_svg"`
+}
+
+// WebLoginPolicy 只描述登录页面和允许的 cookie 名称，不含账号或会话值。
+type WebLoginPolicy struct {
+	MobileURL            string   `json:"mobile_url"`
+	WideURL              string   `json:"wide_url"`
+	MobileUserAgent      string   `json:"mobile_user_agent"`
+	WideUserAgent        string   `json:"wide_user_agent"`
+	WideViewportOnMobile bool     `json:"wide_viewport_on_mobile"`
+	CookieURLs           []string `json:"cookie_urls"`
+	AllowedDomains       []string `json:"allowed_domains"`
+	AllowedCookies       []string `json:"allowed_cookies"`
+	RequiredCookie       string   `json:"required_cookie"`
+}
+
+type ExternalLink struct {
+	WebURL          string   `json:"web_url"`
+	AppURL          string   `json:"app_url"`
+	AndroidPackages []string `json:"android_packages"`
+	Label           string   `json:"label"`
+}
+
+type LyricProviderInfo struct {
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Mark             string `json:"mark"`
+	Kind             string `json:"kind"`
+	SupportsSearch   bool   `json:"supports_search"`
+	SupportsWordSync bool   `json:"supports_word_sync"`
+}
+
+// TrackPolicy captures exceptions to source-wide capabilities for one reference.
+type TrackPolicy struct {
+	CanWrite         bool `json:"can_write"`
+	SupportsFeedback bool `json:"supports_feedback"`
+	SupportsRelated  bool `json:"supports_related"`
+	CanOpenLink      bool `json:"can_open_link"`
+}
+
 type SourceInfo struct {
-	ID           SourceID           `json:"id"`
-	Name         string             `json:"name"`
-	Mark         string             `json:"mark"`
-	Capabilities SourceCapabilities `json:"capabilities"`
-	User         User               `json:"user"`
+	ID                        SourceID           `json:"id"`
+	Name                      string             `json:"name"`
+	Mark                      string             `json:"mark"`
+	Capabilities              SourceCapabilities `json:"capabilities"`
+	User                      User               `json:"user"`
+	LoginAppName              string             `json:"login_app_name"`
+	Aliases                   []string           `json:"aliases"`
+	LyricName                 string             `json:"lyric_name"`
+	Brand                     BrandMeta          `json:"brand"`
+	WebLogin                  *WebLoginPolicy    `json:"web_login"`
+	SupportsTypedSearch       bool               `json:"supports_typed_search"`
+	SupportsFM                bool               `json:"supports_fm"`
+	SupportsLike              bool               `json:"supports_like"`
+	SupportsFMTrash           bool               `json:"supports_fm_trash"`
+	SupportsPlaylistManage    bool               `json:"supports_playlist_manage"`
+	SupportsMultiPart         bool               `json:"supports_multi_part"`
+	SupportsOfficialLyrics    bool               `json:"supports_official_lyrics"`
+	CoverHeaders              map[string]string  `json:"cover_headers"`
+	NonWritableRemotePrefixes []string           `json:"non_writable_remote_prefixes"`
+	URLHints                  []string           `json:"url_hints"`
 }
 
 type User struct {

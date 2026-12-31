@@ -394,16 +394,18 @@ func (m *Model) historyStatsRows(width int) []historyStatsRow {
 		addBlank()
 		addHeader("来源占比")
 		type srcEntry struct {
-			key   string
-			count int
+			key, label string
+			count      int
 		}
 		entries := make([]srcEntry, 0, len(s.BySource))
-		total := 0
+		total, labelWidth := 0, 8
 		for k, v := range s.BySource {
 			if v <= 0 {
 				continue
 			}
-			entries = append(entries, srcEntry{key: k, count: v})
+			label := m.historySourceLabel(k)
+			labelWidth = max(labelWidth, visWidth(label))
+			entries = append(entries, srcEntry{key: k, label: label, count: v})
 			total += v
 		}
 		sort.Slice(entries, func(i, j int) bool {
@@ -412,6 +414,7 @@ func (m *Model) historyStatsRows(width int) []historyStatsRow {
 			}
 			return entries[i].key < entries[j].key
 		})
+		labelWidth = min(labelWidth, max(8, width-38))
 		for _, e := range entries {
 			pct := 0.0
 			if total > 0 {
@@ -421,7 +424,7 @@ func (m *Model) historyStatsRows(width int) []historyStatsRow {
 			filled := int(pct/100*float64(barW) + 0.5)
 			filled = clampInt(filled, 0, barW)
 			bar := strings.Repeat("█", filled) + strings.Repeat("░", barW-filled)
-			label := padRight(historySourceLabel(e.key), 8)
+			label := padRight(e.label, labelWidth)
 			plain := fmt.Sprintf("   %s %s %4.1f%% (%d 次)", label, bar, pct, e.count)
 			styled := "   " + st.text.Render(label) + " " + st.accent.Render(strings.Repeat("█", filled)) +
 				st.dim.Render(strings.Repeat("░", barW-filled)) +

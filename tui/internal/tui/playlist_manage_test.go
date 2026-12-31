@@ -24,12 +24,14 @@ type manageTestBiliSource struct {
 	partsByID    map[string][]source.Track
 }
 
-func (s *manageTestBiliSource) ID() source.ID           { return s.id }
-func (s *manageTestBiliSource) Name() string            { return "哔哩哔哩" }
-func (s *manageTestBiliSource) Mark() string            { return "B" }
-func (s *manageTestBiliSource) Caps() source.Capability { return source.CapSearch | source.CapBrowse }
-func (s *manageTestBiliSource) LoggedIn() bool          { return false }
-func (s *manageTestBiliSource) User() source.User       { return source.User{} }
+func (s *manageTestBiliSource) ID() source.ID { return s.id }
+func (s *manageTestBiliSource) Name() string  { return "哔哩哔哩" }
+func (s *manageTestBiliSource) Mark() string  { return "B" }
+func (s *manageTestBiliSource) Caps() source.Capability {
+	return source.CapSearch | source.CapBrowse | source.CapMultiPart
+}
+func (s *manageTestBiliSource) LoggedIn() bool    { return false }
+func (s *manageTestBiliSource) User() source.User { return source.User{} }
 func (s *manageTestBiliSource) Account(context.Context) (source.User, error) {
 	return source.User{}, nil
 }

@@ -26,10 +26,6 @@ func (t rpcLibraryTrack) toSong() store.Song {
 	if extID == "" {
 		extID = strings.TrimSpace(t.TrackRef.RemoteID)
 	}
-	bvid := ""
-	if t.Source == string(source.Bilibili) {
-		bvid = extID
-	}
 	partCount := t.PartCount
 	if partCount <= 0 {
 		partCount = t.TrackRef.PartCount
@@ -38,7 +34,7 @@ func (t rpcLibraryTrack) toSong() store.Song {
 		ID:          t.ID,
 		Source:      t.Source,
 		RemoteID:    extID,
-		BVID:        bvid,
+		BVID:        source.LegacyBVID(source.ID(t.Source), extID),
 		Page:        t.TrackRef.Page,
 		CID:         int64(t.TrackRef.CID),
 		PartCount:   partCount,
@@ -495,6 +491,15 @@ func (c *DaemonClient) OpenLink(ctx context.Context, text string) (daemonOpenLin
 	var res daemonOpenLinkResult
 	err := c.Call(ctx, "source.open_link", map[string]any{"text": strings.TrimSpace(text)}, &res)
 	return res, err
+}
+
+// OpenTrackLink 让音源根据曲目引用和播放位置生成外部链接。
+func (c *DaemonClient) OpenTrackLink(ctx context.Context, ref source.Ref, posSec int) (source.ExternalLink, error) {
+	var link source.ExternalLink
+	err := c.Call(ctx, "source.open_link", map[string]any{
+		"track_ref": daemonRefParam(ref), "position_sec": max(0, posSec),
+	}, &link)
+	return link, err
 }
 
 // SettingsGet 通过 daemon RPC settings.get 获取全局设置。

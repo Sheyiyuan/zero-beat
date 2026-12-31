@@ -575,10 +575,6 @@ func (m *Model) handleLyricBindClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 					return m, nil
 				}
 				cand := b.cands[b.idx]
-				if cand.Kind == store.BindingKindLRCLIB && cand.Known && !cand.HasSynced {
-					b.err = "这条 LRCLIB 记录没有时间轴，不能绑定"
-					return m, nil
-				}
 				return m, m.previewLyricBindingCmd(b.song, cand)
 			}
 		}
@@ -601,9 +597,7 @@ func (m *Model) handleLyricBindClick(mouse tea.Mouse) (tea.Model, tea.Cmd) {
 	case bindStagePreview:
 		// 点击底部确认提示行直接确认绑定。
 		if row == len(lines)-2 && !b.busy {
-			if cand, ok := b.selected(); ok {
-				return m, m.bindLyricsCmd(b.song, cand)
-			}
+			return m, m.bindLyricsCmd(b.song, b.previewCandidate)
 		}
 	}
 	return m, nil

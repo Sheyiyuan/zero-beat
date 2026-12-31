@@ -347,7 +347,7 @@ func TestHistorySubmodesRenderSwitchAndClick(t *testing.T) {
 		t.Fatalf("Z 应切到听歌统计，实际 tab=%v loaded=%v", m.history.tab, m.history.statsLoaded)
 	}
 	statsView := ansi.Strip(strings.Join(m.renderLibrary(m.bodyHeight()), "\n"))
-	for _, want := range []string{"[听歌统计]", "总收听时长", "总播放 4 次", "独立曲目 3 首", "完播 2", "切歌 1", "硬退出 1", "重播 1", "切单曲循环 1", "深夜循环曲", "阿哲UP", "B 站", "网易云", "本地"} {
+	for _, want := range []string{"[听歌统计]", "总收听时长", "总播放 4 次", "独立曲目 3 首", "完播 2", "切歌 1", "硬退出 1", "重播 1", "切单曲循环 1", "深夜循环曲", "阿哲UP", "Bilibili", "网易云", "本地"} {
 		if !strings.Contains(statsView, want) {
 			t.Fatalf("听歌统计视图缺少 %q:\n%s", want, statsView)
 		}

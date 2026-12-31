@@ -252,6 +252,18 @@
       {
         "name": "DesktopNotifications",
         "type": "bool"
+      },
+      {
+        "name": "NotifySound",
+        "type": "bool"
+      },
+      {
+        "name": "NotifyPetBubble",
+        "type": "bool"
+      },
+      {
+        "name": "NotifyMusicCard",
+        "type": "bool"
       }
     ],
     "github.com/sheyiyuan/zero-beat/core/app.SearchResult": [
@@ -312,6 +324,32 @@
       {
         "name": "Words",
         "type": "[]lyrics.Word"
+      }
+    ],
+    "github.com/sheyiyuan/zero-beat/core/lyrics.ProviderInfo": [
+      {
+        "name": "ID",
+        "type": "string"
+      },
+      {
+        "name": "Name",
+        "type": "string"
+      },
+      {
+        "name": "Mark",
+        "type": "string"
+      },
+      {
+        "name": "Kind",
+        "type": "string"
+      },
+      {
+        "name": "SupportsSearch",
+        "type": "bool"
+      },
+      {
+        "name": "SupportsWordSync",
+        "type": "bool"
       }
     ],
     "github.com/sheyiyuan/zero-beat/core/lyrics.Word": [
@@ -458,6 +496,24 @@
       {
         "name": "LastPersist",
         "type": "time.Time"
+      }
+    ],
+    "github.com/sheyiyuan/zero-beat/core/source.BrandMeta": [
+      {
+        "name": "AccentHex",
+        "type": "string"
+      },
+      {
+        "name": "BadgeText",
+        "type": "string"
+      },
+      {
+        "name": "IconKey",
+        "type": "string"
+      },
+      {
+        "name": "IconSVG",
+        "type": "string"
       }
     ],
     "github.com/sheyiyuan/zero-beat/core/source.BrowseEntry": [
@@ -658,6 +714,24 @@
         "type": "bool"
       }
     ],
+    "github.com/sheyiyuan/zero-beat/core/source.ExternalLink": [
+      {
+        "name": "WebURL",
+        "type": "string"
+      },
+      {
+        "name": "AppURL",
+        "type": "string"
+      },
+      {
+        "name": "AndroidPackages",
+        "type": "[]string"
+      },
+      {
+        "name": "Label",
+        "type": "string"
+      }
+    ],
     "github.com/sheyiyuan/zero-beat/core/source.Playlist": [
       {
         "name": "ID",
@@ -700,6 +774,10 @@
       {
         "name": "CID",
         "type": "int64"
+      },
+      {
+        "name": "Extra",
+        "type": "*map[string]string"
       }
     ],
     "github.com/sheyiyuan/zero-beat/core/source.SearchPage": [
@@ -714,6 +792,88 @@
       {
         "name": "Pages",
         "type": "int"
+      }
+    ],
+    "github.com/sheyiyuan/zero-beat/core/source.SourceManifest": [
+      {
+        "name": "ID",
+        "type": "source.ID"
+      },
+      {
+        "name": "Name",
+        "type": "string"
+      },
+      {
+        "name": "Mark",
+        "type": "string"
+      },
+      {
+        "name": "Aliases",
+        "type": "[]string"
+      },
+      {
+        "name": "Caps",
+        "type": "source.Capability"
+      },
+      {
+        "name": "CapNames",
+        "type": "[]string"
+      },
+      {
+        "name": "LoginAppName",
+        "type": "string"
+      },
+      {
+        "name": "LyricName",
+        "type": "string"
+      },
+      {
+        "name": "Brand",
+        "type": "source.BrandMeta"
+      },
+      {
+        "name": "WebLogin",
+        "type": "*source.WebLoginPolicy"
+      },
+      {
+        "name": "SupportsTypedSearch",
+        "type": "bool"
+      },
+      {
+        "name": "SupportsFM",
+        "type": "bool"
+      },
+      {
+        "name": "SupportsLike",
+        "type": "bool"
+      },
+      {
+        "name": "SupportsFMTrash",
+        "type": "bool"
+      },
+      {
+        "name": "SupportsPlaylistManage",
+        "type": "bool"
+      },
+      {
+        "name": "SupportsMultiPart",
+        "type": "bool"
+      },
+      {
+        "name": "SupportsOfficialLyrics",
+        "type": "bool"
+      },
+      {
+        "name": "CoverHeaders",
+        "type": "map[string]string"
+      },
+      {
+        "name": "NonWritableRemotePrefixes",
+        "type": "[]string"
+      },
+      {
+        "name": "URLHints",
+        "type": "[]string"
       }
     ],
     "github.com/sheyiyuan/zero-beat/core/source.Stream": [
@@ -782,6 +942,14 @@
       {
         "name": "Cover",
         "type": "string"
+      },
+      {
+        "name": "Kind",
+        "type": "source.TrackKind"
+      },
+      {
+        "name": "Extra",
+        "type": "map[string]string"
       }
     ],
     "github.com/sheyiyuan/zero-beat/core/source.TypedSearchResult": [
@@ -810,6 +978,44 @@
       {
         "name": "LoggedIn",
         "type": "bool"
+      }
+    ],
+    "github.com/sheyiyuan/zero-beat/core/source.WebLoginPolicy": [
+      {
+        "name": "MobileURL",
+        "type": "string"
+      },
+      {
+        "name": "WideURL",
+        "type": "string"
+      },
+      {
+        "name": "MobileUserAgent",
+        "type": "string"
+      },
+      {
+        "name": "WideUserAgent",
+        "type": "string"
+      },
+      {
+        "name": "WideViewportOnMobile",
+        "type": "bool"
+      },
+      {
+        "name": "CookieURLs",
+        "type": "[]string"
+      },
+      {
+        "name": "AllowedDomains",
+        "type": "[]string"
+      },
+      {
+        "name": "AllowedCookies",
+        "type": "[]string"
+      },
+      {
+        "name": "RequiredCookie",
+        "type": "string"
       }
     ],
     "github.com/sheyiyuan/zero-beat/core/store.Clip": [
@@ -1325,6 +1531,24 @@
         "type": "[]wire.BatchFailure"
       }
     ],
+    "BrandMeta": [
+      {
+        "name": "accent_hex",
+        "type": "string"
+      },
+      {
+        "name": "badge_text",
+        "type": "string"
+      },
+      {
+        "name": "icon_key",
+        "type": "string"
+      },
+      {
+        "name": "icon_svg",
+        "type": "string"
+      }
+    ],
     "BrowseEntry": [
       {
         "name": "title",
@@ -1665,6 +1889,24 @@
         "type": "int64"
       }
     ],
+    "ExternalLink": [
+      {
+        "name": "web_url",
+        "type": "string"
+      },
+      {
+        "name": "app_url",
+        "type": "string"
+      },
+      {
+        "name": "android_packages",
+        "type": "[]string"
+      },
+      {
+        "name": "label",
+        "type": "string"
+      }
+    ],
     "GUISettings": [
       {
         "name": "theme",
@@ -1903,6 +2145,32 @@
       {
         "name": "binding",
         "type": "wire.LyricBinding"
+      }
+    ],
+    "LyricProviderInfo": [
+      {
+        "name": "id",
+        "type": "string"
+      },
+      {
+        "name": "name",
+        "type": "string"
+      },
+      {
+        "name": "mark",
+        "type": "string"
+      },
+      {
+        "name": "kind",
+        "type": "string"
+      },
+      {
+        "name": "supports_search",
+        "type": "bool"
+      },
+      {
+        "name": "supports_word_sync",
+        "type": "bool"
       }
     ],
     "LyricWord": [
@@ -2305,6 +2573,66 @@
       {
         "name": "user",
         "type": "wire.User"
+      },
+      {
+        "name": "login_app_name",
+        "type": "string"
+      },
+      {
+        "name": "aliases",
+        "type": "[]string"
+      },
+      {
+        "name": "lyric_name",
+        "type": "string"
+      },
+      {
+        "name": "brand",
+        "type": "wire.BrandMeta"
+      },
+      {
+        "name": "web_login",
+        "type": "*wire.WebLoginPolicy"
+      },
+      {
+        "name": "supports_typed_search",
+        "type": "bool"
+      },
+      {
+        "name": "supports_fm",
+        "type": "bool"
+      },
+      {
+        "name": "supports_like",
+        "type": "bool"
+      },
+      {
+        "name": "supports_fm_trash",
+        "type": "bool"
+      },
+      {
+        "name": "supports_playlist_manage",
+        "type": "bool"
+      },
+      {
+        "name": "supports_multi_part",
+        "type": "bool"
+      },
+      {
+        "name": "supports_official_lyrics",
+        "type": "bool"
+      },
+      {
+        "name": "cover_headers",
+        "type": "map[string]string"
+      },
+      {
+        "name": "non_writable_remote_prefixes",
+        "type": "[]string"
+      },
+      {
+        "name": "url_hints",
+        "type": "[]string"
       }
     ],
     "StreamInfo": [
@@ -2499,6 +2827,24 @@
         "type": "string"
       }
     ],
+    "TrackPolicy": [
+      {
+        "name": "can_write",
+        "type": "bool"
+      },
+      {
+        "name": "supports_feedback",
+        "type": "bool"
+      },
+      {
+        "name": "supports_related",
+        "type": "bool"
+      },
+      {
+        "name": "can_open_link",
+        "type": "bool"
+      }
+    ],
     "TrackRef": [
       {
         "name": "source",
@@ -2547,6 +2893,44 @@
       {
         "name": "logged_in",
         "type": "bool"
+      }
+    ],
+    "WebLoginPolicy": [
+      {
+        "name": "mobile_url",
+        "type": "string"
+      },
+      {
+        "name": "wide_url",
+        "type": "string"
+      },
+      {
+        "name": "mobile_user_agent",
+        "type": "string"
+      },
+      {
+        "name": "wide_user_agent",
+        "type": "string"
+      },
+      {
+        "name": "wide_viewport_on_mobile",
+        "type": "bool"
+      },
+      {
+        "name": "cookie_urls",
+        "type": "[]string"
+      },
+      {
+        "name": "allowed_domains",
+        "type": "[]string"
+      },
+      {
+        "name": "allowed_cookies",
+        "type": "[]string"
+      },
+      {
+        "name": "required_cookie",
+        "type": "string"
       }
     ],
     "Work": [
