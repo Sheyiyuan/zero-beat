@@ -26,6 +26,7 @@ type rpcControlSong struct {
 	Album         string `json:"album,omitempty"`
 	Duration      int    `json:"duration,omitempty"`
 	Cover         string `json:"cover,omitempty"`
+	CoverPath     string `json:"cover_path,omitempty"`
 	Source        string `json:"source"`
 	RemoteID      string `json:"remote_id,omitempty"`
 	Page          int    `json:"page,omitempty"`
@@ -60,6 +61,15 @@ func rpcSongInfoPtr(song *store.Song) *rpcControlSong {
 		return nil
 	}
 	return rpcSongInfo(*song)
+}
+
+func (d *Daemon) rpcSongInfoWithCoverPtr(song *store.Song) *rpcControlSong {
+	info := rpcSongInfoPtr(song)
+	if info == nil || d == nil {
+		return info
+	}
+	info.CoverPath = d.resolveLocalCoverPath(song)
+	return info
 }
 
 func publicPlaybackState(state media.State) string {
@@ -410,7 +420,7 @@ func (d *Daemon) playerRPCSnapshot() map[string]any {
 	st := snap.Player
 	batch, _ := d.events.Read("")
 	return map[string]any{
-		"current":     rpcSongInfoPtr(st.Current),
+		"current":     d.rpcSongInfoWithCoverPtr(st.Current),
 		"state":       publicPlaybackState(st.PlaybackState),
 		"position_ms": st.Position.Milliseconds(),
 		"duration_ms": st.Duration.Milliseconds(),
@@ -443,6 +453,9 @@ func (d *Daemon) playbackSettingsFields() map[string]any {
 	st := d.session.Snapshot().Player
 	localFirst := false
 	desktopNotifications := false
+	notifySound := false
+	notifyPetBubble := true
+	notifyMusicCard := true
 	theme := "auto"
 	themePalette := "zero-red"
 	lastAddPlaylist := ""
@@ -451,6 +464,9 @@ func (d *Daemon) playbackSettingsFields() map[string]any {
 		prefs := svc.Preferences()
 		localFirst = prefs.LocalFirst
 		desktopNotifications = prefs.DesktopNotifications
+		notifySound = prefs.NotifySound
+		notifyPetBubble = prefs.NotifyPetBubble
+		notifyMusicCard = prefs.NotifyMusicCard
 		lastAddPlaylist = svc.LastAddPlaylist()
 		if playingPlaylist == "" {
 			playingPlaylist = prefs.PlayingPlaylist
@@ -477,6 +493,9 @@ func (d *Daemon) playbackSettingsFields() map[string]any {
 		"auto_gain_supported":   d.autoGainSupported(),
 		"local_first":           localFirst,
 		"desktop_notifications": desktopNotifications,
+		"notify_sound":          notifySound,
+		"notify_pet_bubble":     notifyPetBubble,
+		"notify_music_card":     notifyMusicCard,
 		"comp_db":               st.CompDB,
 		"song_comp_db":          st.SongCompDB,
 		"sleep_until":           sleepUntil,
@@ -492,6 +511,9 @@ func (d *Daemon) handleSettingsSet(ctx context.Context, raw json.RawMessage) (an
 		Key                  string          `json:"key"`
 		Value                json.RawMessage `json:"value"`
 		DesktopNotifications json.RawMessage `json:"desktop_notifications"`
+		NotifySound          json.RawMessage `json:"notify_sound"`
+		NotifyPetBubble      json.RawMessage `json:"notify_pet_bubble"`
+		NotifyMusicCard      json.RawMessage `json:"notify_music_card"`
 		Speed                json.RawMessage `json:"speed"`
 	}
 	if err := control.DecodeParams(raw, &params); err != nil {
@@ -500,6 +522,18 @@ func (d *Daemon) handleSettingsSet(ctx context.Context, raw json.RawMessage) (an
 	if params.Key == "" && len(params.DesktopNotifications) > 0 {
 		params.Key = "desktop_notifications"
 		params.Value = params.DesktopNotifications
+	}
+	if params.Key == "" && len(params.NotifySound) > 0 {
+		params.Key = "notify_sound"
+		params.Value = params.NotifySound
+	}
+	if params.Key == "" && len(params.NotifyPetBubble) > 0 {
+		params.Key = "notify_pet_bubble"
+		params.Value = params.NotifyPetBubble
+	}
+	if params.Key == "" && len(params.NotifyMusicCard) > 0 {
+		params.Key = "notify_music_card"
+		params.Value = params.NotifyMusicCard
 	}
 	if params.Key == "" && len(params.Speed) > 0 {
 		params.Key = "speed"
@@ -511,7 +545,7 @@ func (d *Daemon) handleSettingsSet(ctx context.Context, raw json.RawMessage) (an
 
 	features := d.session.Features()
 	switch params.Key {
-	case "muted", "mute", "auto_gain", "local_first", "desktop_notifications":
+	case "muted", "mute", "auto_gain", "local_first", "desktop_notifications", "notify_sound", "notify_pet_bubble", "notify_music_card":
 		var value bool
 		if json.Unmarshal(params.Value, &value) != nil {
 			return nil, control.InvalidParams("设置值必须是布尔值")
@@ -684,7 +718,7 @@ func (d *Daemon) handlePlayerFM(ctx context.Context, raw json.RawMessage) (any, 
 	res := playerAccepted{
 		Started: acc.Started,
 		State:   publicPlaybackState(after.Player.PlaybackState),
-		Track:   rpcSongInfoPtr(after.Player.Current),
+		Track:   d.rpcSongInfoWithCoverPtr(after.Player.Current),
 	}
 	if acc.Started {
 		res.RequestID = acc.RequestID

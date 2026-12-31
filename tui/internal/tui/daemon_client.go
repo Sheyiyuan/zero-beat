@@ -335,6 +335,9 @@ type daemonPlayerState struct {
 	Speed                float64         `json:"speed"`
 	Muted                bool            `json:"muted"`
 	DesktopNotifications *bool           `json:"desktop_notifications,omitempty"`
+	NotifySound          *bool           `json:"notify_sound,omitempty"`
+	NotifyPetBubble      *bool           `json:"notify_pet_bubble,omitempty"`
+	NotifyMusicCard      *bool           `json:"notify_music_card,omitempty"`
 	PlaylistID           string          `json:"playlist_id"`
 	FMSource             string          `json:"fm_source"`
 	Cursor               string          `json:"cursor"`
@@ -364,6 +367,9 @@ type daemonSettings struct {
 	AutoGainSupported    *bool   `json:"auto_gain_supported,omitempty"`
 	LocalFirst           bool    `json:"local_first"`
 	DesktopNotifications bool    `json:"desktop_notifications"`
+	NotifySound          bool    `json:"notify_sound"`
+	NotifyPetBubble      *bool   `json:"notify_pet_bubble,omitempty"`
+	NotifyMusicCard      *bool   `json:"notify_music_card,omitempty"`
 	CompDB               float64 `json:"comp_db"`
 	SongCompDB           float64 `json:"song_comp_db"`
 	SleepUntil           *string `json:"sleep_until"`

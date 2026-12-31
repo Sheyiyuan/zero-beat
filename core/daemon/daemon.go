@@ -90,6 +90,9 @@ type Daemon struct {
 	lastQueueIDs         []string
 	localFirst           bool
 	desktopNotifications bool
+	notifySound          bool
+	notifyPetBubble      bool
+	notifyMusicCard      bool
 	tasks                map[string]*rpcLibraryTask
 	coverPaths           map[string]string
 	coverInFlight        map[string]struct{}
@@ -179,10 +182,15 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 		coverPaths:    make(map[string]string),
 		coverInFlight: make(map[string]struct{}),
 	}
+	d.notifyPetBubble = true
+	d.notifyMusicCard = true
 	if svc := sess.Service(); svc != nil {
 		prefs := svc.Preferences()
 		d.localFirst = prefs.LocalFirst
 		d.desktopNotifications = prefs.DesktopNotifications
+		d.notifySound = prefs.NotifySound
+		d.notifyPetBubble = prefs.NotifyPetBubble
+		d.notifyMusicCard = prefs.NotifyMusicCard
 		d.playingPlaylistID = prefs.PlayingPlaylist
 	}
 	d.seedInitialSnapshot(sess.Snapshot())

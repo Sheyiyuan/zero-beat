@@ -524,7 +524,7 @@ func (m *Model) toggleAutoGain() tea.Cmd {
 	return nil
 }
 
-// toggleDesktopNotifications 开关系统桌面通知（切歌与下载完成提醒）。
+// toggleDesktopNotifications 开关系统桌面通知（切歌与播放失败提醒）。
 func (m *Model) toggleDesktopNotifications() tea.Cmd {
 	next := !m.desktopNotifications
 	state := "关闭"
@@ -537,13 +537,61 @@ func (m *Model) toggleDesktopNotifications() tea.Cmd {
 		return m.daemonSetSetting("desktop_notifications", next, notice)
 	}
 	m.desktopNotifications = next
-	if m.store != nil {
-		val := "0"
-		if next {
-			val = "1"
-		}
-		_ = m.store.SetSetting("desktop_notifications", val)
+	m.service().SaveDesktopNotifications(next)
+	m.setNotice(notice, false)
+	return nil
+}
+
+// toggleNotifySound 开关系统通知提示音（默认静音）。
+func (m *Model) toggleNotifySound() tea.Cmd {
+	next := !m.notifySound
+	state := "关闭"
+	if next {
+		state = "开启"
 	}
+	notice := "通知提示音已" + state
+	if m.isDaemonClient() {
+		m.notifySound = next
+		return m.daemonSetSetting("notify_sound", next, notice)
+	}
+	m.notifySound = next
+	m.service().SaveNotifySound(next)
+	m.setNotice(notice, false)
+	return nil
+}
+
+// toggleNotifyPetBubble 开关桌宠切歌气泡通知。
+func (m *Model) toggleNotifyPetBubble() tea.Cmd {
+	next := !m.notifyPetBubble
+	state := "关闭"
+	if next {
+		state = "开启"
+	}
+	notice := "桌宠切歌气泡已" + state
+	if m.isDaemonClient() {
+		m.notifyPetBubble = next
+		return m.daemonSetSetting("notify_pet_bubble", next, notice)
+	}
+	m.notifyPetBubble = next
+	m.service().SaveNotifyPetBubble(next)
+	m.setNotice(notice, false)
+	return nil
+}
+
+// toggleNotifyMusicCard 开关桌宠音乐卡片通知。
+func (m *Model) toggleNotifyMusicCard() tea.Cmd {
+	next := !m.notifyMusicCard
+	state := "关闭"
+	if next {
+		state = "开启"
+	}
+	notice := "桌宠音乐卡片已" + state
+	if m.isDaemonClient() {
+		m.notifyMusicCard = next
+		return m.daemonSetSetting("notify_music_card", next, notice)
+	}
+	m.notifyMusicCard = next
+	m.service().SaveNotifyMusicCard(next)
 	m.setNotice(notice, false)
 	return nil
 }

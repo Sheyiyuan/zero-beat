@@ -143,5 +143,8 @@ func buildHints(msg Message) map[string]dbus.Variant {
 	if msg.Transient {
 		hints["transient"] = dbus.MakeVariant(true)
 	}
+	if msg.SuppressSound {
+		hints["suppress-sound"] = dbus.MakeVariant(true)
+	}
 	return hints
 }

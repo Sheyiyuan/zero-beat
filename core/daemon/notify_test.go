@@ -223,7 +223,7 @@ func TestDaemonDesktopNotificationsTrackChangeAndReplacesID(t *testing.T) {
 	if msgs[0].Body != "Artist One · Album One" {
 		t.Fatalf("first notify Body = %q, want Artist One · Album One", msgs[0].Body)
 	}
-	if msgs[0].Category != "x-gnome.music" || !msgs[0].Transient || msgs[0].ExpireMS != 4000 || msgs[0].AppIcon != "zero-beat" {
+	if msgs[0].Category != "x-gnome.music" || !msgs[0].Transient || msgs[0].ExpireMS != 4000 || msgs[0].AppIcon != "zero-beat" || msgs[0].Urgency != notify.UrgencyNormal {
 		t.Fatalf("first notify metadata mismatch: %+v", msgs[0])
 	}
 	if msgs[0].ReplacesID != 0 {
@@ -400,5 +400,220 @@ func TestDaemonDesktopNotificationsAsyncCoverReplacesInPlace(t *testing.T) {
 	}
 	if info, err := os.Stat(msgs[1].ImagePath); err != nil || info.Size() == 0 {
 		t.Fatalf("cover ImagePath %q should exist on disk: err=%v", msgs[1].ImagePath, err)
+	}
+}
+
+func TestDaemonMultiChannelNotificationSettingsDefaultsAndToggle(t *testing.T) {
+	d, dir, _ := startTestDaemon(t, Options{
+		DisableMPRIS:         true,
+		DisableTray:          true,
+		DisableNotifications: true,
+	})
+
+	// 1. 验证默认值。
+	raw := callJSONRPC(t, dir, "settings.get", nil)
+	var settings map[string]any
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		t.Fatalf("unmarshal settings.get: %v", err)
+	}
+	wantDefaults := map[string]bool{
+		"desktop_notifications": false,
+		"notify_sound":          false,
+		"notify_pet_bubble":     true,
+		"notify_music_card":     true,
+	}
+	for k, want := range wantDefaults {
+		if settings[k] != want {
+			t.Fatalf("default %s = %v, want %v", k, settings[k], want)
+		}
+	}
+
+	assertSettingsEvent := func(cursor, key string, want bool) {
+		t.Helper()
+		batch, _ := d.Events().Read(cursor)
+		for _, ev := range batch.Events {
+			if ev.Type == control.EventPlaybackSettings {
+				var payload struct {
+					Changes map[string]any `json:"changes"`
+				}
+				if err := json.Unmarshal(ev.Data, &payload); err == nil && payload.Changes[key] == want {
+					return
+				}
+			}
+		}
+		t.Fatalf("expected %q event with %s=%v, got %+v", control.EventPlaybackSettings, key, want, batch.Events)
+	}
+
+	// 2. 逐项验证 shorthand 和 {key, value} 两种格式切换及 playback.settings 广播。
+	for _, tc := range []struct {
+		key       string
+		firstVal  bool
+		secondVal bool
+	}{
+		{"notify_sound", true, false},
+		{"notify_pet_bubble", false, true},
+		{"notify_music_card", false, true},
+	} {
+		// shorthand 格式
+		before1, _ := d.Events().Read("")
+		setRaw := callJSONRPC(t, dir, "settings.set", map[string]any{tc.key: tc.firstVal})
+		var res map[string]any
+		if err := json.Unmarshal(setRaw, &res); err != nil {
+			t.Fatalf("unmarshal shorthand set %s: %v", tc.key, err)
+		}
+		if res[tc.key] != tc.firstVal {
+			t.Fatalf("shorthand settings.set %s = %v, want %v", tc.key, res[tc.key], tc.firstVal)
+		}
+		assertSettingsEvent(before1.Cursor, tc.key, tc.firstVal)
+
+		// {key, value} 标准格式
+		before2, _ := d.Events().Read("")
+		setRaw = callJSONRPC(t, dir, "settings.set", map[string]any{"key": tc.key, "value": tc.secondVal})
+		if err := json.Unmarshal(setRaw, &res); err != nil {
+			t.Fatalf("unmarshal kv set %s: %v", tc.key, err)
+		}
+		if res[tc.key] != tc.secondVal {
+			t.Fatalf("kv settings.set %s = %v, want %v", tc.key, res[tc.key], tc.secondVal)
+		}
+		assertSettingsEvent(before2.Cursor, tc.key, tc.secondVal)
+	}
+}
+
+func TestDaemonNotifySuppressSoundRespectsNotifySoundSetting(t *testing.T) {
+	notifier := newFakeNotifier(1)
+	src := &selectiveFailSource{
+		fakeSource: &fakeSource{id: source.NetEase},
+		failIDs: map[string]error{
+			"silent_fail": errors.New("模拟失败"),
+		},
+	}
+	d, dir, _ := startTestDaemon(t, Options{
+		Sources:      source.NewRegistry(src),
+		Notifier:     notifier,
+		DisableMPRIS: true,
+		DisableTray:  true,
+	})
+
+	callJSONRPC(t, dir, "settings.set", map[string]any{"desktop_notifications": true})
+
+	s1 := store.NormalizeSong(store.Song{Source: "netease", RemoteID: "ss1", Title: "Quiet Track", Artist: "Artist Q", Duration: 180})
+	sFail := store.NormalizeSong(store.Song{Source: "netease", RemoteID: "silent_fail", Title: "Quiet Fail", Artist: "Artist F", Duration: 180})
+	s2 := store.NormalizeSong(store.Song{Source: "netease", RemoteID: "ss2", Title: "Audible Track", Artist: "Artist A", Duration: 180})
+	seedSongs(t, d, s1, sFail, s2)
+
+	// 默认 notify_sound=false：切歌通知与错误通知均必须静音（SuppressSound=true）。
+	callJSONRPC(t, dir, "player.play", map[string]any{"song_id": s1.ID})
+	msgs := notifier.waitCount(t, 1)
+	if !msgs[0].SuppressSound {
+		t.Fatalf("default track notify should have SuppressSound=true, got %+v", msgs[0])
+	}
+
+	callJSONRPC(t, dir, "player.play", map[string]any{"song_id": sFail.ID})
+	waitForState(t, dir, "failed")
+	msgs = notifier.waitCount(t, 3)
+	if !msgs[1].SuppressSound || !msgs[2].SuppressSound {
+		t.Fatalf("default track/error notifies should have SuppressSound=true, got %+v", msgs[1:3])
+	}
+
+	// 开启 notify_sound=true 后，后续通知 SuppressSound=false。
+	callJSONRPC(t, dir, "settings.set", map[string]any{"notify_sound": true})
+	callJSONRPC(t, dir, "player.play", map[string]any{"song_id": s2.ID})
+	msgs = notifier.waitCount(t, 4)
+	if msgs[3].SuppressSound {
+		t.Fatalf("track notify with notify_sound=true should have SuppressSound=false, got %+v", msgs[3])
+	}
+}
+
+func TestDaemonCoverPathExposureAndPlaybackCoverEventWithoutNotifierOrMPRIS(t *testing.T) {
+	coverBytes := []byte("\x89PNG\r\n\x1a\nfake-png-music-card-cover")
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(coverBytes)
+	}))
+	defer ts.Close()
+
+	// 刻意同时禁用 MPRIS 与系统通知，验证仅靠默认开启的 notify_music_card 仍会缓存封面并广播 playback.cover。
+	d, dir, _ := startTestDaemon(t, Options{
+		DisableMPRIS:         true,
+		DisableTray:          true,
+		DisableNotifications: true,
+	})
+
+	httpSong := store.NormalizeSong(store.Song{
+		Source:   "netease",
+		RemoteID: "card_cover_1",
+		Title:    "Card Track",
+		Artist:   "Card Artist",
+		Cover:    ts.URL + "/card.png",
+		Duration: 180,
+	})
+	localSong := store.NormalizeSong(store.Song{
+		Source:   "netease",
+		RemoteID: "local_cover_1",
+		Title:    "Local Cover Track",
+		Artist:   "Local Artist",
+		Cover:    "/tmp/local-cover.jpg",
+		Duration: 180,
+	})
+	seedSongs(t, d, httpSong, localSong)
+
+	beforeBatch, _ := d.Events().Read("")
+	callJSONRPC(t, dir, "player.play", map[string]any{"song_id": httpSong.ID})
+
+	// 等待 playback.cover 事件到达。
+	var coverEventPath string
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		batch, _ := d.Events().Read(beforeBatch.Cursor)
+		for _, ev := range batch.Events {
+			if ev.Type == control.EventPlaybackCover {
+				var payload struct {
+					SongID    string `json:"song_id"`
+					CoverPath string `json:"cover_path"`
+				}
+				if err := json.Unmarshal(ev.Data, &payload); err == nil && payload.SongID == httpSong.ID && payload.CoverPath != "" {
+					coverEventPath = payload.CoverPath
+					break
+				}
+			}
+		}
+		if coverEventPath != "" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if coverEventPath == "" {
+		t.Fatalf("timed out waiting for %q event for %s", control.EventPlaybackCover, httpSong.ID)
+	}
+	if info, err := os.Stat(coverEventPath); err != nil || info.Size() == 0 {
+		t.Fatalf("playback.cover cover_path %q should exist on disk: err=%v", coverEventPath, err)
+	}
+
+	// player.state.current 应返回相同的 cover_path。
+	stateRaw := callJSONRPC(t, dir, "player.state", nil)
+	var stateResp struct {
+		Current *struct {
+			ID        string `json:"id"`
+			Cover     string `json:"cover"`
+			CoverPath string `json:"cover_path"`
+		} `json:"current"`
+	}
+	if err := json.Unmarshal(stateRaw, &stateResp); err != nil {
+		t.Fatalf("unmarshal player.state: %v", err)
+	}
+	if stateResp.Current == nil || stateResp.Current.CoverPath != coverEventPath {
+		t.Fatalf("player.state.current.cover_path = %+v, want %q", stateResp.Current, coverEventPath)
+	}
+
+	// 本地文件路径封面应直接透传为 cover_path（不经网络缓存）。
+	callJSONRPC(t, dir, "player.play", map[string]any{"song_id": localSong.ID})
+	waitForState(t, dir, "playing")
+	stateRaw = callJSONRPC(t, dir, "player.state", nil)
+	stateResp.Current = nil
+	if err := json.Unmarshal(stateRaw, &stateResp); err != nil {
+		t.Fatalf("unmarshal player.state for local cover: %v", err)
+	}
+	if stateResp.Current == nil || stateResp.Current.CoverPath != "/tmp/local-cover.jpg" {
+		t.Fatalf("local song cover_path = %+v, want /tmp/local-cover.jpg", stateResp.Current)
 	}
 }

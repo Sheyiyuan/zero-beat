@@ -15,16 +15,17 @@ const (
 
 // Message 描述一条待发送的桌面通知。
 type Message struct {
-	AppName    string
-	Summary    string
-	Body       string
-	AppIcon    string
-	ImagePath  string
-	Category   string
-	ReplacesID uint32
-	ExpireMS   int32
-	Transient  bool
-	Urgency    Urgency
+	AppName       string
+	Summary       string
+	Body          string
+	AppIcon       string
+	ImagePath     string
+	Category      string
+	ReplacesID    uint32
+	ExpireMS      int32
+	Transient     bool
+	SuppressSound bool
+	Urgency       Urgency
 }
 
 // Service 定义桌面通知发送与资源释放接口。

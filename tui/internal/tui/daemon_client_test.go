@@ -605,6 +605,76 @@ func TestDaemonClientDesktopNotificationsToggleAndSync(t *testing.T) {
 	})
 }
 
+func TestDaemonClientMultiChannelNotificationTogglesSync(t *testing.T) {
+	dir, st, reg := startTestDaemon(t)
+	m1, c1 := attachTestTUI(t, dir, st, reg)
+	m2, c2 := attachTestTUI(t, dir, st, reg)
+
+	// 验证初始默认值：notifySound=false, notifyPetBubble=true, notifyMusicCard=true。
+	if m1.notifySound || m2.notifySound {
+		t.Fatalf("notify_sound 应默认关闭: m1=%v m2=%v", m1.notifySound, m2.notifySound)
+	}
+	if !m1.notifyPetBubble || !m2.notifyPetBubble {
+		t.Fatalf("notify_pet_bubble 应默认开启: m1=%v m2=%v", m1.notifyPetBubble, m2.notifyPetBubble)
+	}
+	if !m1.notifyMusicCard || !m2.notifyMusicCard {
+		t.Fatalf("notify_music_card 应默认开启: m1=%v m2=%v", m1.notifyMusicCard, m2.notifyMusicCard)
+	}
+
+	paletteLabel := func(m *Model, act paletteAction) string {
+		for _, item := range m.paletteItems() {
+			if item.action == act {
+				return item.label
+			}
+		}
+		return ""
+	}
+	if got := paletteLabel(m1, palNotifySound); got != "通知提示音：已关闭（点击开启）" {
+		t.Fatalf("palNotifySound 文案不符: %q", got)
+	}
+	if got := paletteLabel(m1, palNotifyPetBubble); got != "桌宠切歌气泡：已开启（点击关闭）" {
+		t.Fatalf("palNotifyPetBubble 文案不符: %q", got)
+	}
+	if got := paletteLabel(m1, palNotifyMusicCard); got != "桌宠音乐卡片：已开启（点击关闭）" {
+		t.Fatalf("palNotifyMusicCard 文案不符: %q", got)
+	}
+
+	// 1. 切换通知提示音：false -> true -> false
+	if cmd := m1.runPaletteAction(palNotifySound); cmd != nil {
+		m1.Update(cmd())
+	}
+	if !m1.notifySound || !strings.Contains(m1.note.text, "通知提示音已开启") {
+		t.Fatalf("开启通知提示音状态/提示不符: on=%v note=%q", m1.notifySound, m1.note.text)
+	}
+	waitForDaemonCondition(t, m2, c2, 2*time.Second, func() bool { return m2.notifySound })
+	if got := paletteLabel(m2, palNotifySound); got != "通知提示音：已开启（点击关闭）" {
+		t.Fatalf("开启态 palNotifySound 文案不符: %q", got)
+	}
+
+	// 2. 切换桌宠切歌气泡：true -> false
+	if cmd := m1.runPaletteAction(palNotifyPetBubble); cmd != nil {
+		m1.Update(cmd())
+	}
+	if m1.notifyPetBubble || !strings.Contains(m1.note.text, "桌宠切歌气泡已关闭") {
+		t.Fatalf("关闭桌宠切歌气泡状态/提示不符: on=%v note=%q", m1.notifyPetBubble, m1.note.text)
+	}
+	waitForDaemonCondition(t, m2, c2, 2*time.Second, func() bool { return !m2.notifyPetBubble })
+
+	// 3. 切换桌宠音乐卡片：true -> false，并由 m2 重新打开同步回 m1
+	if cmd := m1.runPaletteAction(palNotifyMusicCard); cmd != nil {
+		m1.Update(cmd())
+	}
+	if m1.notifyMusicCard || !strings.Contains(m1.note.text, "桌宠音乐卡片已关闭") {
+		t.Fatalf("关闭桌宠音乐卡片状态/提示不符: on=%v note=%q", m1.notifyMusicCard, m1.note.text)
+	}
+	waitForDaemonCondition(t, m2, c2, 2*time.Second, func() bool { return !m2.notifyMusicCard })
+
+	if cmd := m2.runPaletteAction(palNotifyMusicCard); cmd != nil {
+		m2.Update(cmd())
+	}
+	waitForDaemonCondition(t, m1, c1, 2*time.Second, func() bool { return m1.notifyMusicCard })
+}
+
 func TestThinClientDownloadsFailureSectionKeys(t *testing.T) {
 	dir, st, reg := startTestDaemon(t)
 	sFail := seedDaemonSong(t, st, "601", "Daemon Fail Song", "Artist F")

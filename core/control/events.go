@@ -21,6 +21,8 @@ const (
 
 	// EventPlaybackTrack 在当前曲目变更时广播。
 	EventPlaybackTrack = "playback.track"
+	// EventPlaybackCover 在当前曲目的本地封面缓存就绪时广播。
+	EventPlaybackCover = "playback.cover"
 	// EventPlaybackState 在播放状态跳变时广播。
 	EventPlaybackState = "playback.state"
 	// EventPlaybackSeeked 在播放器跳转进度时广播。

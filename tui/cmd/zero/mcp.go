@@ -117,8 +117,8 @@ func newMCPServer(call mcpRPC) *mcp.Server {
 	addMCPTool[empty](server, call, "player.queue_clear", "清空当前曲目之后的待播队列。", false)
 
 	// 播放设置
-	addMCPTool[empty](server, call, "settings.get", "查看当前播放设置，包括音量、倍速、静音、音质、响度均衡、本地优先、桌面通知、补偿与定时关闭。", true)
-	addMCPTool[mcpSettingsSetInput](server, call, "settings.set", "修改播放设置（speed/muted/auto_gain/local_first/desktop_notifications/quality/comp_db/song_comp_db/sleep_minutes）。", false)
+	addMCPTool[empty](server, call, "settings.get", "查看当前播放设置，包括音量、倍速、静音、音质、响度均衡、本地优先、桌面通知与提示音、桌宠气泡/音乐卡片开关、补偿与定时关闭。", true)
+	addMCPTool[mcpSettingsSetInput](server, call, "settings.set", "修改播放设置（speed/muted/auto_gain/local_first/desktop_notifications/notify_sound/notify_pet_bubble/notify_music_card/quality/comp_db/song_comp_db/sleep_minutes）。", false)
 
 	// 搜索、链接解析与曲库管理
 	addMCPTool[mcpSearchLocalInput](server, call, "search.local", "在本地曲库或指定歌单内按关键词分页搜索曲目；浏览挑歌时推荐传 compact=true 精简输出。", true)
@@ -371,8 +371,8 @@ type mcpQueueMoveInput struct {
 }
 
 type mcpSettingsSetInput struct {
-	Key   string `json:"key" jsonschema:"设置键：speed、muted、auto_gain、local_first、desktop_notifications、quality、comp_db、song_comp_db 或 sleep_minutes"`
-	Value any    `json:"value" jsonschema:"设置值：布尔（muted/auto_gain/local_first/desktop_notifications）、字符串（quality: auto/high/lossless）或数字（speed/comp_db/song_comp_db/sleep_minutes）"`
+	Key   string `json:"key" jsonschema:"设置键：speed、muted、auto_gain、local_first、desktop_notifications、notify_sound、notify_pet_bubble、notify_music_card、quality、comp_db、song_comp_db 或 sleep_minutes"`
+	Value any    `json:"value" jsonschema:"设置值：布尔（muted/auto_gain/local_first/desktop_notifications/notify_sound/notify_pet_bubble/notify_music_card）、字符串（quality: auto/high/lossless）或数字（speed/comp_db/song_comp_db/sleep_minutes）"`
 }
 
 type mcpSearchLocalInput struct {

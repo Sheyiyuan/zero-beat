@@ -52,6 +52,18 @@ func (d *Daemon) desktopNotificationsEnabled() bool {
 	return d.desktopNotifications
 }
 
+func (d *Daemon) notifySoundEnabled() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.notifySound
+}
+
+func (d *Daemon) notifyMusicCardEnabled() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.notifyMusicCard
+}
+
 func (d *Daemon) startNotifyWorker() {
 	if d.notifier == nil {
 		return
@@ -138,9 +150,11 @@ func (d *Daemon) processNotifyJob(job notifyJob) {
 	ctx, cancel := context.WithTimeout(baseCtx, notifyTimeout)
 	defer cancel()
 
+	suppressSound := !d.notifySoundEnabled()
+
 	switch job.kind {
 	case notifyJobTrack:
-		msg := buildTrackNotifyMessage(job.song, job.imagePath, d.lastTrackNotifyID)
+		msg := buildTrackNotifyMessage(job.song, job.imagePath, d.lastTrackNotifyID, suppressSound)
 		id, err := d.notifier.Notify(ctx, msg)
 		if err != nil {
 			d.lastTrackNotifySongID = ""
@@ -161,7 +175,7 @@ func (d *Daemon) processNotifyJob(job notifyJob) {
 				return
 			}
 		}
-		msg := buildTrackNotifyMessage(job.song, job.imagePath, d.lastTrackNotifyID)
+		msg := buildTrackNotifyMessage(job.song, job.imagePath, d.lastTrackNotifyID, suppressSound)
 		id, err := d.notifier.Notify(ctx, msg)
 		if err == nil && id != 0 {
 			d.lastTrackNotifyID = id
@@ -179,12 +193,13 @@ func (d *Daemon) processNotifyJob(job notifyJob) {
 			body = "无法播放当前曲目"
 		}
 		msg := notify.Message{
-			Summary:    summary,
-			Body:       body,
-			AppIcon:    notifyAppIcon,
-			ReplacesID: d.lastErrorNotifyID,
-			ExpireMS:   errorExpireMS,
-			Urgency:    notify.UrgencyNormal,
+			Summary:       summary,
+			Body:          body,
+			AppIcon:       notifyAppIcon,
+			ReplacesID:    d.lastErrorNotifyID,
+			ExpireMS:      errorExpireMS,
+			SuppressSound: suppressSound,
+			Urgency:       notify.UrgencyNormal,
 		}
 		id, err := d.notifier.Notify(ctx, msg)
 		if err == nil && id != 0 {
@@ -193,17 +208,20 @@ func (d *Daemon) processNotifyJob(job notifyJob) {
 	}
 }
 
-func buildTrackNotifyMessage(song store.Song, imagePath string, replacesID uint32) notify.Message {
+func buildTrackNotifyMessage(song store.Song, imagePath string, replacesID uint32, suppressSound bool) notify.Message {
 	return notify.Message{
-		Summary:    song.DisplayTitle(),
-		Body:       formatTrackNotifyBody(song),
-		AppIcon:    notifyAppIcon,
-		ImagePath:  imagePath,
-		Category:   notifyCategory,
-		ReplacesID: replacesID,
-		ExpireMS:   trackExpireMS,
-		Transient:  true,
-		Urgency:    notify.UrgencyLow,
+		Summary:       song.DisplayTitle(),
+		Body:          formatTrackNotifyBody(song),
+		AppIcon:       notifyAppIcon,
+		ImagePath:     imagePath,
+		Category:      notifyCategory,
+		ReplacesID:    replacesID,
+		ExpireMS:      trackExpireMS,
+		Transient:     true,
+		SuppressSound: suppressSound,
+		// 使用 Normal 优先级：KDE Plasma 默认屏蔽 Low 优先级弹窗，叠加 transient 后会完全不可见；
+		// 通过 Transient + SuppressSound + ReplacesID 保持轻量、静音且不污染通知历史。
+		Urgency: notify.UrgencyNormal,
 	}
 }
 

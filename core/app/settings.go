@@ -19,6 +19,9 @@ type Preferences struct {
 	LocalFirst           bool
 	Mouse                bool
 	DesktopNotifications bool
+	NotifySound          bool
+	NotifyPetBubble      bool
+	NotifyMusicCard      bool
 }
 
 func clampPlaybackSpeed(v float64) float64 {
@@ -36,7 +39,14 @@ func clampPlaybackSpeed(v float64) float64 {
 
 // Preferences 从 settings 表读取播放偏好，并为缺失项提供默认值。
 func (s *Service) Preferences() Preferences {
-	prefs := Preferences{Volume: 0.8, Speed: 1.0, LocalFirst: true, Mouse: true}
+	prefs := Preferences{
+		Volume:          0.8,
+		Speed:           1.0,
+		LocalFirst:      true,
+		Mouse:           true,
+		NotifyPetBubble: true,
+		NotifyMusicCard: true,
+	}
 	if s.store == nil {
 		return prefs
 	}
@@ -62,6 +72,9 @@ func (s *Service) Preferences() Preferences {
 	prefs.Mouse = s.store.Setting("mouse", "1") != "0"
 	prefs.AutoGain = s.store.Setting("auto_gain", "0") != "0"
 	prefs.DesktopNotifications = s.store.Setting("desktop_notifications", "0") != "0"
+	prefs.NotifySound = s.store.Setting("notify_sound", "0") != "0"
+	prefs.NotifyPetBubble = s.store.Setting("notify_pet_bubble", "1") != "0"
+	prefs.NotifyMusicCard = s.store.Setting("notify_music_card", "1") != "0"
 	return prefs
 }
 
@@ -198,4 +211,64 @@ func (s *Service) SaveDesktopNotifications(on bool) {
 		value = "1"
 	}
 	_ = s.store.SetSetting("desktop_notifications", value)
+}
+
+// NotifySoundEnabled 返回通知提示音开关当前是否开启（默认关闭，静音）。
+func (s *Service) NotifySoundEnabled() bool {
+	if s.store == nil {
+		return false
+	}
+	return s.store.Setting("notify_sound", "0") != "0"
+}
+
+// SaveNotifySound 持久化通知提示音开关。
+func (s *Service) SaveNotifySound(on bool) {
+	if s.store == nil {
+		return
+	}
+	value := "0"
+	if on {
+		value = "1"
+	}
+	_ = s.store.SetSetting("notify_sound", value)
+}
+
+// NotifyPetBubbleEnabled 返回桌宠切歌气泡开关当前是否开启（默认开启）。
+func (s *Service) NotifyPetBubbleEnabled() bool {
+	if s.store == nil {
+		return true
+	}
+	return s.store.Setting("notify_pet_bubble", "1") != "0"
+}
+
+// SaveNotifyPetBubble 持久化桌宠切歌气泡开关。
+func (s *Service) SaveNotifyPetBubble(on bool) {
+	if s.store == nil {
+		return
+	}
+	value := "0"
+	if on {
+		value = "1"
+	}
+	_ = s.store.SetSetting("notify_pet_bubble", value)
+}
+
+// NotifyMusicCardEnabled 返回桌宠音乐卡片开关当前是否开启（默认开启）。
+func (s *Service) NotifyMusicCardEnabled() bool {
+	if s.store == nil {
+		return true
+	}
+	return s.store.Setting("notify_music_card", "1") != "0"
+}
+
+// SaveNotifyMusicCard 持久化桌宠音乐卡片开关。
+func (s *Service) SaveNotifyMusicCard(on bool) {
+	if s.store == nil {
+		return
+	}
+	value := "0"
+	if on {
+		value = "1"
+	}
+	_ = s.store.SetSetting("notify_music_card", value)
 }

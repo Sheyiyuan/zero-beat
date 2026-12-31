@@ -226,6 +226,15 @@ func (m *Model) applyDaemonSnapshot(msg daemonSnapshotMsg) tea.Cmd {
 	if msg.state.DesktopNotifications != nil {
 		m.desktopNotifications = *msg.state.DesktopNotifications
 	}
+	if msg.state.NotifySound != nil {
+		m.notifySound = *msg.state.NotifySound
+	}
+	if msg.state.NotifyPetBubble != nil {
+		m.notifyPetBubble = *msg.state.NotifyPetBubble
+	}
+	if msg.state.NotifyMusicCard != nil {
+		m.notifyMusicCard = *msg.state.NotifyMusicCard
+	}
 
 	var cmds []tea.Cmd
 	if cmd := m.onDaemonTrackChanged(m.resolveDaemonSong(msg.state.Current)); cmd != nil {
@@ -491,6 +500,13 @@ func (m *Model) applyDaemonSettings(settings daemonSettings) {
 	}
 	m.localFirst = settings.LocalFirst
 	m.desktopNotifications = settings.DesktopNotifications
+	m.notifySound = settings.NotifySound
+	if settings.NotifyPetBubble != nil {
+		m.notifyPetBubble = *settings.NotifyPetBubble
+	}
+	if settings.NotifyMusicCard != nil {
+		m.notifyMusicCard = *settings.NotifyMusicCard
+	}
 	m.compDB = settings.CompDB
 	m.songCompDB = settings.SongCompDB
 	if settings.SleepUntil != nil && strings.TrimSpace(*settings.SleepUntil) != "" {
@@ -565,6 +581,21 @@ func (m *Model) applyDaemonSettingsChanges(changes map[string]json.RawMessage) {
 			var v bool
 			if json.Unmarshal(raw, &v) == nil {
 				m.desktopNotifications = v
+			}
+		case "notify_sound":
+			var v bool
+			if json.Unmarshal(raw, &v) == nil {
+				m.notifySound = v
+			}
+		case "notify_pet_bubble":
+			var v bool
+			if json.Unmarshal(raw, &v) == nil {
+				m.notifyPetBubble = v
+			}
+		case "notify_music_card":
+			var v bool
+			if json.Unmarshal(raw, &v) == nil {
+				m.notifyMusicCard = v
 			}
 		case "comp_db":
 			var v float64

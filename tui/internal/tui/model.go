@@ -204,6 +204,9 @@ type Model struct {
 	downloadsBusy        bool
 	localFirst           bool
 	desktopNotifications bool
+	notifySound          bool
+	notifyPetBubble      bool
+	notifyMusicCard      bool
 	mouseOff             bool // 关闭鼠标捕获（设置里关掉，或 ZERO_MOUSE=0）
 
 	loginSource     source.ID
@@ -348,9 +351,10 @@ func New(sources *source.Registry, st *store.Store, engine player.Engine, syncMg
 	m.quality = prefs.Quality
 	m.playingPlaylistID = prefs.PlayingPlaylist
 	m.localFirst = prefs.LocalFirst
-	if st != nil {
-		m.desktopNotifications = st.Setting("desktop_notifications", "0") == "1"
-	}
+	m.desktopNotifications = prefs.DesktopNotifications
+	m.notifySound = prefs.NotifySound
+	m.notifyPetBubble = prefs.NotifyPetBubble
+	m.notifyMusicCard = prefs.NotifyMusicCard
 	m.mouseOff = !prefs.Mouse || os.Getenv("ZERO_MOUSE") == "0"
 	if engine != nil {
 		engine.SetVolume(m.volume)

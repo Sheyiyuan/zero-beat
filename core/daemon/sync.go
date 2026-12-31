@@ -132,7 +132,7 @@ func (d *Daemon) syncSnapshot(next session.Snapshot) {
 
 		if prevTrackID != nextTrackID {
 			d.events.Append(control.EventPlaybackTrack, map[string]any{
-				"track":       rpcSongInfoPtr(next.Player.Current),
+				"track":       d.rpcSongInfoWithCoverPtr(next.Player.Current),
 				"playlist_id": playlistID,
 				"duration_ms": next.Player.Duration.Milliseconds(),
 				"fm_source":   string(next.FMSource),
@@ -144,13 +144,13 @@ func (d *Daemon) syncSnapshot(next session.Snapshot) {
 				"state":       publicPlaybackState(next.Player.PlaybackState),
 				"position_ms": next.Player.Position.Milliseconds(),
 				"duration_ms": next.Player.Duration.Milliseconds(),
-				"track":       rpcSongInfoPtr(next.Player.Current),
+				"track":       d.rpcSongInfoWithCoverPtr(next.Player.Current),
 				"playlist_id": playlistID,
 				"fm_source":   string(next.FMSource),
 			})
 			if next.Player.PlaybackState == media.StateFailed {
 				d.events.Append(control.EventPlaybackFailed, map[string]any{
-					"track":       rpcSongInfoPtr(next.Player.Current),
+					"track":       d.rpcSongInfoWithCoverPtr(next.Player.Current),
 					"notice":      next.Notice,
 					"playlist_id": playlistID,
 				})
@@ -181,6 +181,12 @@ func (d *Daemon) syncSnapshot(next session.Snapshot) {
 	}
 
 	if hasPrev {
+		if songIDOf(prev.Player.Current) != songIDOf(next.Player.Current) &&
+			next.Player.Current != nil &&
+			d.coverCache != nil &&
+			d.notifyMusicCardEnabled() {
+			d.ensureCoverCached(next.Player.Current)
+		}
 		d.maybeNotifySnapshot(prev, next)
 	}
 
@@ -264,8 +270,9 @@ func (d *Daemon) resolveSysMediaArtwork(song *store.Song) string {
 	return ""
 }
 
-func (d *Daemon) resolveNotificationCover(song *store.Song) string {
-	if song == nil {
+// resolveLocalCoverPath 返回曲目已就绪的本地封面路径（本地文件或已落盘缓存），不触发网络拉取。
+func (d *Daemon) resolveLocalCoverPath(song *store.Song) string {
+	if d == nil || song == nil {
 		return ""
 	}
 	raw := strings.TrimSpace(song.Cover)
@@ -281,12 +288,30 @@ func (d *Daemon) resolveNotificationCover(song *store.Song) string {
 	if path, ok := d.lookupCachedCover(raw); ok {
 		return path
 	}
-	d.fetchCoverAsync(song.ID, song.Source, raw)
 	return ""
 }
 
+// ensureCoverCached 优先返回本地封面路径；若为远端 URL 且未命中缓存，则异步拉取并落盘。
+func (d *Daemon) ensureCoverCached(song *store.Song) string {
+	if path := d.resolveLocalCoverPath(song); path != "" {
+		return path
+	}
+	if d == nil || song == nil || d.coverCache == nil {
+		return ""
+	}
+	raw := strings.TrimSpace(song.Cover)
+	if isHTTPURL(raw) {
+		d.fetchCoverAsync(song.ID, song.Source, raw)
+	}
+	return ""
+}
+
+func (d *Daemon) resolveNotificationCover(song *store.Song) string {
+	return d.ensureCoverCached(song)
+}
+
 func (d *Daemon) fetchCoverAsync(trackID, songSource, rawURL string) {
-	if d.closed.Load() || d.coverCache == nil || (d.sysMedia == nil && d.notifier == nil) || rawURL == "" {
+	if d.closed.Load() || d.coverCache == nil || rawURL == "" {
 		return
 	}
 	d.mu.Lock()
@@ -330,15 +355,19 @@ func (d *Daemon) fetchCoverAsync(trackID, songSource, rawURL string) {
 		d.coverPaths[rawURL] = localPath
 		d.mu.Unlock()
 
-		if d.session == nil || (d.sysMedia == nil && d.notifier == nil) {
+		if d.session == nil {
 			return
 		}
 		curSnap := d.session.Snapshot()
-		if curSnap.Player.Current == nil || songIDOf(curSnap.Player.Current) != trackID {
+		if curSnap.Player.Current == nil || strings.TrimSpace(curSnap.Player.Current.Cover) != rawURL {
 			return
 		}
-		if strings.TrimSpace(curSnap.Player.Current.Cover) != rawURL {
-			return
+		curSongID := songIDOf(curSnap.Player.Current)
+		if d.events != nil && curSongID != "" {
+			d.events.Append(control.EventPlaybackCover, map[string]any{
+				"song_id":    curSongID,
+				"cover_path": localPath,
+			})
 		}
 		if d.sysMedia != nil {
 			d.sysMedia.Publish(toSysMediaSnapshotWithArtwork(curSnap.Player, localPath))
@@ -419,8 +448,14 @@ func (d *Daemon) syncPreferenceChanges() {
 	d.mu.Lock()
 	prevLF := d.localFirst
 	prevDN := d.desktopNotifications
+	prevNS := d.notifySound
+	prevNPB := d.notifyPetBubble
+	prevNMC := d.notifyMusicCard
 	d.localFirst = prefs.LocalFirst
 	d.desktopNotifications = prefs.DesktopNotifications
+	d.notifySound = prefs.NotifySound
+	d.notifyPetBubble = prefs.NotifyPetBubble
+	d.notifyMusicCard = prefs.NotifyMusicCard
 	d.mu.Unlock()
 
 	if d.events == nil {
@@ -432,6 +467,15 @@ func (d *Daemon) syncPreferenceChanges() {
 	}
 	if prevDN != prefs.DesktopNotifications {
 		changes["desktop_notifications"] = prefs.DesktopNotifications
+	}
+	if prevNS != prefs.NotifySound {
+		changes["notify_sound"] = prefs.NotifySound
+	}
+	if prevNPB != prefs.NotifyPetBubble {
+		changes["notify_pet_bubble"] = prefs.NotifyPetBubble
+	}
+	if prevNMC != prefs.NotifyMusicCard {
+		changes["notify_music_card"] = prefs.NotifyMusicCard
 	}
 	if len(changes) > 0 {
 		d.events.Append(control.EventPlaybackSettings, map[string]any{

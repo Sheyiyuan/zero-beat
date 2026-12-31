@@ -36,6 +36,9 @@ const (
 	palLocalFirst           paletteAction = "local-first"
 	palAutoGain             paletteAction = "auto-gain"
 	palDesktopNotifications paletteAction = "desktop-notifications"
+	palNotifySound          paletteAction = "notify-sound"
+	palNotifyPetBubble      paletteAction = "notify-pet-bubble"
+	palNotifyMusicCard      paletteAction = "notify-music-card"
 	palAbout                paletteAction = "about"
 	palSync                 paletteAction = "sync"
 	palBrowseLink           paletteAction = "browse-link"
@@ -161,12 +164,17 @@ func (m *Model) paletteItems() []paletteItem {
 	}
 
 	items = append(items, m.speedCloudPaletteItems()...)
-	notifyLabel := "桌面通知：已关闭（点击开启）"
-	if m.desktopNotifications {
-		notifyLabel = "桌面通知：已开启（点击关闭）"
+	notifyToggleLabel := func(name string, on bool) string {
+		if on {
+			return name + "：已开启（点击关闭）"
+		}
+		return name + "：已关闭（点击开启）"
 	}
 	items = append(items,
-		paletteItem{action: palDesktopNotifications, label: notifyLabel, desc: "切歌与下载完成时发送系统桌面通知"},
+		paletteItem{action: palDesktopNotifications, label: notifyToggleLabel("桌面通知", m.desktopNotifications), desc: "切歌与播放失败时发送系统桌面通知"},
+		paletteItem{action: palNotifySound, label: notifyToggleLabel("通知提示音", m.notifySound), desc: "系统桌面通知是否播放提示音（默认静音）"},
+		paletteItem{action: palNotifyPetBubble, label: notifyToggleLabel("桌宠切歌气泡", m.notifyPetBubble), desc: "切歌时在桌宠气泡展示当前曲目"},
+		paletteItem{action: palNotifyMusicCard, label: notifyToggleLabel("桌宠音乐卡片", m.notifyMusicCard), desc: "切歌时展示桌宠音乐卡片与封面"},
 		paletteItem{action: palStartFM, label: "开启私人漫游 FM", desc: "按口味持续推荐并自动续播"},
 		paletteItem{action: palLikeTrack, label: "红心喜欢 / 取消红心当前曲目", desc: "切换当前曲目的红心喜欢状态（" + m.firstKey(keymap.LikeTrack) + "）"},
 		paletteItem{action: palFMTrash, label: "私人漫游：不喜欢并跳过", desc: "将当前曲目标记为不喜欢并切到下一首（" + m.firstKey(keymap.FMTrash) + "）"},
@@ -432,6 +440,12 @@ func (m *Model) runPaletteAction(action paletteAction) tea.Cmd {
 		return m.toggleAutoGain()
 	case palDesktopNotifications:
 		return m.toggleDesktopNotifications()
+	case palNotifySound:
+		return m.toggleNotifySound()
+	case palNotifyPetBubble:
+		return m.toggleNotifyPetBubble()
+	case palNotifyMusicCard:
+		return m.toggleNotifyMusicCard()
 	case palAbout:
 		m.aboutPopup = true
 		return nil

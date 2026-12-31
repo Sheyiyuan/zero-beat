@@ -154,10 +154,37 @@ func TestLinuxNotifyReplacesIDAndOptionalHintsOmitted(t *testing.T) {
 	if v, ok := hints["urgency"]; !ok || v.Value() != byte(UrgencyNormal) {
 		t.Fatalf("urgency hint = %#v, want byte(1)", v)
 	}
-	for _, key := range []string{"image-path", "category", "transient"} {
+	for _, key := range []string{"image-path", "category", "transient", "suppress-sound"} {
 		if _, exists := hints[key]; exists {
 			t.Fatalf("hint %q should be omitted when unset, got %#v", key, hints[key])
 		}
+	}
+}
+
+func TestLinuxNotifySuppressSoundHint(t *testing.T) {
+	caller := &fakeBusCaller{nextID: 1}
+	svc := newWithCaller(caller)
+
+	if _, err := svc.Notify(context.Background(), Message{
+		Summary:       "静音切歌通知",
+		SuppressSound: true,
+	}); err != nil {
+		t.Fatalf("Notify(SuppressSound=true) failed: %v", err)
+	}
+	hints := caller.calls[0].args[6].(map[string]dbus.Variant)
+	if v, ok := hints["suppress-sound"]; !ok || v.Value() != true {
+		t.Fatalf("suppress-sound hint = %#v (ok=%v), want true", v, ok)
+	}
+
+	if _, err := svc.Notify(context.Background(), Message{
+		Summary:       "有声切歌通知",
+		SuppressSound: false,
+	}); err != nil {
+		t.Fatalf("Notify(SuppressSound=false) failed: %v", err)
+	}
+	hints = caller.calls[1].args[6].(map[string]dbus.Variant)
+	if v, exists := hints["suppress-sound"]; exists {
+		t.Fatalf("suppress-sound hint should be omitted when SuppressSound=false, got %#v", v)
 	}
 }
 
