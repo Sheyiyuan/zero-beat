@@ -99,8 +99,11 @@ type Daemon struct {
 
 	// 以下字段仅由单线程通知 worker 访问。
 	lastTrackNotifyID     uint32
+	lastTrackNotifyAt     time.Time
 	lastTrackNotifySongID string
 	lastErrorNotifyID     uint32
+	lastErrorNotifyAt     time.Time
+	notifyNow             func() time.Time
 }
 
 // New 组装并初始化 Core Daemon（打开 Session、监听控制端点、准备托盘与 MPRIS）。

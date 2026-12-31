@@ -151,22 +151,42 @@ func (d *Daemon) processNotifyJob(job notifyJob) {
 	defer cancel()
 
 	suppressSound := !d.notifySoundEnabled()
+	d.mu.Lock()
+	nowFn := d.notifyNow
+	d.mu.Unlock()
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
 
 	switch job.kind {
 	case notifyJobTrack:
-		msg := buildTrackNotifyMessage(job.song, job.imagePath, d.lastTrackNotifyID, suppressSound)
+		// 仅在上一条切歌通知仍在展示窗口内（< trackExpireMS）时复用 ReplacesID，避免快切堆叠；
+		// 超过过期时间后清零，防止 KDE Plasma 6 对已过期 ID 静默抑制重新弹窗。
+		var replacesID uint32
+		if d.lastTrackNotifyID != 0 && !d.lastTrackNotifyAt.IsZero() &&
+			now.Sub(d.lastTrackNotifyAt) < time.Duration(trackExpireMS)*time.Millisecond {
+			replacesID = d.lastTrackNotifyID
+		}
+		msg := buildTrackNotifyMessage(job.song, job.imagePath, replacesID, suppressSound)
 		id, err := d.notifier.Notify(ctx, msg)
 		if err != nil {
 			d.lastTrackNotifySongID = ""
+			d.lastTrackNotifyID = 0
+			d.lastTrackNotifyAt = time.Time{}
 			return
 		}
 		if id != 0 {
 			d.lastTrackNotifyID = id
 		}
+		d.lastTrackNotifyAt = now
 		d.lastTrackNotifySongID = job.song.ID
 
 	case notifyJobTrackCover:
 		if d.lastTrackNotifyID == 0 || d.lastTrackNotifySongID != job.song.ID || job.imagePath == "" {
+			return
+		}
+		if !d.lastTrackNotifyAt.IsZero() && now.Sub(d.lastTrackNotifyAt) >= time.Duration(trackExpireMS)*time.Millisecond {
 			return
 		}
 		if d.session != nil {
@@ -179,6 +199,7 @@ func (d *Daemon) processNotifyJob(job notifyJob) {
 		id, err := d.notifier.Notify(ctx, msg)
 		if err == nil && id != 0 {
 			d.lastTrackNotifyID = id
+			d.lastTrackNotifyAt = now
 		}
 
 	case notifyJobError:
@@ -192,11 +213,16 @@ func (d *Daemon) processNotifyJob(job notifyJob) {
 		if body == "" {
 			body = "无法播放当前曲目"
 		}
+		var errReplacesID uint32
+		if d.lastErrorNotifyID != 0 && !d.lastErrorNotifyAt.IsZero() &&
+			now.Sub(d.lastErrorNotifyAt) < time.Duration(errorExpireMS)*time.Millisecond {
+			errReplacesID = d.lastErrorNotifyID
+		}
 		msg := notify.Message{
 			Summary:       summary,
 			Body:          body,
 			AppIcon:       notifyAppIcon,
-			ReplacesID:    d.lastErrorNotifyID,
+			ReplacesID:    errReplacesID,
 			ExpireMS:      errorExpireMS,
 			SuppressSound: suppressSound,
 			Urgency:       notify.UrgencyNormal,
@@ -204,6 +230,7 @@ func (d *Daemon) processNotifyJob(job notifyJob) {
 		id, err := d.notifier.Notify(ctx, msg)
 		if err == nil && id != 0 {
 			d.lastErrorNotifyID = id
+			d.lastErrorNotifyAt = now
 		}
 	}
 }

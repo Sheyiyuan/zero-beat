@@ -617,3 +617,56 @@ func TestDaemonCoverPathExposureAndPlaybackCoverEventWithoutNotifierOrMPRIS(t *t
 		t.Fatalf("local song cover_path = %+v, want /tmp/local-cover.jpg", stateResp.Current)
 	}
 }
+
+func TestDaemonDesktopNotificationsClearsExpiredReplacesID(t *testing.T) {
+	notifier := newFakeNotifier(200)
+	d, dir, _ := startTestDaemon(t, Options{
+		Notifier:     notifier,
+		DisableMPRIS: true,
+		DisableTray:  true,
+	})
+
+	var clockMu sync.Mutex
+	curTime := time.Date(2026, 12, 31, 15, 0, 0, 0, time.UTC)
+	d.mu.Lock()
+	d.notifyNow = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return curTime
+	}
+	d.mu.Unlock()
+
+	callJSONRPC(t, dir, "settings.set", map[string]any{"desktop_notifications": true})
+
+	s1 := store.NormalizeSong(store.Song{Source: "test", RemoteID: "exp1", Title: "Track 1", Artist: "A", Duration: 180})
+	s2 := store.NormalizeSong(store.Song{Source: "test", RemoteID: "exp2", Title: "Track 2", Artist: "B", Duration: 180})
+	s3 := store.NormalizeSong(store.Song{Source: "test", RemoteID: "exp3", Title: "Track 3", Artist: "C", Duration: 180})
+	seedSongs(t, d, s1, s2, s3)
+
+	// Track 1: fresh notification (ReplacesID == 0) -> returns ID 200.
+	callJSONRPC(t, dir, "player.play", map[string]any{"song_id": s1.ID})
+	msgs := notifier.waitCount(t, 1)
+	if msgs[0].ReplacesID != 0 {
+		t.Fatalf("track 1 ReplacesID = %d, want 0", msgs[0].ReplacesID)
+	}
+
+	// Track 2 within 1s (< trackExpireMS): still visible -> reuses ReplacesID 200.
+	clockMu.Lock()
+	curTime = curTime.Add(1 * time.Second)
+	clockMu.Unlock()
+	callJSONRPC(t, dir, "player.play", map[string]any{"song_id": s2.ID})
+	msgs = notifier.waitCount(t, 2)
+	if msgs[1].ReplacesID != 200 {
+		t.Fatalf("track 2 (within expire window) ReplacesID = %d, want 200", msgs[1].ReplacesID)
+	}
+
+	// Track 3 after 10s (>= trackExpireMS): expired -> MUST reset ReplacesID to 0 for KDE Plasma 6.
+	clockMu.Lock()
+	curTime = curTime.Add(10 * time.Second)
+	clockMu.Unlock()
+	callJSONRPC(t, dir, "player.play", map[string]any{"song_id": s3.ID})
+	msgs = notifier.waitCount(t, 3)
+	if msgs[2].ReplacesID != 0 {
+		t.Fatalf("track 3 (after expire window) ReplacesID = %d, want 0", msgs[2].ReplacesID)
+	}
+}
